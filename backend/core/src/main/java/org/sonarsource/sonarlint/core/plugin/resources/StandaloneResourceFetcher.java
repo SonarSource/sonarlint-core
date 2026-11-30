@@ -95,7 +95,7 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     var extracting = destination.resolveSibling(EXTRACTING_PREFIX + UUID.randomUUID());
     try {
       Files.createDirectories(extracting);
-      extract(resourcePath, archive, extracting);
+      extractOrDiscard(resourcePath, archive, extracting);
       Files.writeString(extracting.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), "");
       publishExtraction(extracting, destination);
       if (!ConnectedResourceFetcher.extractionRemainsComplete(complete)) {
@@ -187,6 +187,19 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
       Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     } catch (AtomicMoveNotSupportedException e) {
       Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+    }
+  }
+
+  /**
+   * Standalone downloads have no checksum, so an archive that cannot be unpacked may be a bad download such as a proxy
+   * error page. Deleting it makes the next call download it again instead of failing on the same cached file.
+   */
+  private static void extractOrDiscard(String resourcePath, Path archive, Path destination) throws IOException {
+    try {
+      extract(resourcePath, archive, destination);
+    } catch (IOException | RuntimeException e) {
+      FileUtils.deleteQuietly(archive.toFile());
+      throw e;
     }
   }
 

@@ -232,8 +232,22 @@ class StandaloneResourceFetcherTests {
       .isInstanceOf(UncheckedIOException.class)
       .hasMessage("Cannot extract 'some/nested/native.zip' for plugin 'text'");
 
-    assertThat(cached("some/nested/native.zip")).hasContent("not-a-zip");
+    assertThat(cached("some/nested/native.zip")).doesNotExist();
     assertThat(cached("some/nested/native.zip.extracted")).doesNotExist();
+  }
+
+  @Test
+  void fetch_and_extract_downloads_again_after_an_archive_could_not_be_unpacked() {
+    var calls = new AtomicInteger();
+    var fetcher = textFetcher(url -> calls.incrementAndGet() == 1 ? "not-a-zip".getBytes(StandardCharsets.UTF_8) : zip("hello.txt", "hello"));
+    assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/native.zip"))
+      .isInstanceOf(UncheckedIOException.class);
+
+    var extracted = fetcher.fetchAndExtract("text", "some/nested/native.zip");
+
+    assertThat(calls).hasValue(2);
+    assertThat(extracted.resolve("hello.txt")).hasContent("hello");
+    assertThat(extracted.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isEmptyFile();
   }
 
   @Test
@@ -267,7 +281,7 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void fetch_and_extract_keeps_a_destination_that_becomes_complete_during_publish() throws IOException {
+  void fetch_and_extract_keeps_a_destination_that_another_process_completed_during_the_download() throws IOException {
     var destination = cached("some/nested/native.zip.extracted");
     var fetcher = textFetcher(url -> {
       try {
@@ -293,14 +307,10 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void publish_keeps_a_destination_that_becomes_complete() throws IOException {
+  void publish_keeps_a_destination_that_is_already_complete() throws IOException {
     var destination = cached("some/nested/native.zip.extracted");
-    var extracting = destination.resolveSibling(".extracting-ours");
+    var extracting = extractingDirectory(destination, "ours");
     Files.createDirectories(destination);
-    Files.writeString(destination.resolve("hello.txt"), "partial");
-    Files.createDirectories(extracting);
-    Files.writeString(extracting.resolve("hello.txt"), "ours");
-    Files.writeString(extracting.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), "");
     Files.writeString(destination.resolve("hello.txt"), "shared");
     Files.writeString(destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), "");
 
@@ -312,6 +322,31 @@ class StandaloneResourceFetcherTests {
     try (var children = Files.list(destination.getParent())) {
       assertThat(children).containsExactlyInAnyOrder(destination);
     }
+  }
+
+  @Test
+  void publish_replaces_an_incomplete_destination() throws IOException {
+    var destination = cached("some/nested/native.zip.extracted");
+    var extracting = extractingDirectory(destination, "ours");
+    Files.createDirectories(destination);
+    Files.writeString(destination.resolve("hello.txt"), "partial");
+
+    StandaloneResourceFetcher.publishExtraction(extracting, destination);
+
+    assertThat(destination.resolve("hello.txt")).hasContent("ours");
+    assertThat(destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isEmptyFile();
+    assertThat(extracting).doesNotExist();
+    try (var children = Files.list(destination.getParent())) {
+      assertThat(children).containsExactlyInAnyOrder(destination);
+    }
+  }
+
+  private static Path extractingDirectory(Path destination, String content) throws IOException {
+    var extracting = destination.resolveSibling(".extracting-" + content);
+    Files.createDirectories(extracting);
+    Files.writeString(extracting.resolve("hello.txt"), content);
+    Files.writeString(extracting.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), "");
+    return extracting;
   }
 
   @Test
