@@ -24,9 +24,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.FileTime;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -58,6 +55,7 @@ import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
 import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -269,118 +267,86 @@ class BinariesArtifactSourceTest {
 
     var listed = source.listAvailableArtifacts(EnumSet.allOf(SonarLanguage.class));
     // Only one unique plugin key for C-family: "cpp"
-    assertThat(listed).hasSize(7);
+    assertThat(listed).hasSize(5);
     assertThat(listed)
       .extracting(AvailableArtifact::key)
-      .containsOnly("cpp", "csharp", "omnisharp-mono", "omnisharp-net472", "omnisharp-net6", "javascript", "python");
+      .containsOnly("cpp", "csharp", "omnisharp-mono", "omnisharp-net472", "omnisharp-net6");
   }
 
   @Test
-  void load_should_reuse_a_verified_exploded_plugin_and_its_manifest() throws Exception {
+  void exploded_download_stores_the_jar_and_manifest_and_deletes_temporary_files() throws Exception {
+    var requestedUrls = new CopyOnWriteArrayList<String>();
+    mockExplodedDownloads(requestedUrls, true, true);
     when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(true);
     var source = buildSource();
-    var version = BinariesArtifact.JAVASCRIPT.version();
-    var jarPath = tempDir.resolve("ondemand-plugins").resolve("javascript").resolve(version).resolve("plugin")
-      .resolve(BinariesArtifact.JAVASCRIPT.jarFileName());
+    var versionDir = tempDir.resolve("cpp").resolve(BinariesArtifact.CFAMILY_PLUGIN.version());
+    var jarPath = versionDir.resolve("plugin").resolve(BinariesArtifact.CFAMILY_PLUGIN.jarFileName());
     Files.createDirectories(jarPath.getParent());
-    Files.writeString(jarPath, "cached-jar");
-    Files.writeString(jarPath.getParent().getParent().resolve(BinariesArtifact.MANIFEST_FILE_NAME), "{}");
-
-    var result = source.load(Set.of("javascript"));
-
-    assertThat(result.pendingDownloads()).isEmpty();
-    assertThat(result.resolvedArtifactsByKey().get("javascript"))
-      .usingRecursiveComparison()
-      .isEqualTo(new ResolvedArtifact(ArtifactState.ACTIVE, jarPath, ArtifactOrigin.ON_DEMAND, Version.create(version)));
-    verifyNoInteractions(httpClientProvider);
-  }
-
-  @Test
-  void load_should_download_again_when_the_exploded_manifest_is_missing() throws Exception {
-    var requestedUrls = new CopyOnWriteArrayList<String>();
-    mockExplodedDownloads(requestedUrls, true, true);
-    when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(true);
-    var source = buildSource(Executors.newCachedThreadPool(), new BinariesLocalCacheManager());
-    var version = BinariesArtifact.PYTHON.version();
-    var jarPath = tempDir.resolve("ondemand-plugins").resolve("python").resolve(version).resolve("plugin")
-      .resolve(BinariesArtifact.PYTHON.jarFileName());
-    Files.createDirectories(jarPath.getParent());
-    Files.writeString(jarPath, "stale-jar");
-
-    var result = source.load(Set.of("python"));
-    assertThat(result.pendingDownloads()).hasSize(1);
-    result.pendingDownloads().forEach(BinariesArtifactSourceTest::startDownload);
-
-    var manifestPath = jarPath.getParent().getParent().resolve(BinariesArtifact.MANIFEST_FILE_NAME);
-    await().atMost(10, TimeUnit.SECONDS).until(() -> Files.isRegularFile(manifestPath));
-    assertThat(jarPath).content().isEqualTo("jar-bytes");
-    assertThat(requestedUrls).contains(BinariesArtifact.PYTHON.manifestUrl());
-  }
-
-  @Test
-  void load_should_store_exploded_plugin_and_apply_retention_cleanup() throws Exception {
-    var requestedUrls = new CopyOnWriteArrayList<String>();
-    mockExplodedDownloads(requestedUrls, true, true);
-    when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(true);
-    var source = buildSource(Executors.newCachedThreadPool(), new BinariesLocalCacheManager());
-    var version = BinariesArtifact.JAVASCRIPT.version();
-    var pluginDirectory = tempDir.resolve("ondemand-plugins").resolve("javascript");
-    var previous = pluginDirectory.resolve("0.9");
-    var expired = pluginDirectory.resolve("0.8");
-    Files.createDirectories(previous);
-    Files.createDirectories(expired);
-    Files.writeString(previous.resolve("previous.txt"), "within-retention");
-    Files.setLastModifiedTime(expired, FileTime.from(Instant.now().minus(61, ChronoUnit.DAYS)));
-
-    source.load(Set.of("javascript")).pendingDownloads().forEach(BinariesArtifactSourceTest::startDownload);
-
-    var jarPath = pluginDirectory.resolve(version).resolve("plugin").resolve("sonar-javascript-plugin-" + version + ".jar");
-    var manifestPath = pluginDirectory.resolve(version).resolve(BinariesArtifact.MANIFEST_FILE_NAME);
-    await().atMost(10, TimeUnit.SECONDS).until(() -> capturedStatuses.size() == BinariesArtifact.JAVASCRIPT.getLanguages().size());
-    assertThat(requestedUrls).containsExactly(BinariesArtifact.JAVASCRIPT.downloadUrl(), BinariesArtifact.JAVASCRIPT.manifestUrl());
-    assertThat(jarPath).isRegularFile();
-    assertThat(manifestPath).content().isEqualTo("{\"resources\":[]}");
-    assertThat(previous).isDirectory();
-    assertThat(expired).doesNotExist();
-    assertThat(capturedStatuses).allSatisfy(status -> {
-      assertThat(status.state()).isEqualTo(ArtifactState.ACTIVE);
-      assertThat(status.path()).isEqualTo(jarPath);
-    });
-  }
-
-  @Test
-  void load_should_keep_previous_version_when_exploded_download_fails() throws Exception {
-    mockExplodedDownloads(new CopyOnWriteArrayList<>(), true, false);
-    var source = buildSource(Executors.newCachedThreadPool(), new BinariesLocalCacheManager());
-    var previous = tempDir.resolve("ondemand-plugins").resolve("javascript").resolve("0.9");
+    var previous = versionDir.getParent().resolve("0.9");
     Files.createDirectories(previous);
     Files.writeString(previous.resolve("previous.txt"), "still-here");
-    Files.setLastModifiedTime(previous, FileTime.from(Instant.now().minus(61, ChronoUnit.DAYS)));
+    var jarUrl = "https://binaries.example/Distribution/sonar-cfamily-plugin/1/plugin/sonar-cpp-plugin.jar";
+    var manifestUrl = "https://binaries.example/Distribution/sonar-cfamily-plugin/1/manifest.json";
 
-    var downloadFuture = source.load(Set.of("javascript")).pendingDownloads().getFirst().starter().get();
+    source.downloadExploded(BinariesArtifact.CFAMILY_PLUGIN, jarUrl, manifestUrl, jarPath);
 
-    await().atMost(5, TimeUnit.SECONDS).until(downloadFuture::isCompletedExceptionally);
+    assertThat(requestedUrls).containsExactly(jarUrl, manifestUrl);
+    assertThat(jarPath).content().isEqualTo("jar-bytes");
+    assertThat(versionDir.resolve(BinariesArtifact.MANIFEST_FILE_NAME)).content().isEqualTo("{\"resources\":[]}");
+    assertThat(jarPath.resolveSibling(jarPath.getFileName() + ".tmp")).doesNotExist();
+    assertThat(versionDir.resolve(BinariesArtifact.MANIFEST_FILE_NAME + ".tmp")).doesNotExist();
     assertThat(previous).isDirectory();
-    assertThat(tempDir.resolve("ondemand-plugins").resolve("javascript").resolve(BinariesArtifact.JAVASCRIPT.version())
-      .resolve("plugin")).isEmptyDirectory();
   }
 
   @Test
-  void load_should_keep_previous_version_when_exploded_signature_check_fails() throws Exception {
+  void exploded_download_deletes_partial_files_when_the_manifest_cannot_be_downloaded() throws Exception {
+    mockExplodedDownloads(new CopyOnWriteArrayList<>(), true, false);
+    var source = buildSource();
+    var versionDir = tempDir.resolve("cpp").resolve("1");
+    var jarPath = versionDir.resolve("plugin").resolve("sonar-cpp-plugin.jar");
+    Files.createDirectories(jarPath.getParent());
+    var previous = versionDir.getParent().resolve("0.9");
+    Files.createDirectories(previous);
+
+    assertThatThrownBy(() -> source.downloadExploded(BinariesArtifact.CFAMILY_PLUGIN, "https://binaries.example/plugin.jar",
+      "https://binaries.example/manifest.json", jarPath))
+      .isInstanceOf(IOException.class)
+      .hasMessageContaining("HTTP 404");
+    assertThat(previous).isDirectory();
+    assertThat(jarPath).doesNotExist();
+    assertThat(versionDir.resolve(BinariesArtifact.MANIFEST_FILE_NAME)).doesNotExist();
+    assertThat(jarPath.resolveSibling(jarPath.getFileName() + ".tmp")).doesNotExist();
+  }
+
+  @Test
+  void exploded_download_deletes_partial_files_when_the_signature_check_fails() throws Exception {
     mockExplodedDownloads(new CopyOnWriteArrayList<>(), true, true);
     when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(false);
-    var source = buildSource(Executors.newCachedThreadPool(), new BinariesLocalCacheManager());
-    var previous = tempDir.resolve("ondemand-plugins").resolve("python").resolve("1.0");
+    var source = buildSource();
+    var versionDir = tempDir.resolve("csharp").resolve("1");
+    var jarPath = versionDir.resolve("plugin").resolve("sonar-csharp-plugin.jar");
+    Files.createDirectories(jarPath.getParent());
+    var previous = versionDir.getParent().resolve("0.9");
     Files.createDirectories(previous);
-    Files.setLastModifiedTime(previous, FileTime.from(Instant.now().minus(61, ChronoUnit.DAYS)));
 
-    var downloadFuture = source.load(Set.of("python")).pendingDownloads().getFirst().starter().get();
-
-    await().atMost(5, TimeUnit.SECONDS).until(downloadFuture::isCompletedExceptionally);
+    assertThatThrownBy(() -> source.downloadExploded(BinariesArtifact.CSHARP_OSS, "https://binaries.example/plugin.jar",
+      "https://binaries.example/manifest.json", jarPath))
+      .isInstanceOf(IOException.class)
+      .hasMessageContaining("Signature verification failed");
     assertThat(previous).isDirectory();
-    var versionDir = tempDir.resolve("ondemand-plugins").resolve("python").resolve(BinariesArtifact.PYTHON.version());
-    assertThat(versionDir.resolve("plugin")).isEmptyDirectory();
+    assertThat(jarPath).doesNotExist();
     assertThat(versionDir.resolve(BinariesArtifact.MANIFEST_FILE_NAME)).doesNotExist();
+    assertThat(versionDir.resolve(BinariesArtifact.MANIFEST_FILE_NAME + ".tmp")).doesNotExist();
+  }
+
+  @Test
+  void exploded_download_rejects_a_jar_path_without_a_version_directory() {
+    var source = buildSource();
+
+    assertThatThrownBy(() -> source.downloadExploded(BinariesArtifact.CFAMILY_PLUGIN, "https://binaries.example/plugin.jar",
+      "https://binaries.example/manifest.json", Path.of("plugin", "sonar-cpp-plugin.jar")))
+      .isInstanceOf(IOException.class)
+      .hasMessageContaining("version directory");
   }
 
   private static void startDownload(PendingDownload download) {

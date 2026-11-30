@@ -70,7 +70,6 @@ public class SignedCfamilyPluginGenerator {
       new JcaPGPDigestCalculatorProviderBuilder().build().get(HashAlgorithmTags.SHA1), null, null, signerBuilder, null);
     writeArmored(outputDirectory.resolve(PUBLIC_KEY_RESOURCE_PATH), keyRingGenerator.generatePublicKeyRing()::encode);
     writeSignedPlugin(outputDirectory, BinariesArtifact.CFAMILY_PLUGIN, "fake-cpp-plugin.jar", keyPair, signerBuilder);
-    writeSignedPlugin(outputDirectory, BinariesArtifact.JAVASCRIPT, "fake-javascript-plugin.jar", keyPair, signerBuilder);
   }
 
   private static void writeSignedPlugin(Path outputDirectory, BinariesArtifact artifact, String fileName, JcaPGPKeyPair keyPair,

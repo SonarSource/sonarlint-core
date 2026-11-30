@@ -274,11 +274,15 @@ public class BinariesArtifactSource implements ArtifactSource {
     }
   }
 
+  private void downloadExploded(BinariesArtifact artifact, Path jarPath) throws IOException {
+    downloadExploded(artifact, artifact.downloadUrl(), artifact.manifestUrl(), jarPath);
+  }
+
   /**
    * Downloads {@code plugin/<artifact>-<version>.jar} and {@code manifest.json}. A failed download or PGP check leaves
    * the previous version directory in place. Retention cleanup runs only after both files are stored.
    */
-  private void downloadExploded(BinariesArtifact artifact, Path jarPath) throws IOException {
+  void downloadExploded(BinariesArtifact artifact, String jarUrl, String manifestUrl, Path jarPath) throws IOException {
     var versionDirectory = jarPath.getParent().getParent();
     if (versionDirectory == null) {
       throw new IOException("Cannot resolve version directory for " + jarPath);
@@ -287,8 +291,8 @@ public class BinariesArtifactSource implements ArtifactSource {
     var manifestPath = versionDirectory.resolve(BinariesArtifact.MANIFEST_FILE_NAME);
     var tempManifest = versionDirectory.resolve(BinariesArtifact.MANIFEST_FILE_NAME + ".tmp");
     try {
-      downloadTo(artifact.downloadUrl(), tempJar, artifact);
-      downloadTo(artifact.manifestUrl(), tempManifest, artifact);
+      downloadTo(jarUrl, tempJar, artifact);
+      downloadTo(manifestUrl, tempManifest, artifact);
       if (!signatureVerifier.verify(tempJar, artifact)) {
         throw new IOException("Signature verification failed for " + artifact.artifactKey());
       }

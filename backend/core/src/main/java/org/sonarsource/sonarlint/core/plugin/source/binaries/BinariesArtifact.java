@@ -42,17 +42,7 @@ public enum BinariesArtifact {
   OMNISHARP_NET472(SonarPluginDependency.OMNISHARP_NET472, "omnisharp.version", "/OmniSharp-Roslyn/%s/omnisharp-net472.tar.gz",
     "ondemand/omnisharp-net472.tar.gz.asc"),
   OMNISHARP_NET6(SonarPluginDependency.OMNISHARP_NET6, "omnisharp.version", "/OmniSharp-Roslyn/%s/omnisharp-net6.0.tar.gz",
-    "ondemand/omnisharp-net6.0.tar.gz.asc"),
-  /**
-   * ZIP plugin. The version appears twice in the documented exploded layout, so the pattern uses {@code %1$s}.
-   * BUILD-13154 has not published this tree yet.
-   */
-  JAVASCRIPT(SonarPlugin.JS, "javascript.version",
-    "/Distribution/sonar-javascript-plugin/%1$s/plugin/sonar-javascript-plugin-%1$s.jar",
-    "ondemand/sonar-javascript-plugin.jar.asc", true),
-  PYTHON(SonarPlugin.PYTHON, "python.version",
-    "/Distribution/sonar-python-plugin/%1$s/plugin/sonar-python-plugin-%1$s.jar",
-    "ondemand/sonar-python-plugin.jar.asc", true);
+    "ondemand/omnisharp-net6.0.tar.gz.asc");
 
   /** System property to override the download URL pattern for all artifacts, e.g. for testing with a mock server. */
   public static final String PROPERTY_URL_PATTERN = "sonarlint.ondemand.url";
