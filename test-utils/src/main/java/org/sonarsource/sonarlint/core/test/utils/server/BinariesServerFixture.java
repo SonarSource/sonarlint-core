@@ -24,7 +24,7 @@ import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.http.Fault;
 import java.net.URI;
 import java.time.Duration;
-import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -51,7 +51,7 @@ public class BinariesServerFixture {
 
   public static class BinariesServerBuilder {
     private final Consumer<BinariesServer> onStart;
-    private final Map<BinariesArtifact, ResponseDefinitionBuilder> responsesByArtifact = new EnumMap<>(BinariesArtifact.class);
+    private final Map<BinariesArtifact, ResponseDefinitionBuilder> responsesByArtifact = new HashMap<>();
 
     private BinariesServerBuilder(@Nullable Consumer<BinariesServer> onStart) {
       this.onStart = onStart;
