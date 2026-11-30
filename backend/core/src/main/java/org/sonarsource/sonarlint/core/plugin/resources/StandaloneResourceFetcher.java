@@ -27,8 +27,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
-import java.util.function.Function;
+import java.util.Objects;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.io.FileUtils;
 import org.sonar.api.scanner.ResourceFetcher;
@@ -51,36 +50,39 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   private final Path onDemandPluginsDirectory;
   private final Path workDirectory;
   private final Downloader downloader;
-  private final Function<String, Optional<BinariesArtifact>> plugins;
+  private String explodedPluginKeyForTests;
+  private String explodedVersionForTests;
+  private String explodedResourcesRootUrlForTests;
 
   public StandaloneResourceFetcher(Path storageRoot, HttpClientProvider httpClientProvider) {
-    this(storageRoot, httpClientProvider, BinariesArtifact::findByKey);
-  }
-
-  StandaloneResourceFetcher(Path storageRoot, HttpClientProvider httpClientProvider, Function<String, Optional<BinariesArtifact>> plugins) {
-    this(storageRoot, url -> download(httpClientProvider, url), plugins);
+    this(storageRoot, url -> download(httpClientProvider, url));
   }
 
   StandaloneResourceFetcher(Path storageRoot, Downloader downloader) {
-    this(storageRoot, downloader, BinariesArtifact::findByKey);
-  }
-
-  StandaloneResourceFetcher(Path storageRoot, Downloader downloader, Function<String, Optional<BinariesArtifact>> plugins) {
     this.onDemandPluginsDirectory = storageRoot.resolve(BinariesArtifactSource.CACHE_SUBDIR);
     this.workDirectory = storageRoot.resolve("tmp");
     this.downloader = downloader;
-    this.plugins = plugins;
+  }
+
+  /**
+   * Treats an existing catalog key as an exploded ZIP plugin for this fetcher.
+   * The enum keeps the flat URL published for that constant.
+   */
+  void useExplodedPluginForTests(String pluginKey, String version, String resourcesRootUrl) {
+    this.explodedPluginKeyForTests = pluginKey;
+    this.explodedVersionForTests = version;
+    this.explodedResourcesRootUrlForTests = resourcesRootUrl;
   }
 
   @Override
   public Path fetch(String pluginKey, String resourcePath) {
     filename(resourcePath);
-    var artifact = requireExplodedPlugin(pluginKey);
-    var resource = requireResource(artifact, pluginKey, resourcePath);
+    requireExplodedPlugin(pluginKey);
+    var resource = requireResource(pluginKey, resourcePath);
     if (resource.hash() == null || resource.hash().isBlank()) {
       throw new IllegalStateException("Plugin '" + pluginKey + "' has no hash for static resource '" + resourcePath + "'");
     }
-    var bytes = downloader.download(artifact.resourceUrl(resourcePath));
+    var bytes = downloader.download(resourceUrl(pluginKey, resourcePath));
     var actualHash = DigestUtils.sha256Hex(bytes);
     if (!actualHash.equalsIgnoreCase(resource.hash())) {
       throw new IllegalStateException("Static resource '" + resourcePath + "' for plugin '" + pluginKey + "' has SHA-256 " + actualHash + ", expected " + resource.hash());
@@ -119,16 +121,16 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     }
   }
 
-  private StaticResource requireResource(BinariesArtifact artifact, String pluginKey, String resourcePath) {
-    var manifest = readManifest(artifact, pluginKey);
+  private StaticResource requireResource(String pluginKey, String resourcePath) {
+    var manifest = readManifest(pluginKey);
     return manifest.staticResources.stream()
       .filter(resource -> resourcePath.equals(resource.path()))
       .findFirst()
       .orElseThrow(() -> new IllegalStateException("Plugin '" + pluginKey + "' has no static resource '" + resourcePath + "'"));
   }
 
-  private PluginManifest readManifest(BinariesArtifact artifact, String pluginKey) {
-    var manifest = artifact.localManifest(onDemandPluginsDirectory);
+  private PluginManifest readManifest(String pluginKey) {
+    var manifest = manifestPath(pluginKey);
     if (!Files.isRegularFile(manifest)) {
       throw new IllegalStateException("Plugin '" + pluginKey + "' has no manifest");
     }
@@ -145,10 +147,25 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     }
   }
 
-  private BinariesArtifact requireExplodedPlugin(String pluginKey) {
-    return plugins.apply(pluginKey)
-      .filter(BinariesArtifact::isExploded)
-      .orElseThrow(() -> new IllegalStateException("Plugin '" + pluginKey + "' is not a standalone ZIP plugin"));
+  private void requireExplodedPlugin(String pluginKey) {
+    if (Objects.equals(pluginKey, explodedPluginKeyForTests) || BinariesArtifact.findByKey(pluginKey).filter(BinariesArtifact::isExploded).isPresent()) {
+      return;
+    }
+    throw new IllegalStateException("Plugin '" + pluginKey + "' is not a standalone ZIP plugin");
+  }
+
+  private String resourceUrl(String pluginKey, String resourcePath) {
+    if (Objects.equals(pluginKey, explodedPluginKeyForTests)) {
+      return explodedResourcesRootUrlForTests + resourcePath;
+    }
+    return BinariesArtifact.findByKey(pluginKey).orElseThrow().resourceUrl(resourcePath);
+  }
+
+  private Path manifestPath(String pluginKey) {
+    if (Objects.equals(pluginKey, explodedPluginKeyForTests)) {
+      return onDemandPluginsDirectory.resolve(pluginKey).resolve(explodedVersionForTests).resolve(BinariesArtifact.MANIFEST_FILE_NAME);
+    }
+    return BinariesArtifact.findByKey(pluginKey).orElseThrow().localManifest(onDemandPluginsDirectory);
   }
 
   private static byte[] download(HttpClientProvider httpClientProvider, String url) {
