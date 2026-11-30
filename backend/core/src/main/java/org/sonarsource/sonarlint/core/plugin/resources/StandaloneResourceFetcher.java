@@ -175,8 +175,10 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   }
 
   /**
-   * Moves {@code extracting} into {@code destination} unless that directory is already complete.
-   * A complete directory is left in place, including one that finishes while this publish is in progress.
+   * Moves {@code extracting} into {@code destination} unless that directory is already complete, in which case the
+   * complete directory is kept and {@code extracting} is deleted. An incomplete destination is replaced. Races with
+   * another process publishing at the same time are handled by the {@link ConnectedResourceFetcher} helpers this
+   * delegates to, which are tested there.
    */
   static void publishExtraction(Path extracting, Path destination) throws IOException {
     var complete = destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE);
