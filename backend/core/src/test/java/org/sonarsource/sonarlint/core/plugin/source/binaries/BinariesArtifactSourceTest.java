@@ -23,7 +23,11 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.attribute.FileTime;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -66,6 +70,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class BinariesArtifactSourceTest {
+
+  private static final BinariesArtifact EXPLODED = BinariesArtifact.explodedForTests("exploded-test", "1.2.3",
+    "/Distribution/exploded-test/%1$s/plugin/sonar-exploded-test-plugin-%1$s.jar");
 
   @RegisterExtension
   private static final SonarLintLogTester logTester = new SonarLintLogTester();
@@ -274,6 +281,75 @@ class BinariesArtifactSourceTest {
   }
 
   @Test
+  void load_should_reuse_a_verified_exploded_plugin_and_its_manifest() throws Exception {
+    when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(true);
+    var source = buildExplodedSource();
+    var jarPath = explodedJar();
+    Files.createDirectories(jarPath.getParent());
+    Files.writeString(jarPath, "cached-jar");
+    Files.writeString(jarPath.getParent().getParent().resolve(BinariesArtifact.MANIFEST_FILE_NAME), "{}");
+
+    var result = source.load(Set.of(EXPLODED.artifactKey()));
+
+    assertThat(BinariesArtifact.findByKey(EXPLODED.artifactKey())).isEmpty();
+    assertThat(result.pendingDownloads()).isEmpty();
+    assertThat(result.resolvedArtifactsByKey().get(EXPLODED.artifactKey()))
+      .usingRecursiveComparison()
+      .isEqualTo(new ResolvedArtifact(ArtifactState.ACTIVE, jarPath, ArtifactOrigin.ON_DEMAND, Version.create(EXPLODED.version())));
+    verifyNoInteractions(httpClientProvider);
+  }
+
+  @Test
+  void load_should_download_again_when_the_exploded_manifest_is_missing() throws Exception {
+    var requestedUrls = new CopyOnWriteArrayList<String>();
+    mockExplodedDownloads(requestedUrls, true, true);
+    when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(true);
+    var source = buildExplodedSource(Executors.newCachedThreadPool(), new BinariesLocalCacheManager());
+    var jarPath = explodedJar();
+    Files.createDirectories(jarPath.getParent());
+    Files.writeString(jarPath, "stale-jar");
+
+    var result = source.load(Set.of(EXPLODED.artifactKey()));
+    assertThat(result.pendingDownloads()).hasSize(1);
+    result.pendingDownloads().forEach(BinariesArtifactSourceTest::startDownload);
+
+    var manifestPath = jarPath.getParent().getParent().resolve(BinariesArtifact.MANIFEST_FILE_NAME);
+    await().atMost(10, TimeUnit.SECONDS).until(() -> Files.isRegularFile(manifestPath));
+    assertThat(jarPath).content().isEqualTo("jar-bytes");
+    assertThat(requestedUrls).contains(EXPLODED.manifestUrl());
+  }
+
+  @Test
+  void load_should_store_exploded_plugin_and_apply_retention_cleanup() throws Exception {
+    var requestedUrls = new CopyOnWriteArrayList<String>();
+    mockExplodedDownloads(requestedUrls, true, true);
+    when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(true);
+    var source = buildExplodedSource(Executors.newCachedThreadPool(), new BinariesLocalCacheManager());
+    var pluginDirectory = tempDir.resolve("ondemand-plugins").resolve(EXPLODED.artifactKey());
+    var previous = pluginDirectory.resolve("0.9");
+    var expired = pluginDirectory.resolve("0.8");
+    Files.createDirectories(previous);
+    Files.createDirectories(expired);
+    Files.writeString(previous.resolve("previous.txt"), "within-retention");
+    Files.setLastModifiedTime(expired, FileTime.from(Instant.now().minus(61, ChronoUnit.DAYS)));
+
+    source.load(Set.of(EXPLODED.artifactKey())).pendingDownloads().forEach(BinariesArtifactSourceTest::startDownload);
+
+    var jarPath = explodedJar();
+    var manifestPath = pluginDirectory.resolve(EXPLODED.version()).resolve(BinariesArtifact.MANIFEST_FILE_NAME);
+    await().atMost(10, TimeUnit.SECONDS).until(() -> capturedStatuses.size() == EXPLODED.getLanguages().size());
+    assertThat(requestedUrls).containsExactly(EXPLODED.downloadUrl(), EXPLODED.manifestUrl());
+    assertThat(jarPath).isRegularFile();
+    assertThat(manifestPath).content().isEqualTo("{\"resources\":[]}");
+    assertThat(previous).isDirectory();
+    assertThat(expired).doesNotExist();
+    assertThat(capturedStatuses).allSatisfy(status -> {
+      assertThat(status.state()).isEqualTo(ArtifactState.ACTIVE);
+      assertThat(status.path()).isEqualTo(jarPath);
+    });
+  }
+
+  @Test
   void exploded_download_stores_the_jar_and_manifest_and_deletes_temporary_files() throws Exception {
     var requestedUrls = new CopyOnWriteArrayList<String>();
     mockExplodedDownloads(requestedUrls, true, true);
@@ -365,6 +441,23 @@ class BinariesArtifactSourceTest {
     var userPaths = mock(UserPaths.class);
     when(userPaths.getStorageRoot()).thenReturn(tempDir);
     return new BinariesArtifactSource(userPaths, httpClientProvider, eventPublisher, executor, signatureVerifier, binariesLocalCacheManager);
+  }
+
+  private BinariesArtifactSource buildExplodedSource() {
+    return buildExplodedSource(Executors.newCachedThreadPool(), cacheManager);
+  }
+
+  private BinariesArtifactSource buildExplodedSource(ExecutorService executor, BinariesLocalCacheManager binariesLocalCacheManager) {
+    var userPaths = mock(UserPaths.class);
+    when(userPaths.getStorageRoot()).thenReturn(tempDir);
+    var catalog = new ArrayList<>(BinariesArtifact.catalog());
+    catalog.add(EXPLODED);
+    return new BinariesArtifactSource(userPaths, httpClientProvider, eventPublisher, executor, signatureVerifier, binariesLocalCacheManager, catalog);
+  }
+
+  private Path explodedJar() {
+    return tempDir.resolve("ondemand-plugins").resolve(EXPLODED.artifactKey()).resolve(EXPLODED.version()).resolve("plugin")
+      .resolve(EXPLODED.jarFileName());
   }
 
   private void mockExplodedDownloads(List<String> requestedUrls, boolean jarSucceeds, boolean manifestSucceeds) {

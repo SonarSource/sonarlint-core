@@ -26,7 +26,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +53,7 @@ import org.sonarsource.sonarlint.core.plugin.source.LoadResult;
 import org.sonarsource.sonarlint.core.plugin.source.PendingDownload;
 import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
 import org.sonarsource.sonarlint.core.plugin.source.UniqueTaskExecutor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
 
@@ -80,18 +80,27 @@ public class BinariesArtifactSource implements ArtifactSource {
   private final BinariesLocalCacheManager cacheManager;
   private final ApplicationEventPublisher eventPublisher;
   private final UniqueTaskExecutor uniqueTaskExecutor;
+  private final List<BinariesArtifact> catalog;
 
   private final Map<String, Path> cachedArtifactPaths = new ConcurrentHashMap<>();
 
+  @Autowired
   BinariesArtifactSource(UserPaths userPaths, HttpClientProvider httpClientProvider,
     ApplicationEventPublisher eventPublisher, @Qualifier("pluginDownloadExecutor") ExecutorService downloadExecutor,
     BinariesSignatureVerifier signatureVerifier, BinariesLocalCacheManager binariesLocalCacheManager) {
+    this(userPaths, httpClientProvider, eventPublisher, downloadExecutor, signatureVerifier, binariesLocalCacheManager, BinariesArtifact.catalog());
+  }
+
+  BinariesArtifactSource(UserPaths userPaths, HttpClientProvider httpClientProvider,
+    ApplicationEventPublisher eventPublisher, ExecutorService downloadExecutor,
+    BinariesSignatureVerifier signatureVerifier, BinariesLocalCacheManager binariesLocalCacheManager, List<BinariesArtifact> catalog) {
     this.cacheBaseDirectory = userPaths.getStorageRoot().resolve(CACHE_SUBDIR);
     this.httpClientProvider = httpClientProvider;
     this.signatureVerifier = signatureVerifier;
     this.cacheManager = binariesLocalCacheManager;
     this.eventPublisher = eventPublisher;
     this.uniqueTaskExecutor = new UniqueTaskExecutor(downloadExecutor);
+    this.catalog = catalog;
   }
 
   /**
@@ -100,7 +109,7 @@ public class BinariesArtifactSource implements ArtifactSource {
    */
   @Override
   public List<AvailableArtifact> listAvailableArtifacts(Set<SonarLanguage> enabledLanguages) {
-    return Arrays.stream(BinariesArtifact.values())
+    return catalog.stream()
       .filter(artifact -> artifact.getLanguages().stream().anyMatch(enabledLanguages::contains))
       .map(artifact -> new AvailableArtifact(artifact.artifactKey(), Version.create(artifact.version()), false,
         SonarPlugin.findByKey(artifact.artifactKey()).<SonarArtifact>map(p -> p).or(() -> SonarPluginDependency.findByKey(artifact.artifactKey()))))
@@ -112,7 +121,7 @@ public class BinariesArtifactSource implements ArtifactSource {
     var resolved = new HashMap<String, ResolvedArtifact>();
     var pendingDownloads = new ArrayList<PendingDownload>();
     for (var key : artifactKeys) {
-      var artifact = BinariesArtifact.findByKey(key).orElse(null);
+      var artifact = catalog.stream().filter(candidate -> candidate.artifactKey().equals(key)).findFirst().orElse(null);
       if (artifact == null) {
         continue;
       }
@@ -179,6 +188,9 @@ public class BinariesArtifactSource implements ArtifactSource {
     return new ResolvedArtifact(ArtifactState.ACTIVE, artifactPath, ArtifactOrigin.ON_DEMAND, Version.create(artifact.version()));
   }
 
+  /**
+   * Downloads the artifact into the cache. Retention cleanup runs only after the download and signature check succeed.
+   */
   private Path downloadAndCache(BinariesArtifact artifact) throws IOException {
     var pluginPath = buildArtifactLocalPath(artifact);
     downloadAndVerify(artifact, pluginPath);
@@ -280,7 +292,7 @@ public class BinariesArtifactSource implements ArtifactSource {
 
   /**
    * Downloads {@code plugin/<artifact>-<version>.jar} and {@code manifest.json}. A failed download or PGP check leaves
-   * the previous version directory in place. Retention cleanup runs only after both files are stored.
+   * the previous version directory in place.
    */
   void downloadExploded(BinariesArtifact artifact, String jarUrl, String manifestUrl, Path jarPath) throws IOException {
     var versionDirectory = jarPath.getParent().getParent();
