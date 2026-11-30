@@ -82,11 +82,11 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
           .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
         .execute();
       batchMergeIssues(branchName, connectionId, sonarProjectKey, trx, issues);
+      upsertBranchMetadata(trx.dsl(), branchName,
+        SERVER_BRANCHES.LAST_ISSUE_SYNC_TS,
+        SERVER_BRANCHES.LAST_ISSUE_ENABLED_LANGS,
+        Instant.now(), enabledLanguages);
     });
-    upsertBranchMetadata(branchName,
-      SERVER_BRANCHES.LAST_ISSUE_SYNC_TS,
-      SERVER_BRANCHES.LAST_ISSUE_ENABLED_LANGS,
-      Instant.now(), enabledLanguages);
   }
 
   @Override
@@ -99,7 +99,7 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
           .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
         .execute();
       batchMergeHotspots(branchName, connectionId, sonarProjectKey, trx, serverHotspots);
-      upsertBranchMetadata(branchName,
+      upsertBranchMetadata(trx.dsl(), branchName,
         SERVER_BRANCHES.LAST_HOTSPOT_SYNC_TS,
         SERVER_BRANCHES.LAST_HOTSPOT_ENABLED_LANGS,
         Instant.now(), enabledLanguages);
@@ -174,7 +174,7 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
         .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey))
         .execute());
       batchMergeIssues(branchName, connectionId, sonarProjectKey, trx, issuesToMerge);
-      upsertBranchMetadata(branchName,
+      upsertBranchMetadata(trx.dsl(), branchName,
         SERVER_BRANCHES.LAST_ISSUE_SYNC_TS,
         SERVER_BRANCHES.LAST_ISSUE_ENABLED_LANGS,
         syncTimestamp, enabledLanguages);
@@ -193,7 +193,7 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
           .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
         .execute());
       batchMergeTaints(branchName, connectionId, sonarProjectKey, trx, taintsToMerge);
-      upsertBranchMetadata(branchName,
+      upsertBranchMetadata(trx.dsl(), branchName,
         SERVER_BRANCHES.LAST_TAINT_SYNC_TS,
         SERVER_BRANCHES.LAST_TAINT_ENABLED_LANGS,
         syncTimestamp, enabledLanguages);
@@ -212,7 +212,7 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
           .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
         .execute());
       batchMergeHotspots(branchName, connectionId, sonarProjectKey, trx, hotspotsToMerge);
-      upsertBranchMetadata(branchName,
+      upsertBranchMetadata(trx.dsl(), branchName,
         SERVER_BRANCHES.LAST_HOTSPOT_SYNC_TS,
         SERVER_BRANCHES.LAST_HOTSPOT_ENABLED_LANGS,
         syncTimestamp, enabledLanguages);
@@ -274,12 +274,12 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
     return ldt.toInstant(ZoneOffset.UTC);
   }
 
-  private void upsertBranchMetadata(String branchName, TableField<ServerBranchesRecord, LocalDateTime> lastSyncField,
+  private void upsertBranchMetadata(DSLContext dsl, String branchName, TableField<ServerBranchesRecord, LocalDateTime> lastSyncField,
     TableField<ServerBranchesRecord, String[]> enabledLanguagesField, Instant syncTimestamp, Set<SonarLanguage> enabledLanguages) {
     var lastSyncTime = LocalDateTime.ofInstant(syncTimestamp, ZoneOffset.UTC);
     var enabledLanguagesAsJson = mapper.serializeLanguages(enabledLanguages);
 
-    database.insertInto(SERVER_BRANCHES, SERVER_BRANCHES.BRANCH_NAME, SERVER_BRANCHES.CONNECTION_ID, SERVER_BRANCHES.SONAR_PROJECT_KEY, lastSyncField, enabledLanguagesField)
+    dsl.insertInto(SERVER_BRANCHES, SERVER_BRANCHES.BRANCH_NAME, SERVER_BRANCHES.CONNECTION_ID, SERVER_BRANCHES.SONAR_PROJECT_KEY, lastSyncField, enabledLanguagesField)
       .values(branchName, connectionId, sonarProjectKey, lastSyncTime, enabledLanguagesAsJson)
       .onDuplicateKeyUpdate()
       .set(lastSyncField, lastSyncTime)
@@ -324,7 +324,7 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
           .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
         .execute();
       batchMergeTaints(branchName, connectionId, sonarProjectKey, trx, taintIssues);
-      upsertBranchMetadata(branchName,
+      upsertBranchMetadata(trx.dsl(), branchName,
         SERVER_BRANCHES.LAST_TAINT_SYNC_TS,
         SERVER_BRANCHES.LAST_TAINT_ENABLED_LANGS,
         Instant.now(), enabledLanguages);
