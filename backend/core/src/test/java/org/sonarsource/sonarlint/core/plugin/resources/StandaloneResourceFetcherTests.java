@@ -48,16 +48,16 @@ import static org.mockito.Mockito.when;
 class StandaloneResourceFetcherTests {
 
   private static final String TEXT_URL_PATTERN =
-    "https://binaries.sonarsource.com/Distribution/sonar-text-plugin/sonar-text-plugin-%s/sonar-text-plugin-%s.jar";
+    "https://binaries.sonarsource.com/Distribution/sonar-text-plugin/sonar-text-plugin-%s/plugin/sonar-text-plugin-%s.jar";
   private static final String TEXT_VERSION = "2.56.0.14025";
   private static final String TEXT_RESOURCE_URL =
-    "https://binaries.sonarsource.com/Distribution/sonar-text-plugin/sonar-text-plugin-2.56.0.14025/some/nested/file.txt";
+    "https://binaries.sonarsource.com/Distribution/sonar-text-plugin/sonar-text-plugin-2.56.0.14025/resources/some/nested/file.txt";
 
   @TempDir
   Path work;
 
   @Test
-  void fetch_downloads_from_the_directory_that_contains_the_jar() throws IOException {
+  void fetch_downloads_from_the_resources_directory_of_the_exploded_zip() throws IOException {
     var calls = new ArrayList<String>();
     var fetcher = textFetcher(url -> {
       calls.add(url);
@@ -77,18 +77,27 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void fetch_uses_the_binaries_catalog_for_a_flat_jar() {
+  void fetch_downloads_without_authentication() {
     var response = mock(HttpClient.Response.class);
     when(response.isSuccessful()).thenReturn(true);
     when(response.bodyAsStream()).thenAnswer(invocation -> new ByteArrayInputStream("plugin".getBytes(StandardCharsets.UTF_8)));
     var client = mock(HttpClient.class);
-    when(client.get("https://binaries.sonarsource.com/CommercialDistribution/sonar-cfamily-plugin/some/nested/file.txt")).thenReturn(response);
+    when(client.get(TEXT_RESOURCE_URL)).thenReturn(response);
     var provider = mock(HttpClientProvider.class);
     when(provider.getHttpClientWithoutAuth()).thenReturn(client);
 
-    var path = new StandaloneResourceFetcher(work, provider).fetch("cpp", "some/nested/file.txt");
+    var path = textFetcher(url -> StandaloneResourceFetcher.download(provider, url)).fetch("text", "some/nested/file.txt");
 
     assertThat(path).hasContent("plugin");
+  }
+
+  @Test
+  void fetch_fails_for_a_plugin_published_as_a_flat_jar() {
+    var fetcher = new StandaloneResourceFetcher(work, mock(HttpClientProvider.class));
+
+    assertThatThrownBy(() -> fetcher.fetch("cpp", "some/nested/file.txt"))
+      .isInstanceOf(IllegalStateException.class)
+      .hasMessage("Plugin 'cpp' is not published as an exploded ZIP on binaries.sonarsource.com");
   }
 
   @Test
@@ -97,14 +106,14 @@ class StandaloneResourceFetcherTests {
     when(response.isSuccessful()).thenReturn(false);
     when(response.code()).thenReturn(404);
     var client = mock(HttpClient.class);
-    when(client.get("https://binaries.sonarsource.com/CommercialDistribution/sonar-cfamily-plugin/some/nested/file.txt")).thenReturn(response);
+    when(client.get(TEXT_RESOURCE_URL)).thenReturn(response);
     var provider = mock(HttpClientProvider.class);
     when(provider.getHttpClientWithoutAuth()).thenReturn(client);
 
-    var fetcher = new StandaloneResourceFetcher(work, provider);
+    var fetcher = textFetcher(url -> StandaloneResourceFetcher.download(provider, url));
     var before = resourceTemps();
 
-    assertThatThrownBy(() -> fetcher.fetch("cpp", "some/nested/file.txt"))
+    assertThatThrownBy(() -> fetcher.fetch("text", "some/nested/file.txt"))
       .isInstanceOf(IllegalStateException.class)
       .hasMessage("Failed to download static resource: HTTP 404");
     assertThat(resourceTemps()).isEqualTo(before);
@@ -121,7 +130,7 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void fetch_rejects_a_resource_path_that_leaves_the_jar_directory() {
+  void fetch_rejects_a_resource_path_that_leaves_the_resources_directory() {
     var fetcher = textFetcher(url -> "hello".getBytes(StandardCharsets.UTF_8));
 
     assertThatThrownBy(() -> fetcher.fetch("text", "some/../../file.txt"))

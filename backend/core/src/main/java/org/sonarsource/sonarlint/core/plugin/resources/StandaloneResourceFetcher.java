@@ -37,12 +37,15 @@ import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
 import org.sonarsource.sonarlint.core.serverconnection.storage.TarGzUtils;
 
 /**
- * Downloads a standalone static resource from the directory that contains the catalog JAR.
+ * Downloads a standalone static resource from the {@code resources/} directory of the exploded ZIP
+ * that contains the catalog JAR under {@code plugin/}.
  * Each call downloads the file again into the work directory.
  */
 public class StandaloneResourceFetcher implements ResourceFetcher {
 
   private static final String STANDALONE_RESOURCES = "standalone-resources";
+  private static final String PLUGIN_DIRECTORY = "plugin";
+  private static final String RESOURCES_DIRECTORY = "resources";
 
   private final Path workDir;
   private final Downloader downloader;
@@ -85,15 +88,28 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     }
   }
 
+  /**
+   * A ZIP plugin is exploded on binaries as {@code <aid>-<version>/plugin/<aid>-<version>.jar} next to
+   * {@code <aid>-<version>/resources/...}, so the resources live in the sibling of the JAR's directory.
+   */
   static String resourceUrl(String urlPattern, String version, String resourcePath) {
-    var jarUrl = String.format(urlPattern, version, version);
-    return URI.create(jarUrl).resolve(resourcePath).toString();
+    var jarUrl = URI.create(String.format(urlPattern, version, version));
+    return jarUrl.resolve("../" + RESOURCES_DIRECTORY + "/").resolve(resourcePath).toString();
   }
 
   private CatalogEntry requireEntry(String pluginKey, String resourcePath) {
     validateResourcePath(resourcePath);
-    return catalog.find(pluginKey)
+    var entry = catalog.find(pluginKey)
       .orElseThrow(() -> new IllegalStateException("Plugin '" + pluginKey + "' is not available from binaries.sonarsource.com"));
+    if (!isExplodedZipJar(entry.urlPattern())) {
+      throw new IllegalStateException("Plugin '" + pluginKey + "' is not published as an exploded ZIP on binaries.sonarsource.com");
+    }
+    return entry;
+  }
+
+  private static boolean isExplodedZipJar(String urlPattern) {
+    var segments = urlPattern.split("/");
+    return segments.length >= 2 && PLUGIN_DIRECTORY.equals(segments[segments.length - 2]);
   }
 
   private static Optional<CatalogEntry> findCatalogEntry(String pluginKey) {
