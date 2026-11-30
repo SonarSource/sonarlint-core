@@ -27,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
@@ -248,6 +249,35 @@ class StandaloneResourceFetcherTests {
     assertThat(calls).hasValue(2);
     assertThat(extracted.resolve("hello.txt")).hasContent("hello");
     assertThat(extracted.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isEmptyFile();
+  }
+
+  @Test
+  void fetch_and_extract_keeps_a_readable_archive_when_extraction_fails() {
+    var fetcher = textFetcher(url -> zip("../outside.txt", "escape"));
+
+    assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/native.zip"))
+      .isInstanceOf(IllegalStateException.class)
+      .hasMessageContaining("outside the target directory");
+
+    assertThat(cached("some/nested/native.zip")).isRegularFile();
+    assertThat(cached("some/nested/native.zip.extracted")).doesNotExist();
+  }
+
+  @Test
+  void archive_is_readable_only_when_every_entry_can_be_read() throws IOException {
+    var zip = Files.write(storage.resolve("good.zip"), zip("hello.txt", "hello"));
+    var tarGz = Files.write(storage.resolve("good.tar.gz"), tarGz("hello.txt", "hello"));
+    var zipBytes = zip("hello.txt", "hello");
+    var truncatedZip = Files.write(storage.resolve("truncated.zip"), Arrays.copyOf(zipBytes, zipBytes.length / 2));
+    var tarGzBytes = tarGz("hello.txt", "hello");
+    var truncatedTarGz = Files.write(storage.resolve("truncated.tar.gz"), Arrays.copyOf(tarGzBytes, tarGzBytes.length / 2));
+    var html = Files.writeString(storage.resolve("page.tar.gz"), "<html>proxy error</html>");
+
+    assertThat(StandaloneResourceFetcher.isReadable("good.zip", zip)).isTrue();
+    assertThat(StandaloneResourceFetcher.isReadable("good.tar.gz", tarGz)).isTrue();
+    assertThat(StandaloneResourceFetcher.isReadable("truncated.zip", truncatedZip)).isFalse();
+    assertThat(StandaloneResourceFetcher.isReadable("truncated.tar.gz", truncatedTarGz)).isFalse();
+    assertThat(StandaloneResourceFetcher.isReadable("page.tar.gz", html)).isFalse();
   }
 
   @Test

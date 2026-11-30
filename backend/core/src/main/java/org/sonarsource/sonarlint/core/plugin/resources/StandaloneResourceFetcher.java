@@ -19,7 +19,9 @@
  */
 package org.sonarsource.sonarlint.core.plugin.resources;
 
+import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -29,6 +31,9 @@ import java.nio.file.StandardCopyOption;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.zip.ZipFile;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
 import org.apache.commons.io.FileUtils;
 import org.sonar.api.scanner.ResourceFetcher;
 import org.sonar.api.utils.ZipUtils;
@@ -192,14 +197,49 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
 
   /**
    * Standalone downloads have no checksum, so an archive that cannot be unpacked may be a bad download such as a proxy
-   * error page. Deleting it makes the next call download it again instead of failing on the same cached file.
+   * error page. Such an archive is deleted so the next call downloads it again. An archive that reads cleanly is kept,
+   * because the failure came from writing the extraction, for example a full disk.
    */
   private static void extractOrDiscard(String resourcePath, Path archive, Path destination) throws IOException {
     try {
       extract(resourcePath, archive, destination);
     } catch (IOException | RuntimeException e) {
-      FileUtils.deleteQuietly(archive.toFile());
+      if (!isReadable(resourcePath, archive)) {
+        FileUtils.deleteQuietly(archive.toFile());
+      }
       throw e;
+    }
+  }
+
+  static boolean isReadable(String resourcePath, Path archive) {
+    try {
+      if (isZip(resourcePath)) {
+        readZip(archive);
+      } else {
+        readTarGz(archive);
+      }
+      return true;
+    } catch (IOException | RuntimeException e) {
+      return false;
+    }
+  }
+
+  private static void readZip(Path archive) throws IOException {
+    try (var zip = new ZipFile(archive.toFile())) {
+      var entries = zip.entries();
+      while (entries.hasMoreElements()) {
+        try (var entry = zip.getInputStream(entries.nextElement())) {
+          entry.transferTo(OutputStream.nullOutputStream());
+        }
+      }
+    }
+  }
+
+  private static void readTarGz(Path archive) throws IOException {
+    try (var tar = new TarArchiveInputStream(new GzipCompressorInputStream(new BufferedInputStream(Files.newInputStream(archive))))) {
+      while (tar.getNextEntry() != null) {
+        tar.transferTo(OutputStream.nullOutputStream());
+      }
     }
   }
 
