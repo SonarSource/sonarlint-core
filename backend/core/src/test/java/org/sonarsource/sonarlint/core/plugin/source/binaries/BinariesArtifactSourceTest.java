@@ -27,7 +27,6 @@ import java.nio.file.attribute.FileTime;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -71,8 +70,8 @@ import static org.mockito.Mockito.when;
 
 class BinariesArtifactSourceTest {
 
-  private static final BinariesArtifact EXPLODED = BinariesArtifact.explodedForTests("exploded-test", "1.2.3",
-    "/Distribution/exploded-test/%1$s/plugin/sonar-exploded-test-plugin-%1$s.jar");
+  private static final String EXPLODED_JAR_URL = "https://binaries.example/Distribution/sonar-cfamily-plugin/1/plugin/sonar-cpp-plugin.jar";
+  private static final String EXPLODED_MANIFEST_URL = "https://binaries.example/Distribution/sonar-cfamily-plugin/1/manifest.json";
 
   @RegisterExtension
   private static final SonarLintLogTester logTester = new SonarLintLogTester();
@@ -289,13 +288,13 @@ class BinariesArtifactSourceTest {
     Files.writeString(jarPath, "cached-jar");
     Files.writeString(jarPath.getParent().getParent().resolve(BinariesArtifact.MANIFEST_FILE_NAME), "{}");
 
-    var result = source.load(Set.of(EXPLODED.artifactKey()));
+    var result = source.load(Set.of("cpp"));
 
-    assertThat(BinariesArtifact.findByKey(EXPLODED.artifactKey())).isEmpty();
+    assertThat(BinariesArtifact.CFAMILY_PLUGIN.isExploded()).isFalse();
     assertThat(result.pendingDownloads()).isEmpty();
-    assertThat(result.resolvedArtifactsByKey().get(EXPLODED.artifactKey()))
+    assertThat(result.resolvedArtifactsByKey().get("cpp"))
       .usingRecursiveComparison()
-      .isEqualTo(new ResolvedArtifact(ArtifactState.ACTIVE, jarPath, ArtifactOrigin.ON_DEMAND, Version.create(EXPLODED.version())));
+      .isEqualTo(new ResolvedArtifact(ArtifactState.ACTIVE, jarPath, ArtifactOrigin.ON_DEMAND, Version.create(BinariesArtifact.CFAMILY_PLUGIN.version())));
     verifyNoInteractions(httpClientProvider);
   }
 
@@ -309,14 +308,14 @@ class BinariesArtifactSourceTest {
     Files.createDirectories(jarPath.getParent());
     Files.writeString(jarPath, "stale-jar");
 
-    var result = source.load(Set.of(EXPLODED.artifactKey()));
+    var result = source.load(Set.of("cpp"));
     assertThat(result.pendingDownloads()).hasSize(1);
     result.pendingDownloads().forEach(BinariesArtifactSourceTest::startDownload);
 
     var manifestPath = jarPath.getParent().getParent().resolve(BinariesArtifact.MANIFEST_FILE_NAME);
     await().atMost(10, TimeUnit.SECONDS).until(() -> Files.isRegularFile(manifestPath));
     assertThat(jarPath).content().isEqualTo("jar-bytes");
-    assertThat(requestedUrls).contains(EXPLODED.manifestUrl());
+    assertThat(requestedUrls).contains(EXPLODED_MANIFEST_URL);
   }
 
   @Test
@@ -325,7 +324,7 @@ class BinariesArtifactSourceTest {
     mockExplodedDownloads(requestedUrls, true, true);
     when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(true);
     var source = buildExplodedSource(Executors.newCachedThreadPool(), new BinariesLocalCacheManager());
-    var pluginDirectory = tempDir.resolve("ondemand-plugins").resolve(EXPLODED.artifactKey());
+    var pluginDirectory = tempDir.resolve("ondemand-plugins").resolve("cpp");
     var previous = pluginDirectory.resolve("0.9");
     var expired = pluginDirectory.resolve("0.8");
     Files.createDirectories(previous);
@@ -333,12 +332,12 @@ class BinariesArtifactSourceTest {
     Files.writeString(previous.resolve("previous.txt"), "within-retention");
     Files.setLastModifiedTime(expired, FileTime.from(Instant.now().minus(61, ChronoUnit.DAYS)));
 
-    source.load(Set.of(EXPLODED.artifactKey())).pendingDownloads().forEach(BinariesArtifactSourceTest::startDownload);
+    source.load(Set.of("cpp")).pendingDownloads().forEach(BinariesArtifactSourceTest::startDownload);
 
     var jarPath = explodedJar();
-    var manifestPath = pluginDirectory.resolve(EXPLODED.version()).resolve(BinariesArtifact.MANIFEST_FILE_NAME);
-    await().atMost(10, TimeUnit.SECONDS).until(() -> capturedStatuses.size() == EXPLODED.getLanguages().size());
-    assertThat(requestedUrls).containsExactly(EXPLODED.downloadUrl(), EXPLODED.manifestUrl());
+    var manifestPath = pluginDirectory.resolve(BinariesArtifact.CFAMILY_PLUGIN.version()).resolve(BinariesArtifact.MANIFEST_FILE_NAME);
+    await().atMost(10, TimeUnit.SECONDS).until(() -> capturedStatuses.size() == BinariesArtifact.CFAMILY_PLUGIN.getLanguages().size());
+    assertThat(requestedUrls).containsExactly(EXPLODED_JAR_URL, EXPLODED_MANIFEST_URL);
     assertThat(jarPath).isRegularFile();
     assertThat(manifestPath).content().isEqualTo("{\"resources\":[]}");
     assertThat(previous).isDirectory();
@@ -448,16 +447,14 @@ class BinariesArtifactSourceTest {
   }
 
   private BinariesArtifactSource buildExplodedSource(ExecutorService executor, BinariesLocalCacheManager binariesLocalCacheManager) {
-    var userPaths = mock(UserPaths.class);
-    when(userPaths.getStorageRoot()).thenReturn(tempDir);
-    var catalog = new ArrayList<>(BinariesArtifact.catalog());
-    catalog.add(EXPLODED);
-    return new BinariesArtifactSource(userPaths, httpClientProvider, eventPublisher, executor, signatureVerifier, binariesLocalCacheManager, catalog);
+    var source = buildSource(executor, binariesLocalCacheManager);
+    source.useExplodedLayoutForTests(BinariesArtifact.CFAMILY_PLUGIN, EXPLODED_JAR_URL, EXPLODED_MANIFEST_URL);
+    return source;
   }
 
   private Path explodedJar() {
-    return tempDir.resolve("ondemand-plugins").resolve(EXPLODED.artifactKey()).resolve(EXPLODED.version()).resolve("plugin")
-      .resolve(EXPLODED.jarFileName());
+    return tempDir.resolve("ondemand-plugins").resolve("cpp").resolve(BinariesArtifact.CFAMILY_PLUGIN.version()).resolve("plugin")
+      .resolve(BinariesArtifact.CFAMILY_PLUGIN.jarFileName());
   }
 
   private void mockExplodedDownloads(List<String> requestedUrls, boolean jarSucceeds, boolean manifestSucceeds) {

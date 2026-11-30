@@ -26,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +54,6 @@ import org.sonarsource.sonarlint.core.plugin.source.LoadResult;
 import org.sonarsource.sonarlint.core.plugin.source.PendingDownload;
 import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
 import org.sonarsource.sonarlint.core.plugin.source.UniqueTaskExecutor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
 
@@ -80,27 +80,31 @@ public class BinariesArtifactSource implements ArtifactSource {
   private final BinariesLocalCacheManager cacheManager;
   private final ApplicationEventPublisher eventPublisher;
   private final UniqueTaskExecutor uniqueTaskExecutor;
-  private final List<BinariesArtifact> catalog;
+  private BinariesArtifact explodedForTests;
+  private String explodedJarUrlForTests;
+  private String explodedManifestUrlForTests;
 
   private final Map<String, Path> cachedArtifactPaths = new ConcurrentHashMap<>();
 
-  @Autowired
   BinariesArtifactSource(UserPaths userPaths, HttpClientProvider httpClientProvider,
     ApplicationEventPublisher eventPublisher, @Qualifier("pluginDownloadExecutor") ExecutorService downloadExecutor,
     BinariesSignatureVerifier signatureVerifier, BinariesLocalCacheManager binariesLocalCacheManager) {
-    this(userPaths, httpClientProvider, eventPublisher, downloadExecutor, signatureVerifier, binariesLocalCacheManager, BinariesArtifact.catalog());
-  }
-
-  BinariesArtifactSource(UserPaths userPaths, HttpClientProvider httpClientProvider,
-    ApplicationEventPublisher eventPublisher, ExecutorService downloadExecutor,
-    BinariesSignatureVerifier signatureVerifier, BinariesLocalCacheManager binariesLocalCacheManager, List<BinariesArtifact> catalog) {
     this.cacheBaseDirectory = userPaths.getStorageRoot().resolve(CACHE_SUBDIR);
     this.httpClientProvider = httpClientProvider;
     this.signatureVerifier = signatureVerifier;
     this.cacheManager = binariesLocalCacheManager;
     this.eventPublisher = eventPublisher;
     this.uniqueTaskExecutor = new UniqueTaskExecutor(downloadExecutor);
-    this.catalog = catalog;
+  }
+
+  /**
+   * Treats an existing catalog constant as an exploded ZIP plugin for this source.
+   * The enum keeps the flat URL published for that constant.
+   */
+  void useExplodedLayoutForTests(BinariesArtifact artifact, String jarUrl, String manifestUrl) {
+    this.explodedForTests = artifact;
+    this.explodedJarUrlForTests = jarUrl;
+    this.explodedManifestUrlForTests = manifestUrl;
   }
 
   /**
@@ -109,7 +113,7 @@ public class BinariesArtifactSource implements ArtifactSource {
    */
   @Override
   public List<AvailableArtifact> listAvailableArtifacts(Set<SonarLanguage> enabledLanguages) {
-    return catalog.stream()
+    return Arrays.stream(BinariesArtifact.values())
       .filter(artifact -> artifact.getLanguages().stream().anyMatch(enabledLanguages::contains))
       .map(artifact -> new AvailableArtifact(artifact.artifactKey(), Version.create(artifact.version()), false,
         SonarPlugin.findByKey(artifact.artifactKey()).<SonarArtifact>map(p -> p).or(() -> SonarPluginDependency.findByKey(artifact.artifactKey()))))
@@ -121,7 +125,7 @@ public class BinariesArtifactSource implements ArtifactSource {
     var resolved = new HashMap<String, ResolvedArtifact>();
     var pendingDownloads = new ArrayList<PendingDownload>();
     for (var key : artifactKeys) {
-      var artifact = catalog.stream().filter(candidate -> candidate.artifactKey().equals(key)).findFirst().orElse(null);
+      var artifact = BinariesArtifact.findByKey(key).orElse(null);
       if (artifact == null) {
         continue;
       }
@@ -178,7 +182,7 @@ public class BinariesArtifactSource implements ArtifactSource {
         return false;
       }
     }
-    if (artifact.isExploded() && !Files.isRegularFile(manifestPath(pluginPath))) {
+    if (isExploded(artifact) && !Files.isRegularFile(manifestPath(pluginPath))) {
       return false;
     }
     return signatureVerifier.verify(pluginPath, artifact);
@@ -258,7 +262,7 @@ public class BinariesArtifactSource implements ArtifactSource {
 
   private void downloadAndVerify(BinariesArtifact artifact, Path targetPath) throws IOException {
     Files.createDirectories(targetPath.getParent());
-    if (artifact.isExploded()) {
+    if (isExploded(artifact)) {
       downloadExploded(artifact, targetPath);
       return;
     }
@@ -287,7 +291,25 @@ public class BinariesArtifactSource implements ArtifactSource {
   }
 
   private void downloadExploded(BinariesArtifact artifact, Path jarPath) throws IOException {
-    downloadExploded(artifact, artifact.downloadUrl(), artifact.manifestUrl(), jarPath);
+    downloadExploded(artifact, explodedJarUrl(artifact), explodedManifestUrl(artifact), jarPath);
+  }
+
+  private boolean isExploded(BinariesArtifact artifact) {
+    return artifact.isExploded() || artifact == explodedForTests;
+  }
+
+  private String explodedJarUrl(BinariesArtifact artifact) {
+    if (artifact == explodedForTests) {
+      return explodedJarUrlForTests;
+    }
+    return artifact.downloadUrl();
+  }
+
+  private String explodedManifestUrl(BinariesArtifact artifact) {
+    if (artifact == explodedForTests) {
+      return explodedManifestUrlForTests;
+    }
+    return artifact.manifestUrl();
   }
 
   /**
@@ -350,7 +372,7 @@ public class BinariesArtifactSource implements ArtifactSource {
     if (artifact.isArchive()) {
       return base;
     }
-    if (artifact.isExploded()) {
+    if (isExploded(artifact)) {
       return base.resolve("plugin").resolve(artifact.jarFileName());
     }
     return base.resolve(String.format("sonar-%s-plugin-%s.jar", artifactKey, version));
