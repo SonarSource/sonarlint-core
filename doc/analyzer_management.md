@@ -76,11 +76,6 @@ Backed by `binaries.sonarsource.com`. Handles both **plugins** (CFamily, C# OSS)
 dependencies** (OmniSharp distributions). Artifacts are cached under
 `<storage-root>/ondemand-plugins/`.
 
-A ZIP plugin is downloaded from the exploded tree `Distribution/<artifact>/{version}/`:
-`plugin/<artifact>-{version}.jar` and `manifest.json`. The JAR is checked with the PGP signature
-bundled in SLCORE. After that check passes, version directories older than 60 days are removed, the
-same retention used for CFamily and C#. A failed download leaves the previous version in place.
-
 - `listAvailableArtifacts(Set<SonarLanguage> enabledLanguages)` lists artifacts available on Binaries.
 - `load(keys)` checks the cache first. For each missing artifact, it returns a
   `DOWNLOADING` result and a pending supplier. The supplier starts the download after the

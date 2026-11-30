@@ -27,7 +27,6 @@ import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 import uk.org.webcompere.systemstubs.properties.SystemProperties;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @ExtendWith(SystemStubsExtension.class)
 class BinariesArtifactTest {
@@ -107,17 +106,6 @@ class BinariesArtifactTest {
       .isEqualTo("https://binaries.sonarsource.com/OmniSharp-Roslyn/%s/omnisharp-net472.tar.gz");
     assertThat(BinariesArtifact.OMNISHARP_NET6.urlPattern())
       .isEqualTo("https://binaries.sonarsource.com/OmniSharp-Roslyn/%s/omnisharp-net6.0.tar.gz");
-  }
-
-  @Test
-  void should_keep_flat_plugins_out_of_the_exploded_tree() {
-    assertThat(BinariesArtifact.CFAMILY_PLUGIN.isExploded()).isFalse();
-    assertThat(BinariesArtifact.CSHARP_OSS.isExploded()).isFalse();
-    assertThat(BinariesArtifact.OMNISHARP_NET6.isExploded()).isFalse();
-    assertThat(BinariesArtifact.CFAMILY_PLUGIN.jarFileName()).isEqualTo("sonar-cpp-plugin-" + BinariesArtifact.CFAMILY_PLUGIN.version() + ".jar");
-    assertThatThrownBy(BinariesArtifact.CFAMILY_PLUGIN::manifestUrl)
-      .isInstanceOf(IllegalStateException.class)
-      .hasMessage("No manifest for cpp");
   }
 
 }

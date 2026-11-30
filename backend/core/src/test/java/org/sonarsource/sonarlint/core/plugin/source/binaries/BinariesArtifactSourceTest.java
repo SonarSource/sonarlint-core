@@ -23,10 +23,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
-import java.nio.file.attribute.FileTime;
 import java.nio.file.Path;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -58,7 +55,6 @@ import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
 import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -69,9 +65,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class BinariesArtifactSourceTest {
-
-  private static final String EXPLODED_JAR_URL = "https://binaries.example/Distribution/sonar-cfamily-plugin/1/plugin/sonar-cpp-plugin.jar";
-  private static final String EXPLODED_MANIFEST_URL = "https://binaries.example/Distribution/sonar-cfamily-plugin/1/manifest.json";
 
   @RegisterExtension
   private static final SonarLintLogTester logTester = new SonarLintLogTester();
@@ -279,151 +272,6 @@ class BinariesArtifactSourceTest {
       .containsOnly("cpp", "csharp", "omnisharp-mono", "omnisharp-net472", "omnisharp-net6");
   }
 
-  @Test
-  void load_should_reuse_a_verified_exploded_plugin_and_its_manifest() throws Exception {
-    when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(true);
-    var source = buildExplodedSource();
-    var jarPath = explodedJar();
-    Files.createDirectories(jarPath.getParent());
-    Files.writeString(jarPath, "cached-jar");
-    Files.writeString(jarPath.getParent().getParent().resolve(BinariesArtifact.MANIFEST_FILE_NAME), "{}");
-
-    var result = source.load(Set.of("cpp"));
-
-    assertThat(BinariesArtifact.CFAMILY_PLUGIN.isExploded()).isFalse();
-    assertThat(result.pendingDownloads()).isEmpty();
-    assertThat(result.resolvedArtifactsByKey().get("cpp"))
-      .usingRecursiveComparison()
-      .isEqualTo(new ResolvedArtifact(ArtifactState.ACTIVE, jarPath, ArtifactOrigin.ON_DEMAND, Version.create(BinariesArtifact.CFAMILY_PLUGIN.version())));
-    verifyNoInteractions(httpClientProvider);
-  }
-
-  @Test
-  void load_should_download_again_when_the_exploded_manifest_is_missing() throws Exception {
-    var requestedUrls = new CopyOnWriteArrayList<String>();
-    mockExplodedDownloads(requestedUrls, true, true);
-    when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(true);
-    var source = buildExplodedSource(Executors.newCachedThreadPool(), new BinariesLocalCacheManager());
-    var jarPath = explodedJar();
-    Files.createDirectories(jarPath.getParent());
-    Files.writeString(jarPath, "stale-jar");
-
-    var result = source.load(Set.of("cpp"));
-    assertThat(result.pendingDownloads()).hasSize(1);
-    result.pendingDownloads().forEach(BinariesArtifactSourceTest::startDownload);
-
-    var manifestPath = jarPath.getParent().getParent().resolve(BinariesArtifact.MANIFEST_FILE_NAME);
-    await().atMost(10, TimeUnit.SECONDS).until(() -> Files.isRegularFile(manifestPath));
-    assertThat(jarPath).content().isEqualTo("jar-bytes");
-    assertThat(requestedUrls).contains(EXPLODED_MANIFEST_URL);
-  }
-
-  @Test
-  void load_should_store_exploded_plugin_and_apply_retention_cleanup() throws Exception {
-    var requestedUrls = new CopyOnWriteArrayList<String>();
-    mockExplodedDownloads(requestedUrls, true, true);
-    when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(true);
-    var source = buildExplodedSource(Executors.newCachedThreadPool(), new BinariesLocalCacheManager());
-    var pluginDirectory = tempDir.resolve("ondemand-plugins").resolve("cpp");
-    var previous = pluginDirectory.resolve("0.9");
-    var expired = pluginDirectory.resolve("0.8");
-    Files.createDirectories(previous);
-    Files.createDirectories(expired);
-    Files.writeString(previous.resolve("previous.txt"), "within-retention");
-    Files.setLastModifiedTime(expired, FileTime.from(Instant.now().minus(61, ChronoUnit.DAYS)));
-
-    source.load(Set.of("cpp")).pendingDownloads().forEach(BinariesArtifactSourceTest::startDownload);
-
-    var jarPath = explodedJar();
-    var manifestPath = pluginDirectory.resolve(BinariesArtifact.CFAMILY_PLUGIN.version()).resolve(BinariesArtifact.MANIFEST_FILE_NAME);
-    await().atMost(10, TimeUnit.SECONDS).until(() -> capturedStatuses.size() == BinariesArtifact.CFAMILY_PLUGIN.getLanguages().size());
-    assertThat(requestedUrls).containsExactly(EXPLODED_JAR_URL, EXPLODED_MANIFEST_URL);
-    assertThat(jarPath).isRegularFile();
-    assertThat(manifestPath).content().isEqualTo("{\"resources\":[]}");
-    assertThat(previous).isDirectory();
-    assertThat(expired).doesNotExist();
-    assertThat(capturedStatuses).allSatisfy(status -> {
-      assertThat(status.state()).isEqualTo(ArtifactState.ACTIVE);
-      assertThat(status.path()).isEqualTo(jarPath);
-    });
-  }
-
-  @Test
-  void exploded_download_stores_the_jar_and_manifest_and_deletes_temporary_files() throws Exception {
-    var requestedUrls = new CopyOnWriteArrayList<String>();
-    mockExplodedDownloads(requestedUrls, true, true);
-    when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(true);
-    var source = buildSource();
-    var versionDir = tempDir.resolve("cpp").resolve(BinariesArtifact.CFAMILY_PLUGIN.version());
-    var jarPath = versionDir.resolve("plugin").resolve(BinariesArtifact.CFAMILY_PLUGIN.jarFileName());
-    Files.createDirectories(jarPath.getParent());
-    var previous = versionDir.getParent().resolve("0.9");
-    Files.createDirectories(previous);
-    Files.writeString(previous.resolve("previous.txt"), "still-here");
-    var jarUrl = "https://binaries.example/Distribution/sonar-cfamily-plugin/1/plugin/sonar-cpp-plugin.jar";
-    var manifestUrl = "https://binaries.example/Distribution/sonar-cfamily-plugin/1/manifest.json";
-
-    source.downloadExploded(BinariesArtifact.CFAMILY_PLUGIN, jarUrl, manifestUrl, jarPath);
-
-    assertThat(requestedUrls).containsExactly(jarUrl, manifestUrl);
-    assertThat(jarPath).content().isEqualTo("jar-bytes");
-    assertThat(versionDir.resolve(BinariesArtifact.MANIFEST_FILE_NAME)).content().isEqualTo("{\"resources\":[]}");
-    assertThat(jarPath.resolveSibling(jarPath.getFileName() + ".tmp")).doesNotExist();
-    assertThat(versionDir.resolve(BinariesArtifact.MANIFEST_FILE_NAME + ".tmp")).doesNotExist();
-    assertThat(previous).isDirectory();
-  }
-
-  @Test
-  void exploded_download_deletes_partial_files_when_the_manifest_cannot_be_downloaded() throws Exception {
-    mockExplodedDownloads(new CopyOnWriteArrayList<>(), true, false);
-    var source = buildSource();
-    var versionDir = tempDir.resolve("cpp").resolve("1");
-    var jarPath = versionDir.resolve("plugin").resolve("sonar-cpp-plugin.jar");
-    Files.createDirectories(jarPath.getParent());
-    var previous = versionDir.getParent().resolve("0.9");
-    Files.createDirectories(previous);
-
-    assertThatThrownBy(() -> source.downloadExploded(BinariesArtifact.CFAMILY_PLUGIN, "https://binaries.example/plugin.jar",
-      "https://binaries.example/manifest.json", jarPath))
-      .isInstanceOf(IOException.class)
-      .hasMessageContaining("HTTP 404");
-    assertThat(previous).isDirectory();
-    assertThat(jarPath).doesNotExist();
-    assertThat(versionDir.resolve(BinariesArtifact.MANIFEST_FILE_NAME)).doesNotExist();
-    assertThat(jarPath.resolveSibling(jarPath.getFileName() + ".tmp")).doesNotExist();
-  }
-
-  @Test
-  void exploded_download_deletes_partial_files_when_the_signature_check_fails() throws Exception {
-    mockExplodedDownloads(new CopyOnWriteArrayList<>(), true, true);
-    when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(false);
-    var source = buildSource();
-    var versionDir = tempDir.resolve("csharp").resolve("1");
-    var jarPath = versionDir.resolve("plugin").resolve("sonar-csharp-plugin.jar");
-    Files.createDirectories(jarPath.getParent());
-    var previous = versionDir.getParent().resolve("0.9");
-    Files.createDirectories(previous);
-
-    assertThatThrownBy(() -> source.downloadExploded(BinariesArtifact.CSHARP_OSS, "https://binaries.example/plugin.jar",
-      "https://binaries.example/manifest.json", jarPath))
-      .isInstanceOf(IOException.class)
-      .hasMessageContaining("Signature verification failed");
-    assertThat(previous).isDirectory();
-    assertThat(jarPath).doesNotExist();
-    assertThat(versionDir.resolve(BinariesArtifact.MANIFEST_FILE_NAME)).doesNotExist();
-    assertThat(versionDir.resolve(BinariesArtifact.MANIFEST_FILE_NAME + ".tmp")).doesNotExist();
-  }
-
-  @Test
-  void exploded_download_rejects_a_jar_path_without_a_version_directory() {
-    var source = buildSource();
-
-    assertThatThrownBy(() -> source.downloadExploded(BinariesArtifact.CFAMILY_PLUGIN, "https://binaries.example/plugin.jar",
-      "https://binaries.example/manifest.json", Path.of("plugin", "sonar-cpp-plugin.jar")))
-      .isInstanceOf(IOException.class)
-      .hasMessageContaining("version directory");
-  }
-
   private static void startDownload(PendingDownload download) {
     download.starter().get();
   }
@@ -433,45 +281,9 @@ class BinariesArtifactSourceTest {
   }
 
   private BinariesArtifactSource buildSource(ExecutorService executor) {
-    return buildSource(executor, cacheManager);
-  }
-
-  private BinariesArtifactSource buildSource(ExecutorService executor, BinariesLocalCacheManager binariesLocalCacheManager) {
     var userPaths = mock(UserPaths.class);
     when(userPaths.getStorageRoot()).thenReturn(tempDir);
-    return new BinariesArtifactSource(userPaths, httpClientProvider, eventPublisher, executor, signatureVerifier, binariesLocalCacheManager);
-  }
-
-  private BinariesArtifactSource buildExplodedSource() {
-    return buildExplodedSource(Executors.newCachedThreadPool(), cacheManager);
-  }
-
-  private BinariesArtifactSource buildExplodedSource(ExecutorService executor, BinariesLocalCacheManager binariesLocalCacheManager) {
-    var source = buildSource(executor, binariesLocalCacheManager);
-    source.useExplodedLayoutForTests(BinariesArtifact.CFAMILY_PLUGIN, EXPLODED_JAR_URL, EXPLODED_MANIFEST_URL);
-    return source;
-  }
-
-  private Path explodedJar() {
-    return tempDir.resolve("ondemand-plugins").resolve("cpp").resolve(BinariesArtifact.CFAMILY_PLUGIN.version()).resolve("plugin")
-      .resolve(BinariesArtifact.CFAMILY_PLUGIN.jarFileName());
-  }
-
-  private void mockExplodedDownloads(List<String> requestedUrls, boolean jarSucceeds, boolean manifestSucceeds) {
-    var httpClient = mock(HttpClient.class);
-    when(httpClient.get(anyString())).thenAnswer(invocation -> {
-      var url = invocation.getArgument(0, String.class);
-      requestedUrls.add(url);
-      var manifest = url.endsWith("/" + BinariesArtifact.MANIFEST_FILE_NAME);
-      var response = mock(HttpClient.Response.class);
-      var success = manifest ? manifestSucceeds : jarSucceeds;
-      when(response.isSuccessful()).thenReturn(success);
-      when(response.code()).thenReturn(success ? 200 : 404);
-      var body = manifest ? "{\"resources\":[]}" : "jar-bytes";
-      when(response.bodyAsStream()).thenAnswer(ignored -> new ByteArrayInputStream(body.getBytes()));
-      return response;
-    });
-    when(httpClientProvider.getHttpClientWithoutAuth()).thenReturn(httpClient);
+    return new BinariesArtifactSource(userPaths, httpClientProvider, eventPublisher, executor, signatureVerifier, cacheManager);
   }
 
   private void mockSuccessfulHttpClient() throws Exception {

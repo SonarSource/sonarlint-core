@@ -46,7 +46,6 @@ public enum BinariesArtifact {
 
   /** System property to override the download URL pattern for all artifacts, e.g. for testing with a mock server. */
   public static final String PROPERTY_URL_PATTERN = "sonarlint.ondemand.url";
-  public static final String MANIFEST_FILE_NAME = "manifest.json";
 
   private static final String PROPERTIES_FILE = "ondemand/plugins.properties";
   private static final String BINARIES_URL = "https://binaries.sonarsource.com";
@@ -57,18 +56,12 @@ public enum BinariesArtifact {
   private final String versionKey;
   private final String urlPattern;
   private final String signatureResourcePath;
-  private final boolean exploded;
 
   BinariesArtifact(SonarArtifact artifact, String versionKey, String urlPattern, String signatureResourcePath) {
-    this(artifact, versionKey, urlPattern, signatureResourcePath, false);
-  }
-
-  BinariesArtifact(SonarArtifact artifact, String versionKey, String urlPattern, String signatureResourcePath, boolean exploded) {
     this.artifact = artifact;
     this.versionKey = versionKey;
     this.urlPattern = urlPattern;
     this.signatureResourcePath = signatureResourcePath;
-    this.exploded = exploded;
   }
 
   public static Optional<BinariesArtifact> findByKey(@Nullable String key) {
@@ -101,37 +94,6 @@ public enum BinariesArtifact {
 
   public boolean isArchive() {
     return urlPattern.endsWith(TAR_GZ_EXTENSION);
-  }
-
-  /**
-   * ZIP plugins are published as an exploded tree: {@code plugin/<artifact>-<version>.jar} plus {@code manifest.json}.
-   */
-  public boolean isExploded() {
-    return exploded;
-  }
-
-  public String downloadUrl() {
-    return String.format(urlPattern(), version());
-  }
-
-  /**
-   * URL of {@code manifest.json} beside the {@code plugin/} directory. Only exploded plugins have one.
-   */
-  public String manifestUrl() {
-    if (!exploded) {
-      throw new IllegalStateException("No manifest for " + artifactKey());
-    }
-    var jarUrl = urlPattern();
-    var pluginSegment = "/plugin/";
-    var index = jarUrl.lastIndexOf(pluginSegment);
-    if (index < 0) {
-      throw new IllegalStateException("Exploded plugin URL has no plugin directory: " + jarUrl);
-    }
-    return String.format(jarUrl.substring(0, index), version()) + "/" + MANIFEST_FILE_NAME;
-  }
-
-  public String jarFileName() {
-    return "sonar-" + artifactKey() + "-plugin-" + version() + ".jar";
   }
 
   private static Properties loadVersions() {

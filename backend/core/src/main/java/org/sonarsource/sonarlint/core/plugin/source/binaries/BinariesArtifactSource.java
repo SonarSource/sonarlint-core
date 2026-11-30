@@ -80,9 +80,6 @@ public class BinariesArtifactSource implements ArtifactSource {
   private final BinariesLocalCacheManager cacheManager;
   private final ApplicationEventPublisher eventPublisher;
   private final UniqueTaskExecutor uniqueTaskExecutor;
-  private BinariesArtifact explodedForTests;
-  private String explodedJarUrlForTests;
-  private String explodedManifestUrlForTests;
 
   private final Map<String, Path> cachedArtifactPaths = new ConcurrentHashMap<>();
 
@@ -95,16 +92,6 @@ public class BinariesArtifactSource implements ArtifactSource {
     this.cacheManager = binariesLocalCacheManager;
     this.eventPublisher = eventPublisher;
     this.uniqueTaskExecutor = new UniqueTaskExecutor(downloadExecutor);
-  }
-
-  /**
-   * Treats an existing catalog constant as an exploded ZIP plugin for this source.
-   * The enum keeps the flat URL published for that constant.
-   */
-  void useExplodedLayoutForTests(BinariesArtifact artifact, String jarUrl, String manifestUrl) {
-    this.explodedForTests = artifact;
-    this.explodedJarUrlForTests = jarUrl;
-    this.explodedManifestUrlForTests = manifestUrl;
   }
 
   /**
@@ -182,9 +169,6 @@ public class BinariesArtifactSource implements ArtifactSource {
         return false;
       }
     }
-    if (isExploded(artifact) && !Files.isRegularFile(manifestPath(pluginPath))) {
-      return false;
-    }
     return signatureVerifier.verify(pluginPath, artifact);
   }
 
@@ -192,9 +176,6 @@ public class BinariesArtifactSource implements ArtifactSource {
     return new ResolvedArtifact(ArtifactState.ACTIVE, artifactPath, ArtifactOrigin.ON_DEMAND, Version.create(artifact.version()));
   }
 
-  /**
-   * Downloads the artifact into the cache. Retention cleanup runs only after the download and signature check succeed.
-   */
   private Path downloadAndCache(BinariesArtifact artifact) throws IOException {
     var pluginPath = buildArtifactLocalPath(artifact);
     downloadAndVerify(artifact, pluginPath);
@@ -262,13 +243,9 @@ public class BinariesArtifactSource implements ArtifactSource {
 
   private void downloadAndVerify(BinariesArtifact artifact, Path targetPath) throws IOException {
     Files.createDirectories(targetPath.getParent());
-    if (isExploded(artifact)) {
-      downloadExploded(artifact, targetPath);
-      return;
-    }
     var tempFile = targetPath.getParent().resolve(targetPath.getFileName() + ".tmp");
     try {
-      downloadTo(artifact.downloadUrl(), tempFile, artifact);
+      downloadArtifact(artifact, tempFile);
       if (!signatureVerifier.verify(tempFile, artifact)) {
         throw new IOException("Signature verification failed for " + artifact.artifactKey());
       }
@@ -290,55 +267,6 @@ public class BinariesArtifactSource implements ArtifactSource {
     }
   }
 
-  private void downloadExploded(BinariesArtifact artifact, Path jarPath) throws IOException {
-    downloadExploded(artifact, explodedJarUrl(artifact), explodedManifestUrl(artifact), jarPath);
-  }
-
-  private boolean isExploded(BinariesArtifact artifact) {
-    return artifact.isExploded() || artifact == explodedForTests;
-  }
-
-  private String explodedJarUrl(BinariesArtifact artifact) {
-    if (artifact == explodedForTests) {
-      return explodedJarUrlForTests;
-    }
-    return artifact.downloadUrl();
-  }
-
-  private String explodedManifestUrl(BinariesArtifact artifact) {
-    if (artifact == explodedForTests) {
-      return explodedManifestUrlForTests;
-    }
-    return artifact.manifestUrl();
-  }
-
-  /**
-   * Downloads {@code plugin/<artifact>-<version>.jar} and {@code manifest.json}. A failed download or PGP check leaves
-   * the previous version directory in place.
-   */
-  void downloadExploded(BinariesArtifact artifact, String jarUrl, String manifestUrl, Path jarPath) throws IOException {
-    var versionDirectory = jarPath.getParent().getParent();
-    if (versionDirectory == null) {
-      throw new IOException("Cannot resolve version directory for " + jarPath);
-    }
-    var tempJar = jarPath.resolveSibling(jarPath.getFileName() + ".tmp");
-    var manifestPath = versionDirectory.resolve(BinariesArtifact.MANIFEST_FILE_NAME);
-    var tempManifest = versionDirectory.resolve(BinariesArtifact.MANIFEST_FILE_NAME + ".tmp");
-    try {
-      downloadTo(jarUrl, tempJar, artifact);
-      downloadTo(manifestUrl, tempManifest, artifact);
-      if (!signatureVerifier.verify(tempJar, artifact)) {
-        throw new IOException("Signature verification failed for " + artifact.artifactKey());
-      }
-      moveAtomically(tempJar, jarPath);
-      moveAtomically(tempManifest, manifestPath);
-      LOG.info("Successfully downloaded {} plugin version {}", artifact.artifactKey(), artifact.version());
-    } finally {
-      Files.deleteIfExists(tempJar);
-      Files.deleteIfExists(tempManifest);
-    }
-  }
-
   private static void moveAtomically(Path source, Path target) throws IOException {
     try {
       Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -347,7 +275,8 @@ public class BinariesArtifactSource implements ArtifactSource {
     }
   }
 
-  private void downloadTo(String url, Path destination, BinariesArtifact artifact) throws IOException {
+  private void downloadArtifact(BinariesArtifact artifact, Path destination) throws IOException {
+    var url = String.format(artifact.urlPattern(), artifact.version());
     var httpClient = httpClientProvider.getHttpClientWithoutAuth();
     LOG.info("Downloading {} plugin version {} from {}", artifact.artifactKey(), artifact.version(), url);
     try (var response = httpClient.get(url)) {
@@ -360,20 +289,12 @@ public class BinariesArtifactSource implements ArtifactSource {
     }
   }
 
-  private static Path manifestPath(Path jarPath) {
-    var versionDirectory = jarPath.getParent().getParent();
-    return versionDirectory.resolve(BinariesArtifact.MANIFEST_FILE_NAME);
-  }
-
   private Path buildArtifactLocalPath(BinariesArtifact artifact) {
     var artifactKey = artifact.artifactKey();
     var version = artifact.version();
     var base = cacheBaseDirectory.resolve(artifactKey).resolve(version);
     if (artifact.isArchive()) {
       return base;
-    }
-    if (isExploded(artifact)) {
-      return base.resolve("plugin").resolve(artifact.jarFileName());
     }
     return base.resolve(String.format("sonar-%s-plugin-%s.jar", artifactKey, version));
   }
