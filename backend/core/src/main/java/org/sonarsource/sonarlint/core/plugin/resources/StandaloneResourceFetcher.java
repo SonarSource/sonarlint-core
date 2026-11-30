@@ -72,23 +72,16 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     }
     var archive = fetch(pluginKey, resourcePath);
     var destination = archive.resolveSibling(archive.getFileName() + ".extracted");
-    Path extracting = null;
+    var extracting = destination.resolveSibling(".extracting-" + UUID.randomUUID());
     try {
-      extracting = destination.resolveSibling(".extracting-" + UUID.randomUUID());
       Files.createDirectories(extracting);
       extract(resourcePath, archive, extracting);
-      if (Files.exists(destination)) {
-        FileUtils.deleteDirectory(destination.toFile());
-      }
-      Files.move(extracting, destination);
-      extracting = null;
+      ConnectedResourceFetcher.publishExtraction(extracting, destination);
       return destination;
     } catch (IOException e) {
       throw new UncheckedIOException("Cannot extract '" + resourcePath + "' for plugin '" + pluginKey + "'", e);
     } finally {
-      if (extracting != null) {
-        FileUtils.deleteQuietly(extracting.toFile());
-      }
+      FileUtils.deleteQuietly(extracting.toFile());
     }
   }
 

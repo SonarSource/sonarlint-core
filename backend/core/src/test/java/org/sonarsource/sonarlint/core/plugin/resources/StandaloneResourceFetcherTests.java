@@ -151,6 +151,24 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
+  void fetch_and_extract_keeps_an_existing_extraction_directory() throws IOException {
+    var destination = work.resolve("standalone-resources").resolve("text").resolve("some/nested/native.zip.extracted");
+    Files.createDirectories(destination);
+    Files.writeString(destination.resolve("hello.txt"), "shared");
+    var before = resourceTemps();
+
+    var extracted = textFetcher(url -> zip("hello.txt", "ours")).fetchAndExtract("text", "some/nested/native.zip");
+
+    assertThat(extracted).isEqualTo(destination);
+    assertThat(extracted.resolve("hello.txt")).hasContent("shared");
+    assertThat(resourceTemps()).isEqualTo(before);
+    try (var children = Files.list(destination.getParent())) {
+      assertThat(children.map(path -> path.getFileName().toString()))
+        .containsExactlyInAnyOrder("native.zip", "native.zip.extracted");
+    }
+  }
+
+  @Test
   void fetch_and_extract_fails_when_the_archive_cannot_be_unpacked() throws IOException {
     var fetcher = textFetcher(url -> "not-a-zip".getBytes(StandardCharsets.UTF_8));
     var before = resourceTemps();
