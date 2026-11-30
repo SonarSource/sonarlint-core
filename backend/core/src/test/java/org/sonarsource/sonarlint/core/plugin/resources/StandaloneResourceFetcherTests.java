@@ -151,31 +151,31 @@ class StandaloneResourceFetcherTests {
 
   @Test
   void rejects_a_resource_with_a_blank_hash() throws IOException {
-    writeManifest("zip-layout", "linux-x64/native-tool", "", 1);
+    writeManifest("exploded-test", "linux-x64/native-tool", "", 1);
     var fetcher = fetcher(url -> new byte[0]);
 
-    assertThatThrownBy(() -> fetcher.fetch("zip-layout", "linux-x64/native-tool"))
+    assertThatThrownBy(() -> fetcher.fetch("exploded-test", "linux-x64/native-tool"))
       .isInstanceOf(IllegalStateException.class)
-      .hasMessage("Plugin 'zip-layout' has no hash for static resource 'linux-x64/native-tool'");
+      .hasMessage("Plugin 'exploded-test' has no hash for static resource 'linux-x64/native-tool'");
   }
 
   @Test
   void rejects_a_manifest_without_static_resources() throws IOException {
-    var manifest = BinariesArtifact.ZIP_LAYOUT.localManifest(storage.resolve(BinariesArtifactSource.CACHE_SUBDIR));
+    var manifest = EXPLODED.localManifest(storage.resolve(BinariesArtifactSource.CACHE_SUBDIR));
     Files.createDirectories(manifest.getParent());
     Files.writeString(manifest, "{}");
     var fetcher = fetcher(url -> new byte[0]);
 
-    assertThatThrownBy(() -> fetcher.fetch("zip-layout", "linux-x64/native-tool"))
+    assertThatThrownBy(() -> fetcher.fetch("exploded-test", "linux-x64/native-tool"))
       .isInstanceOf(IllegalStateException.class)
-      .hasMessage("Plugin 'zip-layout' has no static resource 'linux-x64/native-tool'");
+      .hasMessage("Plugin 'exploded-test' has no static resource 'linux-x64/native-tool'");
   }
 
   @Test
   void rejects_an_absolute_resource_path() {
     var fetcher = fetcher(url -> new byte[0]);
 
-    assertThatThrownBy(() -> fetcher.fetch("zip-layout", "/linux-x64/native-tool"))
+    assertThatThrownBy(() -> fetcher.fetch("exploded-test", "/linux-x64/native-tool"))
       .isInstanceOf(IllegalArgumentException.class)
       .hasMessage("Invalid static resource path: /linux-x64/native-tool");
   }
@@ -183,7 +183,7 @@ class StandaloneResourceFetcherTests {
   @Test
   void downloads_a_resource_through_the_http_client() throws IOException {
     var bytes = "native".getBytes(StandardCharsets.UTF_8);
-    writeManifest("zip-layout", "linux-x64/native-tool", DigestUtils.sha256Hex(bytes), bytes.length);
+    writeManifest("exploded-test", "linux-x64/native-tool", DigestUtils.sha256Hex(bytes), bytes.length);
     var response = mock(HttpClient.Response.class);
     when(response.isSuccessful()).thenReturn(true);
     when(response.bodyAsStream()).thenReturn(new ByteArrayInputStream(bytes));
@@ -191,14 +191,15 @@ class StandaloneResourceFetcherTests {
     when(client.get(anyString())).thenReturn(response);
     var provider = mock(HttpClientProvider.class);
     when(provider.getHttpClientWithoutAuth()).thenReturn(client);
-    var fetcher = new StandaloneResourceFetcher(storage, provider);
+    var fetcher = new StandaloneResourceFetcher(storage, provider,
+      key -> EXPLODED.artifactKey().equals(key) ? Optional.of(EXPLODED) : BinariesArtifact.findByKey(key));
 
-    assertThat(fetcher.fetch("zip-layout", "linux-x64/native-tool")).hasContent("native");
+    assertThat(fetcher.fetch("exploded-test", "linux-x64/native-tool")).hasContent("native");
   }
 
   @Test
   void reports_an_io_failure_while_downloading() throws IOException {
-    writeManifest("zip-layout", "linux-x64/native-tool", "abc", 1);
+    writeManifest("exploded-test", "linux-x64/native-tool", "abc", 1);
     var response = mock(HttpClient.Response.class);
     when(response.isSuccessful()).thenReturn(true);
     when(response.bodyAsStream()).thenReturn(new InputStream() {
@@ -211,9 +212,10 @@ class StandaloneResourceFetcherTests {
     when(client.get(anyString())).thenReturn(response);
     var provider = mock(HttpClientProvider.class);
     when(provider.getHttpClientWithoutAuth()).thenReturn(client);
-    var fetcher = new StandaloneResourceFetcher(storage, provider);
+    var fetcher = new StandaloneResourceFetcher(storage, provider,
+      key -> EXPLODED.artifactKey().equals(key) ? Optional.of(EXPLODED) : BinariesArtifact.findByKey(key));
 
-    assertThatThrownBy(() -> fetcher.fetch("zip-layout", "linux-x64/native-tool"))
+    assertThatThrownBy(() -> fetcher.fetch("exploded-test", "linux-x64/native-tool"))
       .isInstanceOf(UncheckedIOException.class)
       .hasMessageContaining("Failed to download static resource");
   }
@@ -276,10 +278,10 @@ class StandaloneResourceFetcherTests {
   @Test
   void deletes_the_archive_and_a_partial_extraction_when_extraction_fails() throws IOException {
     var bytes = "not-a-zip".getBytes(StandardCharsets.UTF_8);
-    writeManifest("zip-layout", "tools/native.zip", DigestUtils.sha256Hex(bytes), bytes.length);
+    writeManifest("exploded-test", "tools/native.zip", DigestUtils.sha256Hex(bytes), bytes.length);
     var fetcher = fetcher(url -> bytes);
 
-    assertThatThrownBy(() -> fetcher.fetchAndExtract("zip-layout", "tools/native.zip"))
+    assertThatThrownBy(() -> fetcher.fetchAndExtract("exploded-test", "tools/native.zip"))
       .isInstanceOf(UncheckedIOException.class)
       .hasMessageContaining("Cannot extract");
     try (var children = Files.list(storage.resolve("tmp"))) {
