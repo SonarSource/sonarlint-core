@@ -357,6 +357,20 @@ class ServerFindingRepositoryTests {
   }
 
   @Test
+  void replace_all_issues_of_branch_does_not_persist_cursor_nor_findings_when_commit_fails() {
+    var issues = List.<ServerIssue<?>>of(lineIssue("ISSUE_KEY_ATOMIC", filePath, 1));
+    var failingRepo = repoWithFailingCommit();
+    var enabledLanguages = Set.of(SonarLanguage.JAVA);
+
+    assertThatThrownBy(() -> failingRepo.replaceAllIssuesOfBranch(branch, issues, enabledLanguages))
+      .isInstanceOf(IllegalStateException.class).hasMessage("simulated commit failure");
+
+    assertThat(repo.getLastIssueSyncTimestamp(branch)).isEmpty();
+    assertThat(repo.getLastIssueEnabledLanguages(branch)).isEmpty();
+    assertThat(repo.getIssue("ISSUE_KEY_ATOMIC")).isNull();
+  }
+
+  @Test
   void merge_issues_does_not_persist_cursor_nor_findings_when_commit_fails() {
     var issues = List.<ServerIssue<?>>of(lineIssue("ISSUE_KEY_ATOMIC", filePath, 1));
     var failingRepo = repoWithFailingCommit();

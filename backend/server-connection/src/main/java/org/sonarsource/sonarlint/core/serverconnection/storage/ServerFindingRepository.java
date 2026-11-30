@@ -82,11 +82,11 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
           .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
         .execute();
       batchMergeIssues(branchName, connectionId, sonarProjectKey, trx, issues);
+      upsertBranchMetadata(trx.dsl(), branchName,
+        SERVER_BRANCHES.LAST_ISSUE_SYNC_TS,
+        SERVER_BRANCHES.LAST_ISSUE_ENABLED_LANGS,
+        Instant.now(), enabledLanguages);
     });
-    upsertBranchMetadata(database, branchName,
-      SERVER_BRANCHES.LAST_ISSUE_SYNC_TS,
-      SERVER_BRANCHES.LAST_ISSUE_ENABLED_LANGS,
-      Instant.now(), enabledLanguages);
   }
 
   @Override
