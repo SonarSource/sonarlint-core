@@ -27,6 +27,10 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import org.jooq.DSLContext;
+import org.jooq.TransactionContext;
+import org.jooq.TransactionProvider;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,6 +41,7 @@ import org.sonarsource.sonarlint.core.commons.IssueSeverity;
 import org.sonarsource.sonarlint.core.commons.IssueStatus;
 import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.VulnerabilityProbability;
+import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.api.TextRange;
 import org.sonarsource.sonarlint.core.commons.api.TextRangeWithHash;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
@@ -50,6 +55,7 @@ import org.sonarsource.sonarlint.core.serverconnection.issues.ServerTaintIssue;
 
 import static org.assertj.core.api.AssertionsForInterfaceTypes.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ServerFindingRepositoryTests {
 
@@ -350,7 +356,89 @@ class ServerFindingRepositoryTests {
     assertThat(repo.getLastTaintEnabledLanguages(branch)).isEmpty();
   }
 
+  @Test
+  void merge_issues_does_not_persist_cursor_nor_findings_when_commit_fails() {
+    var issue = lineIssue("ISSUE_KEY_ATOMIC", filePath, 1);
+
+    assertThatThrownBy(() -> repoWithFailingCommit().mergeIssues(branch, List.of(issue), Set.of(), Instant.now(), Set.of(SonarLanguage.JAVA)))
+      .isInstanceOf(IllegalStateException.class).hasMessage("simulated commit failure");
+
+    assertThat(repo.getLastIssueSyncTimestamp(branch)).isEmpty();
+    assertThat(repo.getLastIssueEnabledLanguages(branch)).isEmpty();
+    assertThat(repo.getIssue("ISSUE_KEY_ATOMIC")).isNull();
+  }
+
+  @Test
+  void merge_taints_does_not_persist_cursor_nor_findings_when_commit_fails() {
+    var taint = taint("TAINT_KEY_ATOMIC", filePath);
+
+    assertThatThrownBy(() -> repoWithFailingCommit().mergeTaintIssues(branch, List.of(taint), Set.of(), Instant.now(), Set.of(SonarLanguage.JAVA)))
+      .isInstanceOf(IllegalStateException.class).hasMessage("simulated commit failure");
+
+    assertThat(repo.getLastTaintSyncTimestamp(branch)).isEmpty();
+    assertThat(repo.getLastTaintEnabledLanguages(branch)).isEmpty();
+    assertThat(repo.loadTaint(branch)).isEmpty();
+  }
+
+  @Test
+  void merge_hotspots_does_not_persist_cursor_nor_findings_when_commit_fails() {
+    var hotspot = hotspot("HOTSPOT_KEY_ATOMIC", filePath, 1, HotspotReviewStatus.TO_REVIEW, VulnerabilityProbability.LOW, null);
+
+    assertThatThrownBy(() -> repoWithFailingCommit().mergeHotspots(branch, List.of(hotspot), Set.of(), Instant.now(), Set.of(SonarLanguage.JAVA)))
+      .isInstanceOf(IllegalStateException.class).hasMessage("simulated commit failure");
+
+    assertThat(repo.getLastHotspotSyncTimestamp(branch)).isEmpty();
+    assertThat(repo.getLastHotspotEnabledLanguages(branch)).isEmpty();
+    assertThat(repo.getHotspot("HOTSPOT_KEY_ATOMIC")).isNull();
+  }
+
+  @Test
+  void replace_all_hotspots_of_branch_does_not_persist_cursor_nor_findings_when_commit_fails() {
+    var hotspot = hotspot("HOTSPOT_KEY_ATOMIC", filePath, 1, HotspotReviewStatus.TO_REVIEW, VulnerabilityProbability.LOW, null);
+
+    assertThatThrownBy(() -> repoWithFailingCommit().replaceAllHotspotsOfBranch(branch, List.of(hotspot), Set.of(SonarLanguage.JAVA)))
+      .isInstanceOf(IllegalStateException.class).hasMessage("simulated commit failure");
+
+    assertThat(repo.getLastHotspotSyncTimestamp(branch)).isEmpty();
+    assertThat(repo.getLastHotspotEnabledLanguages(branch)).isEmpty();
+    assertThat(repo.getHotspot("HOTSPOT_KEY_ATOMIC")).isNull();
+  }
+
+  @Test
+  void replace_all_taints_of_branch_does_not_persist_cursor_nor_findings_when_commit_fails() {
+    var taint = taint("TAINT_KEY_ATOMIC", filePath);
+
+    assertThatThrownBy(() -> repoWithFailingCommit().replaceAllTaintsOfBranch(branch, List.of(taint), Set.of(SonarLanguage.JAVA)))
+      .isInstanceOf(IllegalStateException.class).hasMessage("simulated commit failure");
+
+    assertThat(repo.getLastTaintSyncTimestamp(branch)).isEmpty();
+    assertThat(repo.getLastTaintEnabledLanguages(branch)).isEmpty();
+    assertThat(repo.loadTaint(branch)).isEmpty();
+  }
+
   // Helpers
+  private ServerFindingRepository repoWithFailingCommit() {
+    var delegate = db.dsl().configuration().transactionProvider();
+    var failing = new TransactionProvider() {
+      @Override
+      public void begin(TransactionContext ctx) {
+        delegate.begin(ctx);
+      }
+
+      @Override
+      public void commit(TransactionContext ctx) {
+        throw new IllegalStateException("simulated commit failure");
+      }
+
+      @Override
+      public void rollback(TransactionContext ctx) {
+        delegate.rollback(ctx);
+      }
+    };
+    DSLContext failingDsl = DSL.using(db.dsl().configuration().derive(failing));
+    return new ServerFindingRepository(failingDsl, "conn-1", "project-1");
+  }
+
   private static void assertInstantsClose(Instant expected, Instant actual) {
     long diff = Math.abs(expected.toEpochMilli() - actual.toEpochMilli());
     assertThat(diff).isLessThan(INSTANT_TOLERANCE_MS);
