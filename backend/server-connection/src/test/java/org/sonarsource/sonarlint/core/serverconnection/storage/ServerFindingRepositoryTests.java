@@ -358,9 +358,12 @@ class ServerFindingRepositoryTests {
 
   @Test
   void merge_issues_does_not_persist_cursor_nor_findings_when_commit_fails() {
-    var issue = lineIssue("ISSUE_KEY_ATOMIC", filePath, 1);
+    var issues = List.<ServerIssue<?>>of(lineIssue("ISSUE_KEY_ATOMIC", filePath, 1));
+    var failingRepo = repoWithFailingCommit();
+    var syncTimestamp = Instant.now();
+    var enabledLanguages = Set.of(SonarLanguage.JAVA);
 
-    assertThatThrownBy(() -> repoWithFailingCommit().mergeIssues(branch, List.of(issue), Set.of(), Instant.now(), Set.of(SonarLanguage.JAVA)))
+    assertThatThrownBy(() -> failingRepo.mergeIssues(branch, issues, Set.of(), syncTimestamp, enabledLanguages))
       .isInstanceOf(IllegalStateException.class).hasMessage("simulated commit failure");
 
     assertThat(repo.getLastIssueSyncTimestamp(branch)).isEmpty();
@@ -370,9 +373,12 @@ class ServerFindingRepositoryTests {
 
   @Test
   void merge_taints_does_not_persist_cursor_nor_findings_when_commit_fails() {
-    var taint = taint("TAINT_KEY_ATOMIC", filePath);
+    var taints = List.of(taint("TAINT_KEY_ATOMIC", filePath));
+    var failingRepo = repoWithFailingCommit();
+    var syncTimestamp = Instant.now();
+    var enabledLanguages = Set.of(SonarLanguage.JAVA);
 
-    assertThatThrownBy(() -> repoWithFailingCommit().mergeTaintIssues(branch, List.of(taint), Set.of(), Instant.now(), Set.of(SonarLanguage.JAVA)))
+    assertThatThrownBy(() -> failingRepo.mergeTaintIssues(branch, taints, Set.of(), syncTimestamp, enabledLanguages))
       .isInstanceOf(IllegalStateException.class).hasMessage("simulated commit failure");
 
     assertThat(repo.getLastTaintSyncTimestamp(branch)).isEmpty();
@@ -382,9 +388,12 @@ class ServerFindingRepositoryTests {
 
   @Test
   void merge_hotspots_does_not_persist_cursor_nor_findings_when_commit_fails() {
-    var hotspot = hotspot("HOTSPOT_KEY_ATOMIC", filePath, 1, HotspotReviewStatus.TO_REVIEW, VulnerabilityProbability.LOW, null);
+    var hotspots = List.of(hotspot("HOTSPOT_KEY_ATOMIC", filePath, 1, HotspotReviewStatus.TO_REVIEW, VulnerabilityProbability.LOW, null));
+    var failingRepo = repoWithFailingCommit();
+    var syncTimestamp = Instant.now();
+    var enabledLanguages = Set.of(SonarLanguage.JAVA);
 
-    assertThatThrownBy(() -> repoWithFailingCommit().mergeHotspots(branch, List.of(hotspot), Set.of(), Instant.now(), Set.of(SonarLanguage.JAVA)))
+    assertThatThrownBy(() -> failingRepo.mergeHotspots(branch, hotspots, Set.of(), syncTimestamp, enabledLanguages))
       .isInstanceOf(IllegalStateException.class).hasMessage("simulated commit failure");
 
     assertThat(repo.getLastHotspotSyncTimestamp(branch)).isEmpty();
@@ -394,9 +403,11 @@ class ServerFindingRepositoryTests {
 
   @Test
   void replace_all_hotspots_of_branch_does_not_persist_cursor_nor_findings_when_commit_fails() {
-    var hotspot = hotspot("HOTSPOT_KEY_ATOMIC", filePath, 1, HotspotReviewStatus.TO_REVIEW, VulnerabilityProbability.LOW, null);
+    var hotspots = List.of(hotspot("HOTSPOT_KEY_ATOMIC", filePath, 1, HotspotReviewStatus.TO_REVIEW, VulnerabilityProbability.LOW, null));
+    var failingRepo = repoWithFailingCommit();
+    var enabledLanguages = Set.of(SonarLanguage.JAVA);
 
-    assertThatThrownBy(() -> repoWithFailingCommit().replaceAllHotspotsOfBranch(branch, List.of(hotspot), Set.of(SonarLanguage.JAVA)))
+    assertThatThrownBy(() -> failingRepo.replaceAllHotspotsOfBranch(branch, hotspots, enabledLanguages))
       .isInstanceOf(IllegalStateException.class).hasMessage("simulated commit failure");
 
     assertThat(repo.getLastHotspotSyncTimestamp(branch)).isEmpty();
@@ -406,9 +417,11 @@ class ServerFindingRepositoryTests {
 
   @Test
   void replace_all_taints_of_branch_does_not_persist_cursor_nor_findings_when_commit_fails() {
-    var taint = taint("TAINT_KEY_ATOMIC", filePath);
+    var taints = List.of(taint("TAINT_KEY_ATOMIC", filePath));
+    var failingRepo = repoWithFailingCommit();
+    var enabledLanguages = Set.of(SonarLanguage.JAVA);
 
-    assertThatThrownBy(() -> repoWithFailingCommit().replaceAllTaintsOfBranch(branch, List.of(taint), Set.of(SonarLanguage.JAVA)))
+    assertThatThrownBy(() -> failingRepo.replaceAllTaintsOfBranch(branch, taints, enabledLanguages))
       .isInstanceOf(IllegalStateException.class).hasMessage("simulated commit failure");
 
     assertThat(repo.getLastTaintSyncTimestamp(branch)).isEmpty();
