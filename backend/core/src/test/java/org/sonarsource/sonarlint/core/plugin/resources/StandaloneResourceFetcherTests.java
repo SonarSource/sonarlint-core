@@ -1,0 +1,188 @@
+/*
+ * SonarLint Core - Implementation
+ * Copyright (C) SonarSource Sàrl
+ * mailto:info AT sonarsource DOT com
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ */
+package org.sonarsource.sonarlint.core.plugin.resources;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Optional;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
+import org.junit.jupiter.api.Test;
+import org.sonarsource.sonarlint.core.http.HttpClient;
+import org.sonarsource.sonarlint.core.http.HttpClientProvider;
+import org.sonarsource.sonarlint.core.plugin.resources.StandaloneResourceFetcher.CatalogEntry;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class StandaloneResourceFetcherTests {
+
+  private static final String TEXT_URL_PATTERN =
+    "https://binaries.sonarsource.com/Distribution/sonar-text-plugin/sonar-text-plugin-%s/sonar-text-plugin-%s.jar";
+  private static final String TEXT_VERSION = "2.56.0.14025";
+  private static final String TEXT_RESOURCE_URL =
+    "https://binaries.sonarsource.com/Distribution/sonar-text-plugin/sonar-text-plugin-2.56.0.14025/some/nested/file.txt";
+
+  @Test
+  void fetch_downloads_from_the_directory_that_contains_the_jar() {
+    var calls = new ArrayList<String>();
+    var fetcher = textFetcher(url -> {
+      calls.add(url);
+      return "hello".getBytes(StandardCharsets.UTF_8);
+    });
+
+    var first = fetcher.fetch("text", "some/nested/file.txt");
+    var second = fetcher.fetch("text", "some/nested/file.txt");
+
+    assertThat(calls).containsExactly(TEXT_RESOURCE_URL, TEXT_RESOURCE_URL);
+    assertThat(second).isNotEqualTo(first);
+    assertThat(first).hasContent("hello");
+    assertThat(second).hasContent("hello");
+  }
+
+  @Test
+  void fetch_uses_the_binaries_catalog_for_a_flat_jar() {
+    var response = mock(HttpClient.Response.class);
+    when(response.isSuccessful()).thenReturn(true);
+    when(response.bodyAsStream()).thenAnswer(invocation -> new ByteArrayInputStream("plugin".getBytes(StandardCharsets.UTF_8)));
+    var client = mock(HttpClient.class);
+    when(client.get("https://binaries.sonarsource.com/CommercialDistribution/sonar-cfamily-plugin/some/nested/file.txt")).thenReturn(response);
+    var provider = mock(HttpClientProvider.class);
+    when(provider.getHttpClientWithoutAuth()).thenReturn(client);
+
+    var path = new StandaloneResourceFetcher(provider).fetch("cpp", "some/nested/file.txt");
+
+    assertThat(path).hasContent("plugin");
+  }
+
+  @Test
+  void fetch_fails_when_the_download_is_not_successful() {
+    var response = mock(HttpClient.Response.class);
+    when(response.isSuccessful()).thenReturn(false);
+    when(response.code()).thenReturn(404);
+    var client = mock(HttpClient.class);
+    when(client.get("https://binaries.sonarsource.com/CommercialDistribution/sonar-cfamily-plugin/some/nested/file.txt")).thenReturn(response);
+    var provider = mock(HttpClientProvider.class);
+    when(provider.getHttpClientWithoutAuth()).thenReturn(client);
+
+    assertThatThrownBy(() -> new StandaloneResourceFetcher(provider).fetch("cpp", "some/nested/file.txt"))
+      .isInstanceOf(IllegalStateException.class)
+      .hasMessage("Failed to download static resource: HTTP 404");
+  }
+
+  @Test
+  void fetch_fails_when_the_plugin_is_not_in_the_catalog() {
+    var fetcher = new StandaloneResourceFetcher(mock(HttpClientProvider.class));
+
+    assertThatThrownBy(() -> fetcher.fetch("javascript", "some/nested/file.txt"))
+      .isInstanceOf(IllegalStateException.class)
+      .hasMessage("Plugin 'javascript' is not available from binaries.sonarsource.com");
+  }
+
+  @Test
+  void fetch_rejects_a_resource_path_that_leaves_the_jar_directory() {
+    var fetcher = textFetcher(url -> "hello".getBytes(StandardCharsets.UTF_8));
+
+    assertThatThrownBy(() -> fetcher.fetch("text", "some/../../file.txt"))
+      .isInstanceOf(IllegalArgumentException.class)
+      .hasMessage("Invalid static resource path: some/../../file.txt");
+  }
+
+  @Test
+  void fetch_and_extract_unpacks_a_zip() {
+    var fetcher = textFetcher(url -> zip("hello.txt", "hello"));
+
+    var extracted = fetcher.fetchAndExtract("text", "some/nested/native.zip");
+
+    assertThat(extracted.resolve("hello.txt")).hasContent("hello");
+  }
+
+  @Test
+  void fetch_and_extract_unpacks_a_tar_gz() {
+    var fetcher = textFetcher(url -> tarGz("hello.txt", "hello"));
+
+    var extracted = fetcher.fetchAndExtract("text", "some/nested/native.tar.gz");
+
+    assertThat(extracted.resolve("hello.txt")).hasContent("hello");
+  }
+
+  @Test
+  void fetch_and_extract_fails_when_the_archive_cannot_be_unpacked() {
+    var fetcher = textFetcher(url -> "not-a-zip".getBytes(StandardCharsets.UTF_8));
+
+    assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/native.zip"))
+      .isInstanceOf(UncheckedIOException.class)
+      .hasMessage("Cannot extract 'some/nested/native.zip' for plugin 'text'");
+  }
+
+  @Test
+  void fetch_and_extract_rejects_a_file_that_is_not_an_archive() {
+    var fetcher = textFetcher(url -> "hello".getBytes(StandardCharsets.UTF_8));
+
+    assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/file.txt"))
+      .isInstanceOf(IllegalArgumentException.class)
+      .hasMessage("Cannot extract 'some/nested/file.txt' for plugin 'text' because only zip and tar.gz resources are supported");
+  }
+
+  private static StandaloneResourceFetcher textFetcher(StandaloneResourceFetcher.Downloader downloader) {
+    return new StandaloneResourceFetcher(downloader, key -> "text".equals(key)
+      ? Optional.of(new CatalogEntry(TEXT_VERSION, TEXT_URL_PATTERN))
+      : Optional.empty());
+  }
+
+  private static byte[] zip(String name, String content) {
+    var bytes = new ByteArrayOutputStream();
+    try (var zip = new ZipOutputStream(bytes)) {
+      zip.putNextEntry(new ZipEntry(name));
+      zip.write(content.getBytes(StandardCharsets.UTF_8));
+      zip.closeEntry();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    return bytes.toByteArray();
+  }
+
+  private static byte[] tarGz(String name, String content) {
+    var bytes = new ByteArrayOutputStream();
+    try (var gzip = new GzipCompressorOutputStream(bytes);
+      var tar = new TarArchiveOutputStream(gzip)) {
+      var data = content.getBytes(StandardCharsets.UTF_8);
+      var entry = new TarArchiveEntry(name);
+      entry.setSize(data.length);
+      tar.putArchiveEntry(entry);
+      tar.write(data);
+      tar.closeArchiveEntry();
+      tar.finish();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    return bytes.toByteArray();
+  }
+
+}
