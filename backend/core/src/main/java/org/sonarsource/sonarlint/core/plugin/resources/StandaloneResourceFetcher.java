@@ -48,7 +48,7 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   static final String ON_DEMAND_PLUGINS = "ondemand-plugins";
   private static final String PLUGIN_DIRECTORY = "plugin";
   private static final String RESOURCES = "resources";
-  private static final String EXTRACTED = "extracted";
+  private static final String EXTRACTED_SUFFIX = ".extracted";
   private static final String EXTRACTING_PREFIX = ".extracting-";
 
   private final Path storageRoot;
@@ -86,29 +86,26 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
         "Cannot extract '" + resourcePath + "' for plugin '" + pluginKey + "' because only zip and tar.gz resources are supported");
     }
     var entry = requireEntry(pluginKey, resourcePath);
-    var destination = resourceFile(pluginKey, entry.version(), resourcePath).resolveSibling(EXTRACTED);
-    if (Files.isRegularFile(destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE))) {
+    var destination = extractionDirectory(resourceFile(pluginKey, entry.version(), resourcePath));
+    var complete = destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE);
+    if (Files.isRegularFile(complete)) {
       return destination;
     }
     var archive = fetch(pluginKey, resourcePath);
-    Path extracting = null;
+    var extracting = destination.resolveSibling(EXTRACTING_PREFIX + UUID.randomUUID());
     try {
-      extracting = destination.resolveSibling(EXTRACTING_PREFIX + UUID.randomUUID());
       Files.createDirectories(extracting);
       extract(resourcePath, archive, extracting);
       Files.writeString(extracting.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), "");
       publishExtraction(extracting, destination);
-      extracting = null;
-      if (!Files.isRegularFile(destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE))) {
+      if (!ConnectedResourceFetcher.extractionRemainsComplete(complete)) {
         throw new IOException("Extracted resource '" + resourcePath + "' for plugin '" + pluginKey + "' is incomplete");
       }
       return destination;
     } catch (IOException e) {
       throw new UncheckedIOException("Cannot extract '" + resourcePath + "' for plugin '" + pluginKey + "'", e);
     } finally {
-      if (extracting != null) {
-        FileUtils.deleteQuietly(extracting.toFile());
-      }
+      FileUtils.deleteQuietly(extracting.toFile());
     }
   }
 
@@ -168,15 +165,21 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
       .map(artifact -> new CatalogEntry(artifact.version(), artifact.urlPattern()));
   }
 
-  private static void publishExtraction(Path extracting, Path destination) throws IOException {
-    var marker = destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE);
-    if (Files.isRegularFile(marker)) {
+  private static Path extractionDirectory(Path archive) {
+    return archive.resolveSibling(archive.getFileName() + EXTRACTED_SUFFIX);
+  }
+
+  /**
+   * Moves {@code extracting} into {@code destination} unless that directory is already complete.
+   * A complete directory is left in place, including one that finishes while this publish is in progress.
+   */
+  static void publishExtraction(Path extracting, Path destination) throws IOException {
+    var complete = destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE);
+    if (Files.isRegularFile(complete) || ConnectedResourceFetcher.keepNewlyCompletedExtraction(destination)) {
+      FileUtils.deleteQuietly(extracting.toFile());
       return;
     }
-    if (Files.exists(destination)) {
-      FileUtils.deleteDirectory(destination.toFile());
-    }
-    moveAtomically(extracting, destination);
+    ConnectedResourceFetcher.publishExtraction(extracting, destination);
   }
 
   private static void moveAtomically(Path source, Path target) throws IOException {
