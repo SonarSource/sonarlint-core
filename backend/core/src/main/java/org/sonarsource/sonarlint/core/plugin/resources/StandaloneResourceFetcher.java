@@ -34,29 +34,37 @@ import org.sonar.api.scanner.ResourceFetcher;
 import org.sonar.api.utils.ZipUtils;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
+import org.sonarsource.sonarlint.core.serverconnection.storage.StaticResourceStorage;
 import org.sonarsource.sonarlint.core.serverconnection.storage.TarGzUtils;
 
 /**
- * Downloads a standalone static resource from the {@code resources/} directory of the exploded ZIP
+ * Returns a standalone static resource from
+ * {@code {storageRoot}/ondemand-plugins/{key}/{version}/resources/{resourcePath}}.
+ * The file is downloaded from the {@code resources/} directory of the exploded ZIP
  * that contains the catalog JAR under {@code plugin/}.
- * Each call downloads the file again into the work directory.
  */
 public class StandaloneResourceFetcher implements ResourceFetcher {
 
-  private static final String STANDALONE_RESOURCES = "standalone-resources";
+  static final String ON_DEMAND_PLUGINS = "ondemand-plugins";
   private static final String PLUGIN_DIRECTORY = "plugin";
-  private static final String RESOURCES_DIRECTORY = "resources";
+  private static final String RESOURCES = "resources";
+  private static final String EXTRACTED = "extracted";
+  private static final String EXTRACTING_PREFIX = ".extracting-";
 
-  private final Path workDir;
+  private final Path storageRoot;
   private final Downloader downloader;
   private final Catalog catalog;
 
-  public StandaloneResourceFetcher(Path workDir, HttpClientProvider httpClientProvider) {
-    this(workDir, url -> download(httpClientProvider, url), StandaloneResourceFetcher::findCatalogEntry);
+  public StandaloneResourceFetcher(Path storageRoot, HttpClientProvider httpClientProvider) {
+    this(storageRoot, url -> download(httpClientProvider, url), StandaloneResourceFetcher::findCatalogEntry);
   }
 
-  StandaloneResourceFetcher(Path workDir, Downloader downloader, Catalog catalog) {
-    this.workDir = workDir;
+  StandaloneResourceFetcher(Path storageRoot, Downloader downloader) {
+    this(storageRoot, downloader, StandaloneResourceFetcher::findCatalogEntry);
+  }
+
+  StandaloneResourceFetcher(Path storageRoot, Downloader downloader, Catalog catalog) {
+    this.storageRoot = storageRoot;
     this.downloader = downloader;
     this.catalog = catalog;
   }
@@ -64,7 +72,11 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   @Override
   public Path fetch(String pluginKey, String resourcePath) {
     var entry = requireEntry(pluginKey, resourcePath);
-    return downloadTo(resourceFile(pluginKey, resourcePath), resourceUrl(entry.urlPattern(), entry.version(), resourcePath));
+    var target = resourceFile(pluginKey, entry.version(), resourcePath);
+    if (Files.isRegularFile(target)) {
+      return target;
+    }
+    return downloadTo(target, resourceUrl(entry.urlPattern(), entry.version(), resourcePath));
   }
 
   @Override
@@ -73,18 +85,30 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
       throw new IllegalArgumentException(
         "Cannot extract '" + resourcePath + "' for plugin '" + pluginKey + "' because only zip and tar.gz resources are supported");
     }
+    var entry = requireEntry(pluginKey, resourcePath);
+    var destination = resourceFile(pluginKey, entry.version(), resourcePath).resolveSibling(EXTRACTED);
+    if (Files.isRegularFile(destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE))) {
+      return destination;
+    }
     var archive = fetch(pluginKey, resourcePath);
-    var destination = archive.resolveSibling(archive.getFileName() + ".extracted");
-    var extracting = destination.resolveSibling(".extracting-" + UUID.randomUUID());
+    Path extracting = null;
     try {
+      extracting = destination.resolveSibling(EXTRACTING_PREFIX + UUID.randomUUID());
       Files.createDirectories(extracting);
       extract(resourcePath, archive, extracting);
-      ConnectedResourceFetcher.publishExtraction(extracting, destination);
+      Files.writeString(extracting.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), "");
+      publishExtraction(extracting, destination);
+      extracting = null;
+      if (!Files.isRegularFile(destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE))) {
+        throw new IOException("Extracted resource '" + resourcePath + "' for plugin '" + pluginKey + "' is incomplete");
+      }
       return destination;
     } catch (IOException e) {
       throw new UncheckedIOException("Cannot extract '" + resourcePath + "' for plugin '" + pluginKey + "'", e);
     } finally {
-      FileUtils.deleteQuietly(extracting.toFile());
+      if (extracting != null) {
+        FileUtils.deleteQuietly(extracting.toFile());
+      }
     }
   }
 
@@ -94,7 +118,25 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
    */
   static String resourceUrl(String urlPattern, String version, String resourcePath) {
     var jarUrl = URI.create(String.format(urlPattern, version, version));
-    return jarUrl.resolve("../" + RESOURCES_DIRECTORY + "/").resolve(resourcePath).toString();
+    return jarUrl.resolve("../" + RESOURCES + "/").resolve(resourcePath).toString();
+  }
+
+  Path downloadTo(Path target, String url) {
+    Path temporary = null;
+    try {
+      Files.createDirectories(target.getParent());
+      temporary = Files.createTempFile(target.getParent(), ".download-", ".tmp");
+      Files.write(temporary, downloader.download(url));
+      moveAtomically(temporary, target);
+      temporary = null;
+      return target;
+    } catch (IOException e) {
+      throw new UncheckedIOException("Cannot store static resource '" + target.getFileName() + "'", e);
+    } finally {
+      if (temporary != null) {
+        FileUtils.deleteQuietly(temporary.toFile());
+      }
+    }
   }
 
   private CatalogEntry requireEntry(String pluginKey, String resourcePath) {
@@ -112,9 +154,37 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     return segments.length >= 2 && PLUGIN_DIRECTORY.equals(segments[segments.length - 2]);
   }
 
+  private Path resourceFile(String pluginKey, String version, String resourcePath) {
+    var resources = storageRoot.resolve(ON_DEMAND_PLUGINS).resolve(pluginKey).resolve(version).resolve(RESOURCES).normalize();
+    var file = resources.resolve(resourcePath).normalize();
+    if (!file.startsWith(resources)) {
+      throw new IllegalArgumentException("Invalid static resource path: " + resourcePath);
+    }
+    return file;
+  }
+
   private static Optional<CatalogEntry> findCatalogEntry(String pluginKey) {
     return BinariesArtifact.findByKey(pluginKey)
       .map(artifact -> new CatalogEntry(artifact.version(), artifact.urlPattern()));
+  }
+
+  private static void publishExtraction(Path extracting, Path destination) throws IOException {
+    var marker = destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE);
+    if (Files.isRegularFile(marker)) {
+      return;
+    }
+    if (Files.exists(destination)) {
+      FileUtils.deleteDirectory(destination.toFile());
+    }
+    moveAtomically(extracting, destination);
+  }
+
+  private static void moveAtomically(Path source, Path target) throws IOException {
+    try {
+      Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } catch (AtomicMoveNotSupportedException e) {
+      Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+    }
   }
 
   private static void extract(String resourcePath, Path archive, Path destination) throws IOException {
@@ -144,41 +214,6 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
       }
     } catch (IOException e) {
       throw new UncheckedIOException("Failed to download static resource from " + url, e);
-    }
-  }
-
-  private Path downloadTo(Path target, String url) {
-    Path temporary = null;
-    try {
-      Files.createDirectories(target.getParent());
-      temporary = Files.createTempFile(target.getParent(), ".download-", ".tmp");
-      Files.write(temporary, downloader.download(url));
-      moveAtomically(temporary, target);
-      temporary = null;
-      return target;
-    } catch (IOException e) {
-      throw new UncheckedIOException("Cannot store static resource '" + target.getFileName() + "'", e);
-    } finally {
-      if (temporary != null) {
-        FileUtils.deleteQuietly(temporary.toFile());
-      }
-    }
-  }
-
-  private Path resourceFile(String pluginKey, String resourcePath) {
-    var root = workDir.resolve(STANDALONE_RESOURCES).resolve(pluginKey).normalize();
-    var file = root.resolve(resourcePath).normalize();
-    if (!file.startsWith(root)) {
-      throw new IllegalArgumentException("Invalid static resource path: " + resourcePath);
-    }
-    return file;
-  }
-
-  private static void moveAtomically(Path source, Path target) throws IOException {
-    try {
-      Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-    } catch (AtomicMoveNotSupportedException e) {
-      Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
     }
   }
 
