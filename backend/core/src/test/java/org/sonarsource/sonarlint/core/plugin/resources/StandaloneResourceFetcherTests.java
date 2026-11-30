@@ -24,7 +24,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -32,6 +35,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.http.HttpClient;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.plugin.resources.StandaloneResourceFetcher.CatalogEntry;
@@ -49,21 +53,27 @@ class StandaloneResourceFetcherTests {
   private static final String TEXT_RESOURCE_URL =
     "https://binaries.sonarsource.com/Distribution/sonar-text-plugin/sonar-text-plugin-2.56.0.14025/some/nested/file.txt";
 
+  @TempDir
+  Path work;
+
   @Test
-  void fetch_downloads_from_the_directory_that_contains_the_jar() {
+  void fetch_downloads_from_the_directory_that_contains_the_jar() throws IOException {
     var calls = new ArrayList<String>();
     var fetcher = textFetcher(url -> {
       calls.add(url);
       return "hello".getBytes(StandardCharsets.UTF_8);
     });
+    var before = resourceTemps();
 
     var first = fetcher.fetch("text", "some/nested/file.txt");
     var second = fetcher.fetch("text", "some/nested/file.txt");
 
     assertThat(calls).containsExactly(TEXT_RESOURCE_URL, TEXT_RESOURCE_URL);
-    assertThat(second).isNotEqualTo(first);
-    assertThat(first).hasContent("hello");
-    assertThat(second).hasContent("hello");
+    assertThat(second)
+      .isEqualTo(first)
+      .hasContent("hello")
+      .startsWith(work.resolve("standalone-resources"));
+    assertThat(resourceTemps()).isEqualTo(before);
   }
 
   @Test
@@ -76,13 +86,13 @@ class StandaloneResourceFetcherTests {
     var provider = mock(HttpClientProvider.class);
     when(provider.getHttpClientWithoutAuth()).thenReturn(client);
 
-    var path = new StandaloneResourceFetcher(provider).fetch("cpp", "some/nested/file.txt");
+    var path = new StandaloneResourceFetcher(work, provider).fetch("cpp", "some/nested/file.txt");
 
     assertThat(path).hasContent("plugin");
   }
 
   @Test
-  void fetch_fails_when_the_download_is_not_successful() {
+  void fetch_fails_when_the_download_is_not_successful() throws IOException {
     var response = mock(HttpClient.Response.class);
     when(response.isSuccessful()).thenReturn(false);
     when(response.code()).thenReturn(404);
@@ -91,14 +101,19 @@ class StandaloneResourceFetcherTests {
     var provider = mock(HttpClientProvider.class);
     when(provider.getHttpClientWithoutAuth()).thenReturn(client);
 
-    assertThatThrownBy(() -> new StandaloneResourceFetcher(provider).fetch("cpp", "some/nested/file.txt"))
+    var fetcher = new StandaloneResourceFetcher(work, provider);
+    var before = resourceTemps();
+
+    assertThatThrownBy(() -> fetcher.fetch("cpp", "some/nested/file.txt"))
       .isInstanceOf(IllegalStateException.class)
       .hasMessage("Failed to download static resource: HTTP 404");
+    assertThat(resourceTemps()).isEqualTo(before);
+    assertThat(regularFiles(work)).isEmpty();
   }
 
   @Test
   void fetch_fails_when_the_plugin_is_not_in_the_catalog() {
-    var fetcher = new StandaloneResourceFetcher(mock(HttpClientProvider.class));
+    var fetcher = new StandaloneResourceFetcher(work, mock(HttpClientProvider.class));
 
     assertThatThrownBy(() -> fetcher.fetch("javascript", "some/nested/file.txt"))
       .isInstanceOf(IllegalStateException.class)
@@ -115,12 +130,15 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void fetch_and_extract_unpacks_a_zip() {
+  void fetch_and_extract_unpacks_a_zip() throws IOException {
     var fetcher = textFetcher(url -> zip("hello.txt", "hello"));
+    var before = resourceTemps();
 
     var extracted = fetcher.fetchAndExtract("text", "some/nested/native.zip");
 
     assertThat(extracted.resolve("hello.txt")).hasContent("hello");
+    assertThat(extracted).startsWith(work.resolve("standalone-resources"));
+    assertThat(resourceTemps()).isEqualTo(before);
   }
 
   @Test
@@ -133,12 +151,16 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void fetch_and_extract_fails_when_the_archive_cannot_be_unpacked() {
+  void fetch_and_extract_fails_when_the_archive_cannot_be_unpacked() throws IOException {
     var fetcher = textFetcher(url -> "not-a-zip".getBytes(StandardCharsets.UTF_8));
+    var before = resourceTemps();
 
     assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/native.zip"))
       .isInstanceOf(UncheckedIOException.class)
       .hasMessage("Cannot extract 'some/nested/native.zip' for plugin 'text'");
+
+    assertThat(resourceTemps()).isEqualTo(before);
+    assertThat(regularFiles(work).stream().map(path -> path.getFileName().toString())).containsExactly("native.zip");
   }
 
   @Test
@@ -150,10 +172,29 @@ class StandaloneResourceFetcherTests {
       .hasMessage("Cannot extract 'some/nested/file.txt' for plugin 'text' because only zip and tar.gz resources are supported");
   }
 
-  private static StandaloneResourceFetcher textFetcher(StandaloneResourceFetcher.Downloader downloader) {
-    return new StandaloneResourceFetcher(downloader, key -> "text".equals(key)
+  private StandaloneResourceFetcher textFetcher(StandaloneResourceFetcher.Downloader downloader) {
+    return new StandaloneResourceFetcher(work, downloader, key -> "text".equals(key)
       ? Optional.of(new CatalogEntry(TEXT_VERSION, TEXT_URL_PATTERN))
       : Optional.empty());
+  }
+
+  private static List<String> resourceTemps() throws IOException {
+    try (var children = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
+      return children
+        .map(path -> path.getFileName().toString())
+        .filter(name -> name.startsWith("sonarlint-resource"))
+        .sorted()
+        .toList();
+    }
+  }
+
+  private static List<Path> regularFiles(Path root) throws IOException {
+    if (!Files.exists(root)) {
+      return List.of();
+    }
+    try (var walk = Files.walk(root)) {
+      return walk.filter(Files::isRegularFile).toList();
+    }
   }
 
   private static byte[] zip(String name, String content) {

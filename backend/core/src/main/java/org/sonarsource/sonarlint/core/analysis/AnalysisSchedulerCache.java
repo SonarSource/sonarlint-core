@@ -145,7 +145,7 @@ public class AnalysisSchedulerCache {
   }
 
   private ResourceFetcher standaloneResourceFetcher() {
-    return new StandaloneResourceFetcher(httpClientProvider);
+    return new StandaloneResourceFetcher(workDir, httpClientProvider);
   }
 
   private SchedulerResetConfiguration toSchedulerResetConfiguration(PluginsConfiguration pluginsConfiguration, @Nullable String connectionId) {

@@ -22,10 +22,13 @@ package org.sonarsource.sonarlint.core.plugin.resources;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.UUID;
 import org.apache.commons.io.FileUtils;
 import org.sonar.api.scanner.ResourceFetcher;
 import org.sonar.api.utils.ZipUtils;
@@ -35,22 +38,22 @@ import org.sonarsource.sonarlint.core.serverconnection.storage.TarGzUtils;
 
 /**
  * Downloads a standalone static resource from the directory that contains the catalog JAR.
- * Each call downloads the file again.
+ * Each call downloads the file again into the work directory.
  */
 public class StandaloneResourceFetcher implements ResourceFetcher {
 
+  private static final String STANDALONE_RESOURCES = "standalone-resources";
+
+  private final Path workDir;
   private final Downloader downloader;
   private final Catalog catalog;
 
-  public StandaloneResourceFetcher(HttpClientProvider httpClientProvider) {
-    this(url -> download(httpClientProvider, url), StandaloneResourceFetcher::findCatalogEntry);
+  public StandaloneResourceFetcher(Path workDir, HttpClientProvider httpClientProvider) {
+    this(workDir, url -> download(httpClientProvider, url), StandaloneResourceFetcher::findCatalogEntry);
   }
 
-  StandaloneResourceFetcher(Downloader downloader) {
-    this(downloader, StandaloneResourceFetcher::findCatalogEntry);
-  }
-
-  StandaloneResourceFetcher(Downloader downloader, Catalog catalog) {
+  StandaloneResourceFetcher(Path workDir, Downloader downloader, Catalog catalog) {
+    this.workDir = workDir;
     this.downloader = downloader;
     this.catalog = catalog;
   }
@@ -58,8 +61,7 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   @Override
   public Path fetch(String pluginKey, String resourcePath) {
     var entry = requireEntry(pluginKey, resourcePath);
-    var bytes = downloader.download(resourceUrl(entry.urlPattern(), entry.version(), resourcePath));
-    return writeTemporaryFile(resourcePath, bytes);
+    return downloadTo(resourceFile(pluginKey, resourcePath), resourceUrl(entry.urlPattern(), entry.version(), resourcePath));
   }
 
   @Override
@@ -69,20 +71,24 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
         "Cannot extract '" + resourcePath + "' for plugin '" + pluginKey + "' because only zip and tar.gz resources are supported");
     }
     var archive = fetch(pluginKey, resourcePath);
-    Path destination = null;
+    var destination = archive.resolveSibling(archive.getFileName() + ".extracted");
+    Path extracting = null;
     try {
-      destination = Files.createTempDirectory("sonarlint-resource-");
-      extract(resourcePath, archive, destination);
-      var extracted = destination;
-      destination = null;
-      return extracted;
+      extracting = destination.resolveSibling(".extracting-" + UUID.randomUUID());
+      Files.createDirectories(extracting);
+      extract(resourcePath, archive, extracting);
+      if (Files.exists(destination)) {
+        FileUtils.deleteDirectory(destination.toFile());
+      }
+      Files.move(extracting, destination);
+      extracting = null;
+      return destination;
     } catch (IOException e) {
       throw new UncheckedIOException("Cannot extract '" + resourcePath + "' for plugin '" + pluginKey + "'", e);
     } finally {
-      if (destination != null) {
-        FileUtils.deleteQuietly(destination.toFile());
+      if (extracting != null) {
+        FileUtils.deleteQuietly(extracting.toFile());
       }
-      FileUtils.deleteQuietly(archive.toFile());
     }
   }
 
@@ -132,20 +138,38 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     }
   }
 
-  private static Path writeTemporaryFile(String resourcePath, byte[] bytes) {
-    Path file = null;
+  private Path downloadTo(Path target, String url) {
+    Path temporary = null;
     try {
-      file = Files.createTempFile("sonarlint-resource-", "-" + Path.of(resourcePath).getFileName());
-      Files.write(file, bytes);
-      var written = file;
-      file = null;
-      return written;
+      Files.createDirectories(target.getParent());
+      temporary = Files.createTempFile(target.getParent(), ".download-", ".tmp");
+      Files.write(temporary, downloader.download(url));
+      moveAtomically(temporary, target);
+      temporary = null;
+      return target;
     } catch (IOException e) {
-      throw new UncheckedIOException("Cannot store static resource '" + resourcePath + "'", e);
+      throw new UncheckedIOException("Cannot store static resource '" + target.getFileName() + "'", e);
     } finally {
-      if (file != null) {
-        FileUtils.deleteQuietly(file.toFile());
+      if (temporary != null) {
+        FileUtils.deleteQuietly(temporary.toFile());
       }
+    }
+  }
+
+  private Path resourceFile(String pluginKey, String resourcePath) {
+    var root = workDir.resolve(STANDALONE_RESOURCES).resolve(pluginKey).normalize();
+    var file = root.resolve(resourcePath).normalize();
+    if (!file.startsWith(root)) {
+      throw new IllegalArgumentException("Invalid static resource path: " + resourcePath);
+    }
+    return file;
+  }
+
+  private static void moveAtomically(Path source, Path target) throws IOException {
+    try {
+      Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } catch (AtomicMoveNotSupportedException e) {
+      Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
     }
   }
 
