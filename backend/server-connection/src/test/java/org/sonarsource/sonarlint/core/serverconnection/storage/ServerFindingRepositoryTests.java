@@ -274,8 +274,9 @@ class ServerFindingRepositoryTests {
     var stored = taint("TAINT_KEY_1", filePath);
     repo.replaceAllTaintsOfBranch(branch, List.of(stored), Set.of());
 
-    repo.mergeTaintIssues(branch, List.of(taint("TAINT_KEY_1", filePath)), Set.of(), Instant.now(), Set.of());
+    var merged = repo.mergeTaintIssues(branch, List.of(taint("TAINT_KEY_1", filePath)), Set.of(), Instant.now(), Set.of());
 
+    assertThat(merged).extracting(ServerTaintIssue::getId).containsExactly(stored.getId());
     assertThat(repo.loadTaint(branch)).extracting(ServerTaintIssue::getId).containsExactly(stored.getId());
   }
 

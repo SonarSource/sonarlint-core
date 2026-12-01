@@ -187,9 +187,9 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
   }
 
   @Override
-  public void mergeTaintIssues(String branchName, List<ServerTaintIssue> taintsToMerge, Set<String> closedIssueKeysToDelete, Instant syncTimestamp,
+  public List<ServerTaintIssue> mergeTaintIssues(String branchName, List<ServerTaintIssue> taintsToMerge, Set<String> closedIssueKeysToDelete, Instant syncTimestamp,
     Set<SonarLanguage> enabledLanguages) {
-    withTaintWriteLock(() -> database.transaction(trx -> {
+    return withTaintWriteLock(() -> database.transactionResult(trx -> {
       forEachChunk(closedIssueKeysToDelete, keys -> trx.dsl().deleteFrom(SERVER_FINDINGS)
         .where(SERVER_FINDINGS.BRANCH_NAME.eq(branchName)
           .and(SERVER_FINDINGS.FINDING_TYPE.eq(ServerFindingType.TAINT.name()))
@@ -197,11 +197,13 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
           .and(SERVER_FINDINGS.CONNECTION_ID.eq(connectionId))
           .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
         .execute());
-      batchMergeTaints(branchName, connectionId, sonarProjectKey, trx, keepStoredIds(trx.dsl(), taintsToMerge));
+      var mergedTaints = keepStoredIds(trx.dsl(), taintsToMerge);
+      batchMergeTaints(branchName, connectionId, sonarProjectKey, trx, mergedTaints);
       upsertBranchMetadata(trx.dsl(), branchName,
         SERVER_BRANCHES.LAST_TAINT_SYNC_TS,
         SERVER_BRANCHES.LAST_TAINT_ENABLED_LANGS,
         syncTimestamp, enabledLanguages);
+      return mergedTaints;
     }));
   }
 
