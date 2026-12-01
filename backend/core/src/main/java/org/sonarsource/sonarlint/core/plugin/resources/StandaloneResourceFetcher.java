@@ -92,6 +92,7 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     }
     var entry = requireEntry(pluginKey, resourcePath);
     var destination = extractionDirectory(resourceFile(pluginKey, entry.version(), resourcePath));
+    ConnectedResourceFetcher.deleteStaleExtractingDirectories(destination);
     var complete = destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE);
     if (Files.isRegularFile(complete)) {
       return destination;

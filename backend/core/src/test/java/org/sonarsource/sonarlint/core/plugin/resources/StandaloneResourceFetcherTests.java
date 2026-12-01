@@ -26,6 +26,9 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Optional;
@@ -212,6 +215,44 @@ class StandaloneResourceFetcherTests {
     assertThat(again.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isEmptyFile();
     assertThat(calls).hasValue(1);
     assertThat(cached("some/nested/native.zip")).isRegularFile();
+  }
+
+  @Test
+  void fetch_and_extract_removes_stale_staging_leftovers_and_keeps_recent_ones() throws IOException {
+    var destination = cached("some/nested/native.zip.extracted");
+    Files.createDirectories(destination);
+    Files.writeString(destination.resolve("hello.txt"), "hello");
+    Files.writeString(destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), "");
+    var staleExtraction = destination.resolveSibling(".extracting-stale");
+    var currentExtraction = destination.resolveSibling(".extracting-current");
+    Files.createDirectories(staleExtraction);
+    Files.writeString(staleExtraction.resolve("partial"), "partial");
+    Files.setLastModifiedTime(staleExtraction, FileTime.from(Instant.now().minus(Duration.ofHours(2))));
+    Files.createDirectories(currentExtraction);
+    Files.writeString(currentExtraction.resolve("partial"), "partial");
+    var staleDownload = destination.resolveSibling(".download-120.tmp");
+    var currentDownload = destination.resolveSibling(".download-340.tmp");
+    var namedDownload = destination.resolveSibling(".download-stale.tmp");
+    var notes = destination.resolveSibling(".download-notes.txt");
+    Files.writeString(staleDownload, "partial");
+    Files.setLastModifiedTime(staleDownload, FileTime.from(Instant.now().minus(Duration.ofHours(2))));
+    Files.writeString(currentDownload, "partial");
+    Files.writeString(namedDownload, "keep");
+    Files.setLastModifiedTime(namedDownload, FileTime.from(Instant.now().minus(Duration.ofHours(2))));
+    Files.writeString(notes, "keep");
+
+    var extracted = textFetcher(url -> {
+      throw new AssertionError(url);
+    }).fetchAndExtract("text", "some/nested/native.zip");
+
+    assertThat(extracted).isEqualTo(destination);
+    assertThat(extracted.resolve("hello.txt")).hasContent("hello");
+    assertThat(staleExtraction).doesNotExist();
+    assertThat(staleDownload).doesNotExist();
+    assertThat(currentExtraction.resolve("partial")).hasContent("partial");
+    assertThat(currentDownload).hasContent("partial");
+    assertThat(namedDownload).hasContent("keep");
+    assertThat(notes).hasContent("keep");
   }
 
   @Test
