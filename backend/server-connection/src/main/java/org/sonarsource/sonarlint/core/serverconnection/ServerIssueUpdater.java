@@ -31,6 +31,7 @@ import org.sonarsource.sonarlint.core.serverconnection.issues.ServerIssue;
 import org.sonarsource.sonarlint.core.serverconnection.issues.ServerTaintIssue;
 import org.sonarsource.sonarlint.core.serverconnection.storage.UpdateSummary;
 
+import static java.util.stream.Collectors.toMap;
 import static java.util.stream.Collectors.toSet;
 import static org.sonarsource.sonarlint.core.serverconnection.ServerUpdaterUtils.computeLastSync;
 
@@ -83,7 +84,10 @@ public class ServerIssueUpdater {
       .collect(toSet());
     var addedTaintVulnerabilities = result.getChangedTaintIssues().stream().filter(issue -> !previousTaintIssueKeys.contains(issue.getSonarServerKey()))
       .toList();
+    var previousIdsByKey = previousTaintIssues.stream().collect(toMap(ServerTaintIssue::getSonarServerKey, ServerTaintIssue::getId, (first, second) -> first));
+    // the storage keeps the local ID of an issue that is already stored, so the summary must report it too
     var updatedTaintVulnerabilities = result.getChangedTaintIssues().stream().filter(issue -> previousTaintIssueKeys.contains(issue.getSonarServerKey()))
+      .map(issue -> issue.withId(previousIdsByKey.get(issue.getSonarServerKey())))
       .toList();
     return new UpdateSummary<>(deletedTaintVulnerabilityIds, addedTaintVulnerabilities, updatedTaintVulnerabilities);
   }
