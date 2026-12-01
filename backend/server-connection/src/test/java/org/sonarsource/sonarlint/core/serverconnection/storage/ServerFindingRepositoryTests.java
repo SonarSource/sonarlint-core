@@ -25,6 +25,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.jooq.DSLContext;
@@ -253,6 +256,54 @@ class ServerFindingRepositoryTests {
 
     var repoIssue = repo.getIssue(issueKey);
     assertThat(repoIssue.isResolved()).isTrue();
+  }
+
+  @Test
+  void insert_taint_should_keep_already_stored_taint_and_its_id() {
+    var stored = taint("TAINT_KEY_1", filePath);
+    repo.replaceAllTaintsOfBranch(branch, List.of(stored), Set.of());
+
+    var result = repo.insert(branch, taint("TAINT_KEY_1", filePath));
+
+    assertThat(result.getId()).isEqualTo(stored.getId());
+    assertThat(repo.loadTaint(branch)).extracting(ServerTaintIssue::getId).containsExactly(stored.getId());
+  }
+
+  @Test
+  void merge_taints_should_keep_local_id_of_already_stored_taint() {
+    var stored = taint("TAINT_KEY_1", filePath);
+    repo.replaceAllTaintsOfBranch(branch, List.of(stored), Set.of());
+
+    var merged = repo.mergeTaintIssues(branch, List.of(taint("TAINT_KEY_1", filePath)), Set.of(), Instant.now(), Set.of());
+
+    assertThat(merged).extracting(ServerTaintIssue::getId).containsExactly(stored.getId());
+    assertThat(repo.loadTaint(branch)).extracting(ServerTaintIssue::getId).containsExactly(stored.getId());
+  }
+
+  @Test
+  void concurrent_taint_merge_and_insert_should_not_fail() throws Exception {
+    var executor = Executors.newFixedThreadPool(2);
+    try {
+      for (var i = 0; i < 20; i++) {
+        var key = "CONCURRENT_KEY_" + i;
+        var start = new CountDownLatch(1);
+        var merge = executor.submit(() -> {
+          start.await();
+          repo.mergeTaintIssues(branch, List.of(taint(key, filePath)), Set.of(), Instant.now(), Set.of());
+          return null;
+        });
+        var insert = executor.submit(() -> {
+          start.await();
+          return repo.insert(branch, taint(key, filePath));
+        });
+        start.countDown();
+        merge.get(10, TimeUnit.SECONDS);
+        insert.get(10, TimeUnit.SECONDS);
+        assertThat(repo.loadTaint(branch)).filteredOn(t -> t.getSonarServerKey().equals(key)).hasSize(1);
+      }
+    } finally {
+      executor.shutdownNow();
+    }
   }
 
   @Test

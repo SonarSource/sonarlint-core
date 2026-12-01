@@ -80,6 +80,11 @@ public class ServerTaintIssue implements ServerFinding {
     return id;
   }
 
+  public ServerTaintIssue withId(UUID newId) {
+    return new ServerTaintIssue(newId, key, resolved, resolutionStatus, ruleKey, message, filePath, creationDate, severity, type, textRange, ruleDescriptionContextKey,
+      cleanCodeAttribute, impacts, flows);
+  }
+
   public String getSonarServerKey() {
     return key;
   }
