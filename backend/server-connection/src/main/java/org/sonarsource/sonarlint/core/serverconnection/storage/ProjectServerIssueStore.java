@@ -74,7 +74,8 @@ public interface ProjectServerIssueStore {
    *
    * @return the merged taint issues as written in the store: an issue that was already stored keeps its local ID
    */
-  List<ServerTaintIssue> mergeTaintIssues(String branchName, List<ServerTaintIssue> issuesToMerge, Set<String> closedIssueKeysToDelete, Instant syncTimestamp, Set<SonarLanguage> enabledLanguages);
+  List<ServerTaintIssue> mergeTaintIssues(String branchName, List<ServerTaintIssue> issuesToMerge, Set<String> closedIssueKeysToDelete, Instant syncTimestamp,
+    Set<SonarLanguage> enabledLanguages);
 
   /**
    * Merge provided hotspots to stored ones for the given project:
