@@ -300,7 +300,9 @@ class PluginsServiceTest {
     when(connectedStrategy.resolveArtifacts()).thenReturn(initial, completed);
     when(connectedArtifactsLoadingStrategyFactory.getOrCreate("conn")).thenReturn(connectedStrategy);
     when(languageSupportRepository.getEnabledLanguagesInStandaloneMode()).thenReturn(Set.of(SonarLanguage.JAVA));
+    when(languageSupportRepository.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(SonarLanguage.JAVA));
     when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.JAVA));
+    when(languageSupportRepository.getSupportedLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.JAVA));
     underTest = createService(standalone, mock(BinariesArtifactSource.class), executor);
   }
 
@@ -543,6 +545,16 @@ class PluginsServiceTest {
   }
 
   @Test
+  void should_report_disabled_when_the_user_turned_a_supported_language_off() {
+    var artifact = new ResolvedArtifact(ArtifactState.ACTIVE, ossPath, ArtifactOrigin.EMBEDDED, Version.create("1.0"));
+    when(languageSupportRepository.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(SonarLanguage.PYTHON, SonarLanguage.JAVA));
+    when(languageSupportRepository.getEnabledLanguagesInStandaloneMode()).thenReturn(Set.of(SonarLanguage.JAVA));
+    mockStatuses(null, Map.of("python", artifact));
+
+    assertThat(status(null, SonarLanguage.PYTHON)).isEqualTo(PluginStatus.disabled(SonarLanguage.PYTHON));
+  }
+
+  @Test
   void should_report_unsupported_for_disabled_language_with_embedded_plugin() {
     var artifact = new ResolvedArtifact(ArtifactState.ACTIVE, ossPath, ArtifactOrigin.EMBEDDED, Version.create("1.0"));
     mockStatuses(null, Map.of("python", artifact));
@@ -574,6 +586,7 @@ class PluginsServiceTest {
   void should_use_connected_mode_languages_for_connection() {
     var artifact = new ResolvedArtifact(ArtifactState.SYNCED, ossPath, ArtifactOrigin.SONARQUBE_SERVER, null);
     when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.PYTHON));
+    when(languageSupportRepository.getSupportedLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.PYTHON));
     mockStatuses("connection", Map.of("python", artifact));
 
     assertThat(status("connection", SonarLanguage.PYTHON))
@@ -592,6 +605,7 @@ class PluginsServiceTest {
   void should_not_report_premium_in_connected_mode_for_language_without_plugin() {
     mockConnectedOnly(SonarLanguage.PYTHON);
     when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.PYTHON));
+    when(languageSupportRepository.getSupportedLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.PYTHON));
     mockStatuses("connection", Map.of());
 
     assertThat(status("connection", SonarLanguage.PYTHON)).isEqualTo(PluginStatus.unsupported(SonarLanguage.PYTHON));
@@ -633,6 +647,7 @@ class PluginsServiceTest {
     mockConnection(createConnection(connectionId, ConnectionKind.SONARCLOUD));
     mockEnabledLanguages(Language.CS);
     when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.CS));
+    when(languageSupportRepository.getSupportedLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.CS));
     var csharpStatus = PluginStatus.forLanguage(SonarLanguage.CS, ArtifactState.ACTIVE, ArtifactOrigin.EMBEDDED, null, null, ossPath, null);
 
     underTest.getPlugins(connectionId);
@@ -650,10 +665,11 @@ class PluginsServiceTest {
 
   private void mockEnabledInStandalone(SonarLanguage... languages) {
     when(languageSupportRepository.getEnabledLanguagesInStandaloneMode()).thenReturn(Set.of(languages));
+    when(languageSupportRepository.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(languages));
   }
 
   private void mockConnectedOnly(SonarLanguage language) {
-    when(languageSupportRepository.isEnabledOnlyInConnectedMode(language)).thenReturn(true);
+    when(languageSupportRepository.isSupportedOnlyInConnectedMode(language)).thenReturn(true);
   }
 
   private void mockStatuses(@Nullable String connectionId, Map<String, ResolvedArtifact> artifacts) {
@@ -750,7 +766,7 @@ class PluginsServiceTest {
   }
 
   private void mockEnabledLanguages(Language... languages) {
-    when(initializeParams.getEnabledLanguagesInStandaloneMode()).thenReturn(Set.of(languages));
+    when(initializeParams.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(languages));
     when(initializeParams.getBackendCapabilities()).thenReturn(Set.of());
   }
 }

@@ -30,8 +30,8 @@ class InitializeParamsTests {
     var params = new InitializeParams(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, false, null, false, null);
     assertNotNull(params.getEmbeddedPluginPaths());
     assertNotNull(params.getConnectedModeEmbeddedPluginPathsByKey());
-    assertNotNull(params.getEnabledLanguagesInStandaloneMode());
-    assertNotNull(params.getExtraEnabledLanguagesInConnectedMode());
+    assertNotNull(params.getSupportedLanguagesInStandaloneMode());
+    assertNotNull(params.getExtraSupportedLanguagesInConnectedMode());
     assertNotNull(params.getSonarQubeConnections());
     assertNotNull(params.getSonarCloudConnections());
     assertNotNull(params.getStandaloneRuleConfigByKey());

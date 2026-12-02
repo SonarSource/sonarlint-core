@@ -113,8 +113,12 @@ public class PluginsService {
   }
 
   private PluginStatus buildPluginStatus(@Nullable String connectionId, SonarLanguage language, ArtifactsLoadingResult result, DownloadBatch downloads) {
+    var supported = getSupportedLanguages(connectionId).contains(language);
     var enabled = getEnabledLanguages(connectionId).contains(language);
-    var connectedOnly = !enabled && connectionId == null && languageSupportRepository.isEnabledOnlyInConnectedMode(language);
+    var connectedOnly = connectionId == null && languageSupportRepository.isSupportedOnlyInConnectedMode(language);
+    if (supported && !enabled) {
+      return PluginStatus.disabled(language);
+    }
     if (!enabled && !connectedOnly) {
       return PluginStatus.unsupported(language);
     }
@@ -153,6 +157,11 @@ public class PluginsService {
 
   private static PluginStatus statusWithoutArtifact(SonarLanguage language, boolean connectedOnly) {
     return connectedOnly ? PluginStatus.premium(language) : PluginStatus.unsupported(language);
+  }
+
+  private Set<SonarLanguage> getSupportedLanguages(@Nullable String connectionId) {
+    return connectionId == null ? languageSupportRepository.getSupportedLanguagesInStandaloneMode()
+      : languageSupportRepository.getSupportedLanguagesInConnectedMode();
   }
 
   private Set<SonarLanguage> getEnabledLanguages(@Nullable String connectionId) {

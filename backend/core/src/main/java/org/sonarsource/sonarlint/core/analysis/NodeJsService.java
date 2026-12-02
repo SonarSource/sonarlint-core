@@ -65,8 +65,8 @@ public class NodeJsService {
     // in theory all clients bundle SonarJS, so this should always return true
     // in practice and to speed up tests, we will avoid looking up Node.js if SonarJS is not present
     var languagesNeedingNodeJsInSonarJs = SonarPlugin.JS.getLanguages().stream().map(l -> Language.valueOf(l.name())).collect(Collectors.toSet());
-    return !Collections.disjoint(initializeParams.getEnabledLanguagesInStandaloneMode(), languagesNeedingNodeJsInSonarJs)
-      || !Collections.disjoint(initializeParams.getExtraEnabledLanguagesInConnectedMode(), languagesNeedingNodeJsInSonarJs);
+    return !Collections.disjoint(initializeParams.getSupportedLanguagesInStandaloneMode(), languagesNeedingNodeJsInSonarJs)
+      || !Collections.disjoint(initializeParams.getExtraSupportedLanguagesInConnectedMode(), languagesNeedingNodeJsInSonarJs);
   }
 
   @CheckForNull

@@ -41,8 +41,19 @@ public class InitializeParams {
   private final Path workDir;
   private final Set<Path> embeddedPluginPaths;
   private final Map<String, Path> connectedModeEmbeddedPluginPathsByKey;
-  private final Set<Language> enabledLanguagesInStandaloneMode;
-  private final Set<Language> extraEnabledLanguagesInConnectedMode;
+  /**
+   * Languages this IDE is able to analyze in standalone mode. This is the IDE catalog, not the user selection.
+   */
+  private final Set<Language> supportedLanguagesInStandaloneMode;
+  /**
+   * Languages this IDE can analyze only when a scope is bound. Added on top of {@link #supportedLanguagesInStandaloneMode}.
+   */
+  private final Set<Language> extraSupportedLanguagesInConnectedMode;
+  /**
+   * Languages the user asked to analyze. {@code null} means every supported language is enabled.
+   * Values outside the IDE catalog are ignored.
+   */
+  private final Set<Language> enabledLanguages;
   private final Set<String> disabledPluginKeysForAnalysis;
   private final List<SonarQubeConnectionConfigurationDto> sonarQubeConnections;
   private final List<SonarCloudConnectionConfigurationDto> sonarCloudConnections;
@@ -56,7 +67,7 @@ public class InitializeParams {
 
   /**
    * @deprecated use newer constructor with log level
-   * @param enabledLanguagesInStandaloneMode if IPYTHON is part of the list and a configuration scope is bound, standalone active rules will be used
+   * @param supportedLanguagesInStandaloneMode languages the IDE can analyze in standalone mode. If IPYTHON is part of the list and a configuration scope is bound, standalone active rules will be used
    * @param telemetryConstantAttributes Static information about the client, that will be sent with the telemetry payload
    * @param workDir                     Path to work directory. If null, will default to [sonarlintUserHome]/work
    * @param sonarlintUserHome           Path to SonarLint user home directory. If null, will default to the SONARLINT_USER_HOME env variable if set, else ~/.sonarlint
@@ -73,8 +84,8 @@ public class InitializeParams {
     @Nullable Path workDir,
     @Nullable Set<Path> embeddedPluginPaths,
     @Nullable Map<String, Path> connectedModeEmbeddedPluginPathsByKey,
-    @Nullable Set<Language> enabledLanguagesInStandaloneMode,
-    @Nullable Set<Language> extraEnabledLanguagesInConnectedMode,
+    @Nullable Set<Language> supportedLanguagesInStandaloneMode,
+    @Nullable Set<Language> extraSupportedLanguagesInConnectedMode,
     @Nullable Set<String> disabledPluginKeysForAnalysis,
     @Nullable List<SonarQubeConnectionConfigurationDto> sonarQubeConnections,
     @Nullable List<SonarCloudConnectionConfigurationDto> sonarCloudConnections,
@@ -85,15 +96,15 @@ public class InitializeParams {
     boolean automaticAnalysisEnabled,
     @Nullable TelemetryMigrationDto telemetryMigration) {
     this(clientConstantInfo, telemetryConstantAttributes, httpConfiguration, alternativeSonarCloudEnvironment, backendCapabilities, storageRoot, workDir, embeddedPluginPaths,
-      connectedModeEmbeddedPluginPathsByKey, enabledLanguagesInStandaloneMode, extraEnabledLanguagesInConnectedMode, disabledPluginKeysForAnalysis, sonarQubeConnections,
+      connectedModeEmbeddedPluginPathsByKey, supportedLanguagesInStandaloneMode, extraSupportedLanguagesInConnectedMode, disabledPluginKeysForAnalysis, sonarQubeConnections,
       sonarCloudConnections, sonarlintUserHome, standaloneRuleConfigByKey, isFocusOnNewCode, languageSpecificRequirements, automaticAnalysisEnabled, telemetryMigration,
-      LogLevel.TRACE);
+      LogLevel.TRACE, null);
   }
 
   /**
    * @param telemetryConstantAttributes      Static information about the client, that will be sent with the telemetry payload
    * @param workDir                          Path to work directory. If null, will default to [sonarlintUserHome]/work
-   * @param enabledLanguagesInStandaloneMode if IPYTHON is part of the list and a configuration scope is bound, standalone active rules will be used
+   * @param supportedLanguagesInStandaloneMode languages the IDE can analyze in standalone mode. If IPYTHON is part of the list and a configuration scope is bound, standalone active rules will be used
    * @param sonarlintUserHome                Path to SonarLint user home directory. If null, will default to the SONARLINT_USER_HOME env variable if set, else ~/.sonarlint
    * @param standaloneRuleConfigByKey        Local rule configuration for standalone analysis. This configuration will override defaults rule activation and parameters.
    */
@@ -107,8 +118,8 @@ public class InitializeParams {
     @Nullable Path workDir,
     @Nullable Set<Path> embeddedPluginPaths,
     @Nullable Map<String, Path> connectedModeEmbeddedPluginPathsByKey,
-    @Nullable Set<Language> enabledLanguagesInStandaloneMode,
-    @Nullable Set<Language> extraEnabledLanguagesInConnectedMode,
+    @Nullable Set<Language> supportedLanguagesInStandaloneMode,
+    @Nullable Set<Language> extraSupportedLanguagesInConnectedMode,
     @Nullable Set<String> disabledPluginKeysForAnalysis,
     @Nullable List<SonarQubeConnectionConfigurationDto> sonarQubeConnections,
     @Nullable List<SonarCloudConnectionConfigurationDto> sonarCloudConnections,
@@ -119,6 +130,40 @@ public class InitializeParams {
     boolean automaticAnalysisEnabled,
     @Nullable TelemetryMigrationDto telemetryMigration,
     LogLevel logLevel) {
+    this(clientConstantInfo, telemetryConstantAttributes, httpConfiguration, alternativeSonarCloudEnvironment, backendCapabilities, storageRoot, workDir, embeddedPluginPaths,
+      connectedModeEmbeddedPluginPathsByKey, supportedLanguagesInStandaloneMode, extraSupportedLanguagesInConnectedMode, disabledPluginKeysForAnalysis, sonarQubeConnections,
+      sonarCloudConnections, sonarlintUserHome, standaloneRuleConfigByKey, isFocusOnNewCode, languageSpecificRequirements, automaticAnalysisEnabled, telemetryMigration,
+      logLevel, null);
+  }
+
+  /**
+   * @param supportedLanguagesInStandaloneMode languages the IDE can analyze in standalone mode
+   * @param extraSupportedLanguagesInConnectedMode languages the IDE can analyze only when a scope is bound
+   * @param enabledLanguages languages the user wants analyzed. {@code null} enables every supported language
+   */
+  public InitializeParams(
+    ClientConstantInfoDto clientConstantInfo,
+    TelemetryClientConstantAttributesDto telemetryConstantAttributes,
+    HttpConfigurationDto httpConfiguration,
+    @Nullable SonarCloudAlternativeEnvironmentDto alternativeSonarCloudEnvironment,
+    Set<BackendCapability> backendCapabilities,
+    Path storageRoot,
+    @Nullable Path workDir,
+    @Nullable Set<Path> embeddedPluginPaths,
+    @Nullable Map<String, Path> connectedModeEmbeddedPluginPathsByKey,
+    @Nullable Set<Language> supportedLanguagesInStandaloneMode,
+    @Nullable Set<Language> extraSupportedLanguagesInConnectedMode,
+    @Nullable Set<String> disabledPluginKeysForAnalysis,
+    @Nullable List<SonarQubeConnectionConfigurationDto> sonarQubeConnections,
+    @Nullable List<SonarCloudConnectionConfigurationDto> sonarCloudConnections,
+    @Nullable String sonarlintUserHome,
+    @Nullable Map<String, StandaloneRuleConfigDto> standaloneRuleConfigByKey,
+    boolean isFocusOnNewCode,
+    @Nullable LanguageSpecificRequirements languageSpecificRequirements,
+    boolean automaticAnalysisEnabled,
+    @Nullable TelemetryMigrationDto telemetryMigration,
+    LogLevel logLevel,
+    @Nullable Set<Language> enabledLanguages) {
     this.clientConstantInfo = clientConstantInfo;
     this.telemetryConstantAttributes = telemetryConstantAttributes;
     this.httpConfiguration = httpConfiguration;
@@ -128,8 +173,9 @@ public class InitializeParams {
     this.workDir = workDir;
     this.embeddedPluginPaths = embeddedPluginPaths;
     this.connectedModeEmbeddedPluginPathsByKey = connectedModeEmbeddedPluginPathsByKey;
-    this.enabledLanguagesInStandaloneMode = enabledLanguagesInStandaloneMode;
-    this.extraEnabledLanguagesInConnectedMode = extraEnabledLanguagesInConnectedMode;
+    this.supportedLanguagesInStandaloneMode = supportedLanguagesInStandaloneMode;
+    this.extraSupportedLanguagesInConnectedMode = extraSupportedLanguagesInConnectedMode;
+    this.enabledLanguages = enabledLanguages;
     this.disabledPluginKeysForAnalysis = disabledPluginKeysForAnalysis;
     this.sonarQubeConnections = sonarQubeConnections;
     this.sonarCloudConnections = sonarCloudConnections;
@@ -180,12 +226,36 @@ public class InitializeParams {
     return connectedModeEmbeddedPluginPathsByKey != null ? connectedModeEmbeddedPluginPathsByKey : Map.of();
   }
 
-  public Set<Language> getEnabledLanguagesInStandaloneMode() {
-    return enabledLanguagesInStandaloneMode != null ? enabledLanguagesInStandaloneMode : Set.of();
+  public Set<Language> getSupportedLanguagesInStandaloneMode() {
+    return supportedLanguagesInStandaloneMode != null ? supportedLanguagesInStandaloneMode : Set.of();
   }
 
+  public Set<Language> getExtraSupportedLanguagesInConnectedMode() {
+    return extraSupportedLanguagesInConnectedMode != null ? extraSupportedLanguagesInConnectedMode : Set.of();
+  }
+
+  /**
+   * Languages the user asked to analyze. {@code null} means the client did not send a selection, and every supported language stays enabled.
+   */
+  @CheckForNull
+  public Set<Language> getEnabledLanguages() {
+    return enabledLanguages;
+  }
+
+  /**
+   * @deprecated the IDE catalog is {@link #getSupportedLanguagesInStandaloneMode()}. User selection is {@link #getEnabledLanguages()}.
+   */
+  @Deprecated(since = "12.4")
+  public Set<Language> getEnabledLanguagesInStandaloneMode() {
+    return getSupportedLanguagesInStandaloneMode();
+  }
+
+  /**
+   * @deprecated the IDE catalog is {@link #getExtraSupportedLanguagesInConnectedMode()}.
+   */
+  @Deprecated(since = "12.4")
   public Set<Language> getExtraEnabledLanguagesInConnectedMode() {
-    return extraEnabledLanguagesInConnectedMode != null ? extraEnabledLanguagesInConnectedMode : Set.of();
+    return getExtraSupportedLanguagesInConnectedMode();
   }
 
   public List<SonarQubeConnectionConfigurationDto> getSonarQubeConnections() {

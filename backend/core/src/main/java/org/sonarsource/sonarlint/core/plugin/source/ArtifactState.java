@@ -26,7 +26,9 @@ public enum ArtifactState {
   DOWNLOADING("Downloading…"),
   FAILED("Failed"),
   PREMIUM("Premium"),
-  UNSUPPORTED("Unsupported");
+  UNSUPPORTED("Unsupported"),
+  /** The IDE can analyze this language, and the user has not enabled it. */
+  DISABLED("Disabled");
 
   private final String name;
 

@@ -33,12 +33,12 @@ import org.springframework.context.event.EventListener;
 
 public class LanguagePromotionService {
   private final ConfigurationRepository configurationRepository;
-  private final Set<Language> extraEnabledLanguagesInConnectedMode;
+  private final Set<Language> extraSupportedLanguagesInConnectedMode;
   private final SonarLintRpcClient client;
 
   public LanguagePromotionService(ConfigurationRepository configurationRepository, InitializeParams initializeParams, SonarLintRpcClient client) {
     this.configurationRepository = configurationRepository;
-    this.extraEnabledLanguagesInConnectedMode = initializeParams.getExtraEnabledLanguagesInConnectedMode();
+    this.extraSupportedLanguagesInConnectedMode = initializeParams.getExtraSupportedLanguagesInConnectedMode();
     this.client = client;
   }
 
@@ -59,7 +59,7 @@ public class LanguagePromotionService {
 
   private Set<Language> getLanguagesToPromote(Set<SonarLanguage> detectedLanguages) {
     var languagesToPromote = detectedLanguages.stream().map(sonarLanguage -> Language.valueOf(sonarLanguage.name())).collect(Collectors.toCollection(HashSet::new));
-    languagesToPromote.retainAll(extraEnabledLanguagesInConnectedMode);
+    languagesToPromote.retainAll(extraSupportedLanguagesInConnectedMode);
     return languagesToPromote;
   }
 }
