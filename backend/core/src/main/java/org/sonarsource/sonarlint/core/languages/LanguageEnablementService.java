@@ -21,7 +21,6 @@ package org.sonarsource.sonarlint.core.languages;
 
 import java.util.Collection;
 import java.util.EnumSet;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,6 +30,7 @@ import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.fs.ClientFile;
 import org.sonarsource.sonarlint.core.fs.FileOpenedEvent;
 import org.sonarsource.sonarlint.core.fs.FileSystemInitializedEvent;
+import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.repository.connection.ConnectionConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.language.LanguageEnablementTrigger;
@@ -48,14 +48,17 @@ public class LanguageEnablementService {
 
   private final LanguageSupportRepository languageSupportRepository;
   private final ConnectionConfigurationRepository connectionConfigurationRepository;
+  private final ConfigurationRepository configurationRepository;
   private final ApplicationEventPublisher eventPublisher;
   private final SonarLintRpcClient client;
   private final Map<String, Set<Language>> alreadySuggestedByScope = new ConcurrentHashMap<>();
 
-  public LanguageEnablementService(LanguageSupportRepository languageSupportRepository, ConnectionConfigurationRepository connectionConfigurationRepository,
+  public LanguageEnablementService(LanguageSupportRepository languageSupportRepository,
+    ConnectionConfigurationRepository connectionConfigurationRepository, ConfigurationRepository configurationRepository,
     ApplicationEventPublisher eventPublisher, SonarLintRpcClient client) {
     this.languageSupportRepository = languageSupportRepository;
     this.connectionConfigurationRepository = connectionConfigurationRepository;
+    this.configurationRepository = configurationRepository;
     this.eventPublisher = eventPublisher;
     this.client = client;
   }
@@ -89,13 +92,16 @@ public class LanguageEnablementService {
   }
 
   private void suggest(String configurationScopeId, Collection<SonarLanguage> detected, LanguageEnablementTrigger trigger) {
+    if (configurationRepository.getEffectiveBinding(configurationScopeId).isPresent()) {
+      return;
+    }
     var supported = languageSupportRepository.getSupportedLanguagesInStandaloneMode();
     var enabled = languageSupportRepository.getEnabledLanguagesInStandaloneMode();
     var candidates = EnumSet.noneOf(SonarLanguage.class);
     candidates.addAll(detected);
     candidates.retainAll(supported);
     candidates.removeAll(enabled);
-    var languages = new HashSet<Language>();
+    var languages = EnumSet.noneOf(Language.class);
     for (var language : candidates) {
       if (languageSupportRepository.isSupportedOnlyInConnectedMode(language)) {
         continue;

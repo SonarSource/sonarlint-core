@@ -20,7 +20,6 @@
 package org.sonarsource.sonarlint.core.languages;
 
 import java.util.ArrayList;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 

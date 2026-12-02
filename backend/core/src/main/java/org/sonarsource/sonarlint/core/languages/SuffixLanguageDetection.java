@@ -60,7 +60,7 @@ public final class SuffixLanguageDetection {
       if (suffix == null || suffix.isBlank()) {
         continue;
       }
-      var normalized = suffix.startsWith(".") ? suffix.toLowerCase(Locale.ROOT) : "." + suffix.toLowerCase(Locale.ROOT);
+      var normalized = suffix.startsWith(".") ? suffix.toLowerCase(Locale.ROOT) : ("." + suffix.toLowerCase(Locale.ROOT));
       if (lowerFileName.endsWith(normalized)) {
         return true;
       }

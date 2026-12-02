@@ -19,6 +19,7 @@
  */
 package org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize;
 
+import com.google.gson.annotations.SerializedName;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -43,11 +44,15 @@ public class InitializeParams {
   private final Map<String, Path> connectedModeEmbeddedPluginPathsByKey;
   /**
    * Languages this IDE is able to analyze in standalone mode. This is the IDE catalog, not the user selection.
+   * JSON accepts this name and the previous key {@code enabledLanguagesInStandaloneMode}.
    */
+  @SerializedName(value = "supportedLanguagesInStandaloneMode", alternate = "enabledLanguagesInStandaloneMode")
   private final Set<Language> supportedLanguagesInStandaloneMode;
   /**
    * Languages this IDE can analyze only when a scope is bound. Added on top of {@link #supportedLanguagesInStandaloneMode}.
+   * JSON accepts this name and the previous key {@code extraEnabledLanguagesInConnectedMode}.
    */
+  @SerializedName(value = "extraSupportedLanguagesInConnectedMode", alternate = "extraEnabledLanguagesInConnectedMode")
   private final Set<Language> extraSupportedLanguagesInConnectedMode;
   /**
    * Languages the user asked to analyze. {@code null} means every supported language is enabled.
@@ -67,7 +72,8 @@ public class InitializeParams {
 
   /**
    * @deprecated use newer constructor with log level
-   * @param supportedLanguagesInStandaloneMode languages the IDE can analyze in standalone mode. If IPYTHON is part of the list and a configuration scope is bound, standalone active rules will be used
+   * @param supportedLanguagesInStandaloneMode languages the IDE can analyze in standalone mode.
+   *        If IPYTHON is part of the list and a scope is bound, standalone active rules are used
    * @param telemetryConstantAttributes Static information about the client, that will be sent with the telemetry payload
    * @param workDir                     Path to work directory. If null, will default to [sonarlintUserHome]/work
    * @param sonarlintUserHome           Path to SonarLint user home directory. If null, will default to the SONARLINT_USER_HOME env variable if set, else ~/.sonarlint
@@ -104,7 +110,8 @@ public class InitializeParams {
   /**
    * @param telemetryConstantAttributes      Static information about the client, that will be sent with the telemetry payload
    * @param workDir                          Path to work directory. If null, will default to [sonarlintUserHome]/work
-   * @param supportedLanguagesInStandaloneMode languages the IDE can analyze in standalone mode. If IPYTHON is part of the list and a configuration scope is bound, standalone active rules will be used
+   * @param supportedLanguagesInStandaloneMode languages the IDE can analyze in standalone mode.
+   *        If IPYTHON is part of the list and a scope is bound, standalone active rules are used
    * @param sonarlintUserHome                Path to SonarLint user home directory. If null, will default to the SONARLINT_USER_HOME env variable if set, else ~/.sonarlint
    * @param standaloneRuleConfigByKey        Local rule configuration for standalone analysis. This configuration will override defaults rule activation and parameters.
    */
@@ -240,22 +247,6 @@ public class InitializeParams {
   @CheckForNull
   public Set<Language> getEnabledLanguages() {
     return enabledLanguages;
-  }
-
-  /**
-   * @deprecated the IDE catalog is {@link #getSupportedLanguagesInStandaloneMode()}. User selection is {@link #getEnabledLanguages()}.
-   */
-  @Deprecated(since = "12.4")
-  public Set<Language> getEnabledLanguagesInStandaloneMode() {
-    return getSupportedLanguagesInStandaloneMode();
-  }
-
-  /**
-   * @deprecated the IDE catalog is {@link #getExtraSupportedLanguagesInConnectedMode()}.
-   */
-  @Deprecated(since = "12.4")
-  public Set<Language> getExtraEnabledLanguagesInConnectedMode() {
-    return getExtraSupportedLanguagesInConnectedMode();
   }
 
   public List<SonarQubeConnectionConfigurationDto> getSonarQubeConnections() {
