@@ -36,7 +36,7 @@ class LanguageSupportRepositoryTest {
     var repository = repository(null);
 
     assertThat(repository.getEnabledLanguagesInStandaloneMode()).containsExactlyInAnyOrder(SonarLanguage.JAVA, SonarLanguage.PYTHON);
-    assertThat(repository.getEnabledLanguagesInConnectedMode()).containsExactlyInAnyOrder(SonarLanguage.JAVA, SonarLanguage.PYTHON, SonarLanguage.C);
+    assertThat(repository.getEnabledLanguagesInConnectedMode()).containsExactly(SonarLanguage.C, SonarLanguage.JAVA, SonarLanguage.PYTHON);
     assertThat(repository.isSupportedOnlyInConnectedMode(SonarLanguage.C)).isTrue();
     assertThat(repository.isSupportedOnlyInConnectedMode(SonarLanguage.JAVA)).isFalse();
   }
@@ -46,11 +46,11 @@ class LanguageSupportRepositoryTest {
     var repository = repository(Set.of(Language.JAVA, Language.GO));
 
     assertThat(repository.getEnabledLanguagesInStandaloneMode()).containsExactly(SonarLanguage.JAVA);
-    assertThat(repository.getEnabledLanguagesInConnectedMode()).containsExactlyInAnyOrder(SonarLanguage.JAVA, SonarLanguage.PYTHON, SonarLanguage.C);
+    assertThat(repository.getEnabledLanguagesInConnectedMode()).containsExactly(SonarLanguage.C, SonarLanguage.JAVA, SonarLanguage.PYTHON);
     assertThat(repository.setEnabledLanguages(Set.of(SonarLanguage.PYTHON, SonarLanguage.C, SonarLanguage.GO))).isTrue();
     assertThat(repository.setEnabledLanguages(Set.of(SonarLanguage.PYTHON, SonarLanguage.C))).isFalse();
     assertThat(repository.getEnabledLanguagesInStandaloneMode()).containsExactly(SonarLanguage.PYTHON);
-    assertThat(repository.getEnabledLanguagesInConnectedMode()).containsExactlyInAnyOrder(SonarLanguage.JAVA, SonarLanguage.PYTHON, SonarLanguage.C);
+    assertThat(repository.getEnabledLanguagesInConnectedMode()).containsExactly(SonarLanguage.C, SonarLanguage.JAVA, SonarLanguage.PYTHON);
   }
 
   private static LanguageSupportRepository repository(Set<Language> enabled) {

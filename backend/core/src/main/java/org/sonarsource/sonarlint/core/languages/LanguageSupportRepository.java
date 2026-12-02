@@ -86,7 +86,10 @@ public class LanguageSupportRepository {
    * every supported analyzer from the server.
    */
   public synchronized Set<SonarLanguage> getEnabledLanguagesInConnectedMode() {
-    return Set.copyOf(supportedLanguagesInConnectedMode);
+    // EnumSet iteration order is the language declaration order. Server query strings are built from that order.
+    var copy = EnumSet.noneOf(SonarLanguage.class);
+    copy.addAll(supportedLanguagesInConnectedMode);
+    return copy;
   }
 
   public synchronized boolean setEnabledLanguages(Set<SonarLanguage> requested) {
