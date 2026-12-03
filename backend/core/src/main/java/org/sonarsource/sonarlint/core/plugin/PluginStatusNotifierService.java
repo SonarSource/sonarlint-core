@@ -100,7 +100,11 @@ public class PluginStatusNotifierService {
    * Standalone statuses are not tied to a configuration scope. A null scope id is the snapshot shown in global settings.
    */
   private void notifyStandaloneSnapshot() {
-    client.didChangePluginStatuses(new DidChangePluginStatusesParams(null, PluginStatusMapper.toDto(pluginsService.getPluginStatuses(null))));
+    var statuses = pluginsService.getCachedPluginStatuses(null);
+    if (statuses == null) {
+      return;
+    }
+    client.didChangePluginStatuses(new DidChangePluginStatusesParams(null, PluginStatusMapper.toDto(statuses)));
   }
 
   private List<PluginStatus> mergeBinariesDownload(String scopeId, Collection<PluginStatus> updates) {

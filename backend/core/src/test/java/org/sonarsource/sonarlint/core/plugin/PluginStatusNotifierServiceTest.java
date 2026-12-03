@@ -63,6 +63,7 @@ class PluginStatusNotifierServiceTest {
   @BeforeEach
   void setUp() {
     when(pluginsService.getPluginStatuses(null)).thenReturn(List.of(standaloneStatus));
+    when(pluginsService.getCachedPluginStatuses(null)).thenReturn(List.of(standaloneStatus));
     when(pluginsService.getPluginStatuses(CONNECTION_1)).thenReturn(List.of(connectedStatus));
   }
 
@@ -278,7 +279,7 @@ class PluginStatusNotifierServiceTest {
   @Test
   void should_notify_standalone_statuses_when_no_scope_is_open() {
     var active = activeFromBinaries(SonarLanguage.CPP);
-    when(pluginsService.getPluginStatuses(null)).thenReturn(List.of(active));
+    when(pluginsService.getCachedPluginStatuses(null)).thenReturn(List.of(active));
 
     underTest.onPluginStatusUpdate(new PluginStatusUpdateEvent(null, List.of(active)));
 
@@ -289,6 +290,16 @@ class PluginStatusNotifierServiceTest {
       .singleElement()
       .extracting(PluginStatusDto::getLanguage, PluginStatusDto::getState)
       .containsExactly(Language.CPP, PluginStateDto.ACTIVE);
+  }
+
+  @Test
+  void should_not_load_standalone_plugins_to_build_a_snapshot() {
+    when(pluginsService.getCachedPluginStatuses(null)).thenReturn(null);
+
+    underTest.onPluginStatusUpdate(new PluginStatusUpdateEvent(null, List.of(activeFromBinaries(SonarLanguage.CPP))));
+
+    verify(client, never()).didChangePluginStatuses(any());
+    verify(pluginsService, never()).getPluginStatuses(null);
   }
 
   private static DidChangePluginStatusesParams notificationFor(ArgumentCaptor<DidChangePluginStatusesParams> captor, String configScopeId) {

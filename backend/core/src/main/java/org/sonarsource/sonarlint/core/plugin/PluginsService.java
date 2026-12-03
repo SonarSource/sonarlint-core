@@ -115,7 +115,16 @@ public class PluginsService {
   @EventListener
   @Order(Ordered.HIGHEST_PRECEDENCE)
   public void rememberCompletedDownload(PluginStatusUpdateEvent event) {
-    var config = event.connectionId() == null ? pluginsRepository.getEmbeddedPlugins() : pluginsRepository.getPlugins(event.connectionId());
+    if (event.connectionId() == null) {
+      // On-demand downloads publish a null connection id, including when a connected config started them.
+      applyCompletedDownload(pluginsRepository.getEmbeddedPlugins(), event);
+      pluginsRepository.getLoadedConnectionConfigurations().forEach(config -> applyCompletedDownload(config, event));
+      return;
+    }
+    applyCompletedDownload(pluginsRepository.getPlugins(event.connectionId()), event);
+  }
+
+  private static void applyCompletedDownload(@Nullable PluginsConfiguration config, PluginStatusUpdateEvent event) {
     if (config == null) {
       return;
     }
@@ -155,7 +164,31 @@ public class PluginsService {
     config.downloads().clearFailure(pluginKey);
     artifacts.put(pluginKey, ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND));
     eventPublisher.publishEvent(new PluginStatusesChangedEvent(connectionId, getPluginStatuses(connectionId, config)));
-    binariesArtifactSource.downloadAgain(pluginKey);
+    binariesArtifactSource.downloadAgain(pluginKey)
+      .thenRunAsync(() -> reloadAfterRetriedDownload(connectionId), pluginDownloadExecutor);
+  }
+
+  /**
+   * On-demand jars are shared. A successful retry has to reload standalone plugins, and the connection that asked
+   * for the retry when that connection has its own loaded set.
+   */
+  private void reloadAfterRetriedDownload(@Nullable String connectionId) {
+    publishPluginsSynchronized(null);
+    if (connectionId != null) {
+      publishPluginsSynchronized(connectionId);
+    }
+  }
+
+  /**
+   * Statuses of plugins that are already loaded. Does not load them: a status notification must not start downloads.
+   */
+  @Nullable
+  public List<PluginStatus> getCachedPluginStatuses(@Nullable String connectionId) {
+    var plugins = connectionId == null ? pluginsRepository.getEmbeddedPlugins() : pluginsRepository.getPlugins(connectionId);
+    if (plugins == null) {
+      return null;
+    }
+    return getPluginStatuses(connectionId, plugins);
   }
 
   private static boolean isFailedOnDemandDownload(@Nullable ResolvedArtifact artifact, DownloadBatch downloads, String pluginKey) {

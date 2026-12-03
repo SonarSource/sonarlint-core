@@ -44,6 +44,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.invocation.InvocationOnMock;
 import org.sonarsource.sonarlint.core.analysis.NodeJsService;
+import org.sonarsource.sonarlint.core.event.PluginStatusUpdateEvent;
 import org.sonarsource.sonarlint.core.commons.ConnectionKind;
 import org.sonarsource.sonarlint.core.commons.Version;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
@@ -686,7 +687,9 @@ class PluginsServiceTest {
 
   @Test
   void should_restart_a_failed_on_demand_download() {
-    var binaries = binariesThatCanDownload("cpp");
+    var download = new CompletableFuture<Void>();
+    var binaries = binariesThatCanDownload("cpp", directExecutor());
+    when(binaries.downloadAgain("cpp")).thenReturn(download);
     mockEnabledInStandalone(SonarLanguage.CPP);
     var artifacts = new HashMap<String, ResolvedArtifact>();
     artifacts.put("cpp", new ResolvedArtifact(ArtifactState.FAILED, null, ArtifactOrigin.ON_DEMAND, null));
@@ -696,14 +699,87 @@ class PluginsServiceTest {
 
     assertThat(artifacts.get("cpp").state()).isEqualTo(ArtifactState.DOWNLOADING);
     verify(binaries).downloadAgain("cpp");
-    var captor = ArgumentCaptor.forClass(PluginStatusesChangedEvent.class);
-    verify(eventPublisher).publishEvent(captor.capture());
-    assertThat(captor.getValue().connectionId()).isNull();
-    assertThat(captor.getValue().pluginStatuses())
+    var statuses = ArgumentCaptor.forClass(PluginStatusesChangedEvent.class);
+    verify(eventPublisher).publishEvent(statuses.capture());
+    assertThat(statuses.getValue().connectionId()).isNull();
+    assertThat(statuses.getValue().pluginStatuses())
       .filteredOn(status -> status.language() == SonarLanguage.CPP)
       .singleElement()
       .extracting(PluginStatus::state)
       .isEqualTo(ArtifactState.DOWNLOADING);
+    verify(eventPublisher, never()).publishEvent(any(PluginsSynchronizedEvent.class));
+
+    download.complete(null);
+
+    verify(eventPublisher).publishEvent(new PluginsSynchronizedEvent(null));
+  }
+
+  @Test
+  void should_not_reload_plugins_when_a_retried_download_fails() {
+    var download = new CompletableFuture<Void>();
+    var binaries = binariesThatCanDownload("cpp", directExecutor());
+    when(binaries.downloadAgain("cpp")).thenReturn(download);
+    mockEnabledInStandalone(SonarLanguage.CPP);
+    var artifacts = new HashMap<String, ResolvedArtifact>();
+    artifacts.put("cpp", new ResolvedArtifact(ArtifactState.FAILED, null, ArtifactOrigin.ON_DEMAND, null));
+    mockStatuses(null, artifacts);
+
+    underTest.retryDownload(null, Language.CPP);
+    download.completeExceptionally(new java.io.IOException("download failed"));
+
+    verify(binaries).downloadAgain("cpp");
+    verify(eventPublisher, never()).publishEvent(any(PluginsSynchronizedEvent.class));
+  }
+
+  @Test
+  void should_reload_the_connection_after_its_retried_download_succeeds() {
+    var download = new CompletableFuture<Void>();
+    var binaries = binariesThatCanDownload("cpp", directExecutor());
+    when(binaries.downloadAgain("cpp")).thenReturn(download);
+    when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.CPP));
+    var artifacts = new HashMap<String, ResolvedArtifact>();
+    artifacts.put("cpp", new ResolvedArtifact(ArtifactState.FAILED, null, ArtifactOrigin.ON_DEMAND, null));
+    mockStatuses("conn", artifacts);
+
+    underTest.retryDownload("conn", Language.CPP);
+    download.complete(null);
+
+    verify(eventPublisher).publishEvent(new PluginsSynchronizedEvent(null));
+    verify(eventPublisher).publishEvent(new PluginsSynchronizedEvent("conn"));
+  }
+
+  @Test
+  void should_apply_a_finished_on_demand_download_to_every_cached_configuration() {
+    var embedded = new HashMap<String, ResolvedArtifact>();
+    embedded.put("cpp", ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND));
+    var connected = new HashMap<String, ResolvedArtifact>();
+    connected.put("cpp", ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND));
+    var alreadyActive = new HashMap<String, ResolvedArtifact>();
+    var keptPath = Path.of("already.jar");
+    alreadyActive.put("cpp", new ResolvedArtifact(ArtifactState.ACTIVE, keptPath, ArtifactOrigin.ON_DEMAND, null));
+    when(pluginsRepository.getEmbeddedPlugins()).thenReturn(configuration(embedded));
+    when(pluginsRepository.getLoadedConnectionConfigurations()).thenReturn(List.of(configuration(connected), configuration(alreadyActive)));
+
+    underTest.rememberCompletedDownload(new PluginStatusUpdateEvent(null, List.of(
+      PluginStatus.forLanguage(SonarLanguage.CPP, ArtifactState.ACTIVE, ArtifactOrigin.ON_DEMAND, null, null, Path.of("cpp.jar"), null))));
+
+    assertThat(embedded.get("cpp").state()).isEqualTo(ArtifactState.ACTIVE);
+    assertThat(embedded.get("cpp").path()).isEqualTo(Path.of("cpp.jar"));
+    assertThat(connected.get("cpp").state()).isEqualTo(ArtifactState.ACTIVE);
+    assertThat(alreadyActive.get("cpp").path()).isEqualTo(keptPath);
+  }
+
+  private static PluginsConfiguration configuration(Map<String, ResolvedArtifact> artifacts) {
+    return new PluginsConfiguration(new ArtifactsLoadingResult(artifacts), mock(LoadedPlugins.class), Map.of(), new DownloadBatch(List.of(), Runnable::run));
+  }
+
+  private static ExecutorService directExecutor() {
+    var executor = mock(ExecutorService.class);
+    doAnswer(invocation -> {
+      invocation.getArgument(0, Runnable.class).run();
+      return null;
+    }).when(executor).execute(any());
+    return executor;
   }
 
   @Test
@@ -736,11 +812,15 @@ class PluginsServiceTest {
   }
 
   private BinariesArtifactSource binariesThatCanDownload(String artifactKey) {
+    return binariesThatCanDownload(artifactKey, mock(ExecutorService.class));
+  }
+
+  private BinariesArtifactSource binariesThatCanDownload(String artifactKey, ExecutorService executor) {
     var binaries = mock(BinariesArtifactSource.class);
     when(binaries.getOmnisharpExtraProperties()).thenReturn(Map.of());
     when(binaries.canDownload(artifactKey)).thenReturn(true);
     when(binaries.downloadAgain(artifactKey)).thenReturn(CompletableFuture.completedFuture(null));
-    underTest = createService(mock(StandaloneArtifactsLoadingStrategy.class), binaries, mock(ExecutorService.class));
+    underTest = createService(mock(StandaloneArtifactsLoadingStrategy.class), binaries, executor);
     return binaries;
   }
 
