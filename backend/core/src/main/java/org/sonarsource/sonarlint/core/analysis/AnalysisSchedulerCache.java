@@ -55,6 +55,7 @@ public class AnalysisSchedulerCache {
   private static final SonarLintLogger LOG = SonarLintLogger.get();
 
   private final Path workDir;
+  private final Path storageRoot;
   private final ClientFileSystemService clientFileSystemService;
   private final ConfigurationRepository configurationRepository;
   private final PluginsService pluginsService;
@@ -77,6 +78,7 @@ public class AnalysisSchedulerCache {
     this.sonarQubeClientManager = sonarQubeClientManager;
     this.httpClientProvider = httpClientProvider;
     this.workDir = userPaths.getWorkDir();
+    this.storageRoot = userPaths.getStorageRoot();
     this.clientFileSystemService = clientFileSystemService;
   }
 
@@ -145,7 +147,7 @@ public class AnalysisSchedulerCache {
   }
 
   private ResourceFetcher standaloneResourceFetcher() {
-    return new StandaloneResourceFetcher(workDir, httpClientProvider);
+    return new StandaloneResourceFetcher(storageRoot, httpClientProvider);
   }
 
   private SchedulerResetConfiguration toSchedulerResetConfiguration(PluginsConfiguration pluginsConfiguration, @Nullable String connectionId) {
