@@ -37,6 +37,7 @@ import org.sonarsource.sonarlint.core.commons.ConnectionKind;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
+import org.sonarsource.sonarlint.core.event.PluginStatusUpdateEvent;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.plugin.commons.PluginsLoader;
 import org.sonarsource.sonarlint.core.plugin.commons.api.SkipReason;
@@ -47,16 +48,21 @@ import org.sonarsource.sonarlint.core.plugin.loading.strategy.ConnectedArtifacts
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.StandaloneArtifactsLoadingStrategy;
 import org.sonarsource.sonarlint.core.plugin.skipped.SkippedPlugin;
 import org.sonarsource.sonarlint.core.plugin.skipped.SkippedPluginsRepository;
+import org.sonarsource.sonarlint.core.plugin.source.ArtifactOrigin;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactState;
 import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifactSource;
 import org.sonarsource.sonarlint.core.repository.connection.ConnectionConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
 import org.sonarsource.sonarlint.core.serverconnection.StoredPlugin;
 import org.sonarsource.sonarlint.core.storage.StorageService;
 import org.sonarsource.sonarlint.core.sync.PluginsSynchronizedEvent;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.DATAFLOW_BUG_DETECTION;
 
@@ -101,6 +107,64 @@ public class PluginsService {
     this.pluginDownloadExecutor = pluginDownloadExecutor;
   }
 
+  /**
+   * The cached artifact map keeps the {@code DOWNLOADING} placeholder until the plugins are reloaded.
+   * C and C++ share that one CFamily download, so a later status query would otherwise stay on Downloading
+   * after the jar is already on disk. This runs before the status notification reads the same cache.
+   */
+  @EventListener
+  @Order(Ordered.HIGHEST_PRECEDENCE)
+  public void rememberCompletedDownload(PluginStatusUpdateEvent event) {
+    var config = event.connectionId() == null ? pluginsRepository.getEmbeddedPlugins() : pluginsRepository.getPlugins(event.connectionId());
+    if (config == null) {
+      return;
+    }
+    var artifacts = config.artifactsResult().resolvedArtifactsByKey();
+    for (var status : event.newStatuses()) {
+      if (status.pluginKey() == null || status.state() == ArtifactState.DOWNLOADING) {
+        continue;
+      }
+      var current = artifacts.get(status.pluginKey());
+      if (current == null || current.state() != ArtifactState.DOWNLOADING) {
+        continue;
+      }
+      var source = status.source() != null ? status.source() : current.source();
+      artifacts.put(status.pluginKey(), new ResolvedArtifact(status.state(), status.path(), source, status.actualVersion()));
+    }
+  }
+
+  /**
+   * Restarts a failed on-demand download for {@code language}. The cached failure is replaced by Downloading
+   * before the download starts, so a status query no longer stays on Failed.
+   */
+  public void retryDownload(@Nullable String connectionId, Language language) {
+    var sonarLanguage = SonarLanguage.valueOf(language.name());
+    if (!getEnabledLanguages(connectionId).contains(sonarLanguage)) {
+      return;
+    }
+    var config = connectionId == null ? pluginsRepository.getEmbeddedPlugins() : pluginsRepository.getPlugins(connectionId);
+    if (config == null) {
+      return;
+    }
+    var artifacts = config.artifactsResult().resolvedArtifactsByKey();
+    var pluginKey = resolvePluginKey(sonarLanguage, artifacts);
+    var current = artifacts.get(pluginKey);
+    if (!isFailedOnDemandDownload(current, config.downloads(), pluginKey) || !binariesArtifactSource.canDownload(pluginKey)) {
+      return;
+    }
+    config.downloads().clearFailure(pluginKey);
+    artifacts.put(pluginKey, ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND));
+    eventPublisher.publishEvent(new PluginStatusesChangedEvent(connectionId, getPluginStatuses(connectionId, config)));
+    binariesArtifactSource.downloadAgain(pluginKey);
+  }
+
+  private static boolean isFailedOnDemandDownload(@Nullable ResolvedArtifact artifact, DownloadBatch downloads, String pluginKey) {
+    if (artifact == null || artifact.source() != ArtifactOrigin.ON_DEMAND) {
+      return false;
+    }
+    return artifact.state() == ArtifactState.FAILED || (artifact.state() == ArtifactState.DOWNLOADING && downloads.hasFailed(pluginKey));
+  }
+
   public List<PluginStatus> getPluginStatuses(@Nullable String connectionId) {
     var plugins = connectionId == null ? getEmbeddedPlugins() : getPlugins(connectionId);
     return getPluginStatuses(connectionId, plugins);
@@ -116,11 +180,14 @@ public class PluginsService {
     var supported = getSupportedLanguages(connectionId).contains(language);
     var enabled = getEnabledLanguages(connectionId).contains(language);
     var connectedOnly = connectionId == null && languageSupportRepository.isSupportedOnlyInConnectedMode(language);
-    if (supported && !enabled) {
-      return PluginStatus.disabled(language);
-    }
-    if (!enabled && !connectedOnly) {
-      return PluginStatus.unsupported(language);
+    if (!enabled) {
+      if (supported || (connectedOnly && hasResolvedArtifact(language, result))) {
+        return PluginStatus.disabled(language);
+      }
+      if (!connectedOnly) {
+        return PluginStatus.unsupported(language);
+      }
+      return PluginStatus.premium(language);
     }
     var pluginKey = resolvePluginKey(language, result.resolvedArtifactsByKey());
     return result.getResolvedArtifactByKey(pluginKey)
@@ -171,6 +238,11 @@ public class PluginsService {
 
   private ArtifactsLoadingStrategy getPluginLoadingStrategy(@Nullable String connectionId) {
     return connectionId != null ? connectedArtifactsLoadingStrategyFactory.getOrCreate(connectionId) : standaloneArtifactsLoadingStrategy;
+  }
+
+  private boolean hasResolvedArtifact(SonarLanguage language, ArtifactsLoadingResult result) {
+    var pluginKey = resolvePluginKey(language, result.resolvedArtifactsByKey());
+    return result.getResolvedArtifactByKey(pluginKey).isPresent();
   }
 
   /**

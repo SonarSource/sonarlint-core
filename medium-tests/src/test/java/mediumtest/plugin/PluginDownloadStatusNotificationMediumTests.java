@@ -61,7 +61,7 @@ class PluginDownloadStatusNotificationMediumTests {
 
     assertThat(client.getPluginStatusChanges())
       .extracting(DidChangePluginStatusesParams::getConfigScopeId)
-      .containsOnly(SCOPE_ID);
+      .containsOnly(SCOPE_ID, null);
   }
 
   @SonarLintTest
@@ -125,11 +125,16 @@ class PluginDownloadStatusNotificationMediumTests {
 
     await().atMost(20, SECONDS).untilAsserted(() -> {
       var completedDownloads = client.getPluginStatusChanges().stream()
+        .filter(change -> change.getConfigScopeId() != null)
         .filter(change -> statusOf(change.getPluginStatuses(), Language.CPP).getState() == PluginStateDto.ACTIVE)
         .toList();
       assertThat(completedDownloads)
         .extracting(DidChangePluginStatusesParams::getConfigScopeId)
         .contains(SCOPE_ID, "secondUnboundScope", "boundScope", "inheritedScope");
+      assertThat(client.getPluginStatusChanges().stream()
+        .filter(change -> change.getConfigScopeId() == null)
+        .filter(change -> statusOf(change.getPluginStatuses(), Language.CPP).getState() == PluginStateDto.ACTIVE))
+        .isNotEmpty();
       assertThat(completedDownloads).allSatisfy(change -> {
         if (List.of("boundScope", "inheritedScope").contains(change.getConfigScopeId())) {
           assertThat(statusOf(change.getPluginStatuses(), Language.JAVA).getState()).isEqualTo(PluginStateDto.SYNCED);

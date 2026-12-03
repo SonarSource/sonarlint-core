@@ -64,6 +64,10 @@ public class DownloadBatch {
     return failedArtifactKeys.contains(artifactKey);
   }
 
+  public void clearFailure(String artifactKey) {
+    failedArtifactKeys.remove(artifactKey);
+  }
+
   public boolean hasFailedArtifact() {
     return !failedArtifactKeys.isEmpty();
   }

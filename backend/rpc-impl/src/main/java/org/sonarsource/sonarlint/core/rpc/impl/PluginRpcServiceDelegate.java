@@ -29,6 +29,7 @@ import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.GetPluginStatusesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.GetPluginStatusesResponse;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.PluginRpcService;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.RetryDownloadParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.SetEnabledLanguagesParams;
 
 public class PluginRpcServiceDelegate extends AbstractRpcServiceDelegate implements PluginRpcService {
@@ -50,6 +51,11 @@ public class PluginRpcServiceDelegate extends AbstractRpcServiceDelegate impleme
   @Override
   public void setEnabledLanguages(SetEnabledLanguagesParams params) {
     notify(() -> getBean(LanguageEnablementService.class).setEnabledLanguages(params.getEnabledLanguages()));
+  }
+
+  @Override
+  public void retryDownload(RetryDownloadParams params) {
+    notify(() -> getBean(PluginsService.class).retryDownload(resolveConnectionId(params.getConfigurationScopeId()), params.getLanguage()));
   }
 
   @Nullable
