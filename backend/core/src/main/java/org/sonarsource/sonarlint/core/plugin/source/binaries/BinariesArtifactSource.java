@@ -61,7 +61,7 @@ import static org.sonarsource.sonarlint.core.serverconnection.storage.TarGzUtils
 
 /**
  * Artifact source backed by publicly downloadable artifacts from binaries.sonarsource.com.
- * Handles both plugins (CFamily, C# OSS) and plugin dependencies (OmniSharp distributions).
+ * Handles plugins published on binaries.sonarsource.com and plugin dependencies (OmniSharp distributions).
  *
  * <p>{@link #listAvailableArtifacts(Set)} is a pure query: it returns all known artifacts, with a
  * non-null {@code jarPath} only for those already cached and verified on disk. {@link #load(Set)}
