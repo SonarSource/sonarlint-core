@@ -45,7 +45,7 @@ jobs:
       build_number: ${{ steps.build.outputs.build_number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: SonarSource/mise-action-wrapper@65aa289d3f408f4999d13a52a14cde4f54b48442 # 2.0.0
+      - uses: SonarSource/mise-action-wrapper@08a07495daf91233c01abeceb0be0b7145b79c68 # validation of mise-action-wrapper#13
         with:
           version: 2026.11.14
       - uses: SonarSource/ci-github-actions/build-maven@43609e4795f6400aa0b66dc1f5277f1fc3fb4768 # 2.6.0
@@ -74,7 +74,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: SonarSource/mise-action-wrapper@65aa289d3f408f4999d13a52a14cde4f54b48442 # 2.0.0
+      - uses: SonarSource/mise-action-wrapper@08a07495daf91233c01abeceb0be0b7145b79c68 # validation of mise-action-wrapper#13
         with:
           version: 2026.11.14
       - name: Vault
@@ -140,7 +140,7 @@ jobs:
       BUILD_NUMBER: ${{ needs.build-number.outputs.BUILD_NUMBER }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: SonarSource/mise-action-wrapper@65aa289d3f408f4999d13a52a14cde4f54b48442 # 2.0.0
+      - uses: SonarSource/mise-action-wrapper@08a07495daf91233c01abeceb0be0b7145b79c68 # validation of mise-action-wrapper#13
         with:
           version: 2026.11.14
       - uses: SonarSource/ci-github-actions/config-maven@43609e4795f6400aa0b66dc1f5277f1fc3fb4768 # 2.6.0
@@ -222,7 +222,7 @@ jobs:
             category: "-Dgroups=CommunityBuild"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: SonarSource/mise-action-wrapper@65aa289d3f408f4999d13a52a14cde4f54b48442 # 2.0.0
+      - uses: SonarSource/mise-action-wrapper@08a07495daf91233c01abeceb0be0b7145b79c68 # validation of mise-action-wrapper#13
         with:
           version: 2026.11.14
       - name: Install dotnet for Omnisharp tests
