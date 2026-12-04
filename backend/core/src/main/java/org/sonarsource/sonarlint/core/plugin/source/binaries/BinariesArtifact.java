@@ -30,6 +30,10 @@ import org.sonarsource.sonarlint.core.commons.plugins.SonarArtifact;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 
+/**
+ * Analyzers published on binaries.sonarsource.com for languages at least one IDE enables in standalone mode.
+ * Connected-only languages are provided by the server and are not listed here.
+ */
 @SuppressWarnings("java:S1192")
 public enum BinariesArtifact {
 
@@ -59,28 +63,8 @@ public enum BinariesArtifact {
     "ondemand/sonar-text-plugin.jar.asc"),
   IAC(SonarPlugin.IAC, "iac.version", "/Distribution/sonar-iac-plugin/sonar-iac-plugin-%s.jar",
     "ondemand/sonar-iac-plugin.jar.asc"),
-  SCALA(SonarPlugin.SCALA, "scala.version", "/Distribution/sonar-scala-plugin/sonar-scala-plugin-%s.jar",
-    "ondemand/sonar-scala-plugin.jar.asc"),
   VBNET_OSS(SonarPlugin.VBNET_OSS, "vbnet.version", "/Distribution/sonar-vbnet-plugin/sonar-vbnet-plugin-%s.jar",
     "ondemand/sonar-vbnet-plugin.jar.asc"),
-  ABAP(SonarPlugin.ABAP, "abap.version", "/CommercialDistribution/sonar-abap-plugin/sonar-abap-plugin-%s.jar",
-    "ondemand/sonar-abap-plugin.jar.asc"),
-  APEX(SonarPlugin.APEX, "apex.version", "/CommercialDistribution/sonar-apex-plugin/sonar-apex-plugin-%s.jar",
-    "ondemand/sonar-apex-plugin.jar.asc"),
-  COBOL(SonarPlugin.COBOL, "cobol.version", "/CommercialDistribution/sonar-cobol-plugin/sonar-cobol-plugin-%s.jar",
-    "ondemand/sonar-cobol-plugin.jar.asc"),
-  JCL(SonarPlugin.JCL, "jcl.version", "/CommercialDistribution/sonar-jcl-plugin/sonar-jcl-plugin-%s.jar",
-    "ondemand/sonar-jcl-plugin.jar.asc"),
-  PLI(SonarPlugin.PLI, "pli.version", "/CommercialDistribution/sonar-pli-plugin/sonar-pli-plugin-%s.jar",
-    "ondemand/sonar-pli-plugin.jar.asc"),
-  PLSQL(SonarPlugin.PLSQL, "plsql.version", "/CommercialDistribution/sonar-plsql-plugin/sonar-plsql-plugin-%s.jar",
-    "ondemand/sonar-plsql-plugin.jar.asc"),
-  RPG(SonarPlugin.RPG, "rpg.version", "/CommercialDistribution/sonar-rpg-plugin/sonar-rpg-plugin-%s.jar",
-    "ondemand/sonar-rpg-plugin.jar.asc"),
-  SWIFT(SonarPlugin.SWIFT, "swift.version", "/CommercialDistribution/sonar-swift-plugin/sonar-swift-plugin-%s.jar",
-    "ondemand/sonar-swift-plugin.jar.asc"),
-  TSQL(SonarPlugin.TSQL, "tsql.version", "/CommercialDistribution/sonar-tsql-plugin/sonar-tsql-plugin-%s.jar",
-    "ondemand/sonar-tsql-plugin.jar.asc"),
   OMNISHARP_MONO(SonarPluginDependency.OMNISHARP_MONO, "omnisharp.version", "/OmniSharp-Roslyn/%s/omnisharp-mono.tar.gz",
     "ondemand/omnisharp-mono.tar.gz.asc"),
   OMNISHARP_NET472(SonarPluginDependency.OMNISHARP_NET472, "omnisharp.version", "/OmniSharp-Roslyn/%s/omnisharp-net472.tar.gz",

@@ -108,17 +108,7 @@
     <xml.plugin.version>2.20.0.18555</xml.plugin.version>
     <text.plugin.version>2.56.0.14025</text.plugin.version>
     <iac.plugin.version>2.28.0.24820</iac.plugin.version>
-    <scala.plugin.version>1.25.0.2697</scala.plugin.version>
     <vbnet.plugin.version>10.38.0.16364</vbnet.plugin.version>
-    <abap.plugin.version>4.0.0.9488</abap.plugin.version>
-    <apex.plugin.version>1.25.0.2398</apex.plugin.version>
-    <cobol.plugin.version>5.18.0.12597</cobol.plugin.version>
-    <jcl.plugin.version>1.7.0.3740</jcl.plugin.version>
-    <pli.plugin.version>2.0.0.8787</pli.plugin.version>
-    <plsql.plugin.version>3.24.2.9843</plsql.plugin.version>
-    <rpg.plugin.version>4.1.0.10016</rpg.plugin.version>
-    <swift.plugin.version>5.12.0.14923</swift.plugin.version>
-    <tsql.plugin.version>1.20.0.9447</tsql.plugin.version>
   </properties>
 
   <dependencyManagement>

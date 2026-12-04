@@ -380,16 +380,6 @@
             </configuration>
           </execution>
           <execution>
-            <id>download-scala-signature</id>
-            <phase>generate-resources</phase>
-            <goals><goal>wget</goal></goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/Distribution/sonar-scala-plugin/sonar-scala-plugin-${scala.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
-              <outputFileName>sonar-scala-plugin.jar.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
             <id>download-vbnet-signature</id>
             <phase>generate-resources</phase>
             <goals><goal>wget</goal></goals>
@@ -397,96 +387,6 @@
               <url>https://binaries.sonarsource.com/Distribution/sonar-vbnet-plugin/sonar-vbnet-plugin-${vbnet.plugin.version}.jar.asc</url>
               <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>sonar-vbnet-plugin.jar.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
-            <id>download-abap-signature</id>
-            <phase>generate-resources</phase>
-            <goals><goal>wget</goal></goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/CommercialDistribution/sonar-abap-plugin/sonar-abap-plugin-${abap.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
-              <outputFileName>sonar-abap-plugin.jar.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
-            <id>download-apex-signature</id>
-            <phase>generate-resources</phase>
-            <goals><goal>wget</goal></goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/CommercialDistribution/sonar-apex-plugin/sonar-apex-plugin-${apex.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
-              <outputFileName>sonar-apex-plugin.jar.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
-            <id>download-cobol-signature</id>
-            <phase>generate-resources</phase>
-            <goals><goal>wget</goal></goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/CommercialDistribution/sonar-cobol-plugin/sonar-cobol-plugin-${cobol.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
-              <outputFileName>sonar-cobol-plugin.jar.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
-            <id>download-jcl-signature</id>
-            <phase>generate-resources</phase>
-            <goals><goal>wget</goal></goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/CommercialDistribution/sonar-jcl-plugin/sonar-jcl-plugin-${jcl.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
-              <outputFileName>sonar-jcl-plugin.jar.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
-            <id>download-pli-signature</id>
-            <phase>generate-resources</phase>
-            <goals><goal>wget</goal></goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/CommercialDistribution/sonar-pli-plugin/sonar-pli-plugin-${pli.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
-              <outputFileName>sonar-pli-plugin.jar.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
-            <id>download-plsql-signature</id>
-            <phase>generate-resources</phase>
-            <goals><goal>wget</goal></goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/CommercialDistribution/sonar-plsql-plugin/sonar-plsql-plugin-${plsql.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
-              <outputFileName>sonar-plsql-plugin.jar.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
-            <id>download-rpg-signature</id>
-            <phase>generate-resources</phase>
-            <goals><goal>wget</goal></goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/CommercialDistribution/sonar-rpg-plugin/sonar-rpg-plugin-${rpg.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
-              <outputFileName>sonar-rpg-plugin.jar.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
-            <id>download-swift-signature</id>
-            <phase>generate-resources</phase>
-            <goals><goal>wget</goal></goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/CommercialDistribution/sonar-swift-plugin/sonar-swift-plugin-${swift.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
-              <outputFileName>sonar-swift-plugin.jar.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
-            <id>download-tsql-signature</id>
-            <phase>generate-resources</phase>
-            <goals><goal>wget</goal></goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/CommercialDistribution/sonar-tsql-plugin/sonar-tsql-plugin-${tsql.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
-              <outputFileName>sonar-tsql-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
         </executions>
