@@ -58,6 +58,7 @@ public class PluginStatusMapper {
       case FAILED -> PluginStateDto.FAILED;
       case PREMIUM -> PluginStateDto.PREMIUM;
       case UNSUPPORTED -> PluginStateDto.UNSUPPORTED;
+      case DISABLED -> PluginStateDto.DISABLED;
     };
   }
 

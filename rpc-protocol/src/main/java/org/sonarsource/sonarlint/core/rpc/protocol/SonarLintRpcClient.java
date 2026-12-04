@@ -75,6 +75,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.plugin.DidChangePlugin
 import org.sonarsource.sonarlint.core.rpc.protocol.client.plugin.DidSkipLoadingPluginParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.progress.ReportProgressParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.progress.StartProgressParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.language.SuggestEnablingLanguagesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.promotion.PromoteExtraEnabledLanguagesInConnectedModeParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.sca.DidChangeDependencyRisksParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.smartnotification.ShowSmartNotificationParams;
@@ -350,6 +351,14 @@ public interface SonarLintRpcClient {
    */
   @JsonNotification
   default void promoteExtraEnabledLanguagesInConnectedMode(PromoteExtraEnabledLanguagesInConnectedModeParams params) {
+  }
+
+  /**
+   * Called when files of a supported language are present and the user has not enabled that language.
+   * Sent at most once per language per scope in a session. Clients should offer to enable the languages and remember dismissals.
+   */
+  @JsonNotification
+  default void suggestEnablingLanguages(SuggestEnablingLanguagesParams params) {
   }
 
   /**

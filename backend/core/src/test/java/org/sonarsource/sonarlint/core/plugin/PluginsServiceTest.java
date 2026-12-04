@@ -44,6 +44,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.invocation.InvocationOnMock;
 import org.sonarsource.sonarlint.core.analysis.NodeJsService;
+import org.sonarsource.sonarlint.core.event.PluginStatusUpdateEvent;
 import org.sonarsource.sonarlint.core.commons.ConnectionKind;
 import org.sonarsource.sonarlint.core.commons.Version;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
@@ -300,7 +301,9 @@ class PluginsServiceTest {
     when(connectedStrategy.resolveArtifacts()).thenReturn(initial, completed);
     when(connectedArtifactsLoadingStrategyFactory.getOrCreate("conn")).thenReturn(connectedStrategy);
     when(languageSupportRepository.getEnabledLanguagesInStandaloneMode()).thenReturn(Set.of(SonarLanguage.JAVA));
+    when(languageSupportRepository.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(SonarLanguage.JAVA));
     when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.JAVA));
+    when(languageSupportRepository.getSupportedLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.JAVA));
     underTest = createService(standalone, mock(BinariesArtifactSource.class), executor);
   }
 
@@ -543,6 +546,16 @@ class PluginsServiceTest {
   }
 
   @Test
+  void should_report_disabled_when_the_user_turned_a_supported_language_off() {
+    var artifact = new ResolvedArtifact(ArtifactState.ACTIVE, ossPath, ArtifactOrigin.EMBEDDED, Version.create("1.0"));
+    when(languageSupportRepository.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(SonarLanguage.PYTHON, SonarLanguage.JAVA));
+    when(languageSupportRepository.getEnabledLanguagesInStandaloneMode()).thenReturn(Set.of(SonarLanguage.JAVA));
+    mockStatuses(null, Map.of("python", artifact));
+
+    assertThat(status(null, SonarLanguage.PYTHON)).isEqualTo(PluginStatus.disabled(SonarLanguage.PYTHON));
+  }
+
+  @Test
   void should_report_unsupported_for_disabled_language_with_embedded_plugin() {
     var artifact = new ResolvedArtifact(ArtifactState.ACTIVE, ossPath, ArtifactOrigin.EMBEDDED, Version.create("1.0"));
     mockStatuses(null, Map.of("python", artifact));
@@ -574,6 +587,7 @@ class PluginsServiceTest {
   void should_use_connected_mode_languages_for_connection() {
     var artifact = new ResolvedArtifact(ArtifactState.SYNCED, ossPath, ArtifactOrigin.SONARQUBE_SERVER, null);
     when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.PYTHON));
+    when(languageSupportRepository.getSupportedLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.PYTHON));
     mockStatuses("connection", Map.of("python", artifact));
 
     assertThat(status("connection", SonarLanguage.PYTHON))
@@ -592,19 +606,19 @@ class PluginsServiceTest {
   void should_not_report_premium_in_connected_mode_for_language_without_plugin() {
     mockConnectedOnly(SonarLanguage.PYTHON);
     when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.PYTHON));
+    when(languageSupportRepository.getSupportedLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.PYTHON));
     mockStatuses("connection", Map.of());
 
     assertThat(status("connection", SonarLanguage.PYTHON)).isEqualTo(PluginStatus.unsupported(SonarLanguage.PYTHON));
   }
 
   @Test
-  void should_preserve_active_for_connected_only_language_with_embedded_plugin() {
+  void should_report_disabled_for_connected_only_language_with_embedded_plugin_when_not_enabled() {
     var artifact = new ResolvedArtifact(ArtifactState.ACTIVE, ossPath, ArtifactOrigin.EMBEDDED, null);
     mockConnectedOnly(SonarLanguage.PYTHON);
     mockStatuses(null, Map.of("python", artifact));
 
-    assertThat(status(null, SonarLanguage.PYTHON))
-      .isEqualTo(PluginStatus.forLanguage(SonarLanguage.PYTHON, ArtifactState.ACTIVE, ArtifactOrigin.EMBEDDED, null, null, ossPath, null));
+    assertThat(status(null, SonarLanguage.PYTHON)).isEqualTo(PluginStatus.disabled(SonarLanguage.PYTHON));
   }
 
   @Test
@@ -633,6 +647,7 @@ class PluginsServiceTest {
     mockConnection(createConnection(connectionId, ConnectionKind.SONARCLOUD));
     mockEnabledLanguages(Language.CS);
     when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.CS));
+    when(languageSupportRepository.getSupportedLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.CS));
     var csharpStatus = PluginStatus.forLanguage(SonarLanguage.CS, ArtifactState.ACTIVE, ArtifactOrigin.EMBEDDED, null, null, ossPath, null);
 
     underTest.getPlugins(connectionId);
@@ -650,10 +665,11 @@ class PluginsServiceTest {
 
   private void mockEnabledInStandalone(SonarLanguage... languages) {
     when(languageSupportRepository.getEnabledLanguagesInStandaloneMode()).thenReturn(Set.of(languages));
+    when(languageSupportRepository.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(languages));
   }
 
   private void mockConnectedOnly(SonarLanguage language) {
-    when(languageSupportRepository.isEnabledOnlyInConnectedMode(language)).thenReturn(true);
+    when(languageSupportRepository.isSupportedOnlyInConnectedMode(language)).thenReturn(true);
   }
 
   private void mockStatuses(@Nullable String connectionId, Map<String, ResolvedArtifact> artifacts) {
@@ -667,6 +683,145 @@ class PluginsServiceTest {
 
   private PluginStatus status(@Nullable String connectionId, SonarLanguage language) {
     return underTest.getPluginStatuses(connectionId).stream().filter(status -> status.language() == language).findFirst().orElseThrow();
+  }
+
+  @Test
+  void should_restart_a_failed_on_demand_download() {
+    var download = new CompletableFuture<Void>();
+    var binaries = binariesThatCanDownload("cpp", directExecutor());
+    when(binaries.downloadAgain("cpp")).thenReturn(download);
+    mockEnabledInStandalone(SonarLanguage.CPP);
+    var artifacts = new HashMap<String, ResolvedArtifact>();
+    artifacts.put("cpp", new ResolvedArtifact(ArtifactState.FAILED, null, ArtifactOrigin.ON_DEMAND, null));
+    mockStatuses(null, artifacts);
+
+    underTest.retryDownload(null, Language.CPP);
+
+    assertThat(artifacts.get("cpp").state()).isEqualTo(ArtifactState.DOWNLOADING);
+    verify(binaries).downloadAgain("cpp");
+    var statuses = ArgumentCaptor.forClass(PluginStatusesChangedEvent.class);
+    verify(eventPublisher).publishEvent(statuses.capture());
+    assertThat(statuses.getValue().connectionId()).isNull();
+    assertThat(statuses.getValue().pluginStatuses())
+      .filteredOn(status -> status.language() == SonarLanguage.CPP)
+      .singleElement()
+      .extracting(PluginStatus::state)
+      .isEqualTo(ArtifactState.DOWNLOADING);
+    verify(eventPublisher, never()).publishEvent(any(PluginsSynchronizedEvent.class));
+
+    download.complete(null);
+
+    verify(eventPublisher).publishEvent(new PluginsSynchronizedEvent(null));
+  }
+
+  @Test
+  void should_not_reload_plugins_when_a_retried_download_fails() {
+    var download = new CompletableFuture<Void>();
+    var binaries = binariesThatCanDownload("cpp", directExecutor());
+    when(binaries.downloadAgain("cpp")).thenReturn(download);
+    mockEnabledInStandalone(SonarLanguage.CPP);
+    var artifacts = new HashMap<String, ResolvedArtifact>();
+    artifacts.put("cpp", new ResolvedArtifact(ArtifactState.FAILED, null, ArtifactOrigin.ON_DEMAND, null));
+    mockStatuses(null, artifacts);
+
+    underTest.retryDownload(null, Language.CPP);
+    download.completeExceptionally(new java.io.IOException("download failed"));
+
+    verify(binaries).downloadAgain("cpp");
+    verify(eventPublisher, never()).publishEvent(any(PluginsSynchronizedEvent.class));
+  }
+
+  @Test
+  void should_reload_the_connection_after_its_retried_download_succeeds() {
+    var download = new CompletableFuture<Void>();
+    var binaries = binariesThatCanDownload("cpp", directExecutor());
+    when(binaries.downloadAgain("cpp")).thenReturn(download);
+    when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.CPP));
+    var artifacts = new HashMap<String, ResolvedArtifact>();
+    artifacts.put("cpp", new ResolvedArtifact(ArtifactState.FAILED, null, ArtifactOrigin.ON_DEMAND, null));
+    mockStatuses("conn", artifacts);
+
+    underTest.retryDownload("conn", Language.CPP);
+    download.complete(null);
+
+    verify(eventPublisher).publishEvent(new PluginsSynchronizedEvent(null));
+    verify(eventPublisher).publishEvent(new PluginsSynchronizedEvent("conn"));
+  }
+
+  @Test
+  void should_apply_a_finished_on_demand_download_to_every_cached_configuration() {
+    var embedded = new HashMap<String, ResolvedArtifact>();
+    embedded.put("cpp", ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND));
+    var connected = new HashMap<String, ResolvedArtifact>();
+    connected.put("cpp", ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND));
+    var alreadyActive = new HashMap<String, ResolvedArtifact>();
+    var keptPath = Path.of("already.jar");
+    alreadyActive.put("cpp", new ResolvedArtifact(ArtifactState.ACTIVE, keptPath, ArtifactOrigin.ON_DEMAND, null));
+    when(pluginsRepository.getEmbeddedPlugins()).thenReturn(configuration(embedded));
+    when(pluginsRepository.getLoadedConnectionConfigurations()).thenReturn(List.of(configuration(connected), configuration(alreadyActive)));
+
+    underTest.rememberCompletedDownload(new PluginStatusUpdateEvent(null, List.of(
+      PluginStatus.forLanguage(SonarLanguage.CPP, ArtifactState.ACTIVE, ArtifactOrigin.ON_DEMAND, null, null, Path.of("cpp.jar"), null))));
+
+    assertThat(embedded.get("cpp").state()).isEqualTo(ArtifactState.ACTIVE);
+    assertThat(embedded.get("cpp").path()).isEqualTo(Path.of("cpp.jar"));
+    assertThat(connected.get("cpp").state()).isEqualTo(ArtifactState.ACTIVE);
+    assertThat(alreadyActive.get("cpp").path()).isEqualTo(keptPath);
+  }
+
+  private static PluginsConfiguration configuration(Map<String, ResolvedArtifact> artifacts) {
+    return new PluginsConfiguration(new ArtifactsLoadingResult(artifacts), mock(LoadedPlugins.class), Map.of(), new DownloadBatch(List.of(), Runnable::run));
+  }
+
+  private static ExecutorService directExecutor() {
+    var executor = mock(ExecutorService.class);
+    doAnswer(invocation -> {
+      invocation.getArgument(0, Runnable.class).run();
+      return null;
+    }).when(executor).execute(any());
+    return executor;
+  }
+
+  @Test
+  void should_leave_an_embedded_failure_unchanged() {
+    var binaries = binariesThatCanDownload("python");
+    mockEnabledInStandalone(SonarLanguage.PYTHON);
+    var artifacts = new HashMap<String, ResolvedArtifact>();
+    artifacts.put("python", new ResolvedArtifact(ArtifactState.FAILED, null, ArtifactOrigin.EMBEDDED, null));
+    mockStatuses(null, artifacts);
+
+    underTest.retryDownload(null, Language.PYTHON);
+
+    assertThat(artifacts.get("python").state()).isEqualTo(ArtifactState.FAILED);
+    verify(binaries, never()).downloadAgain(any());
+    verify(eventPublisher, never()).publishEvent(any());
+  }
+
+  @Test
+  void should_not_retry_a_language_that_is_not_enabled() {
+    var binaries = binariesThatCanDownload("cpp");
+    mockEnabledInStandalone(SonarLanguage.JAVA);
+    var artifacts = new HashMap<String, ResolvedArtifact>();
+    artifacts.put("cpp", new ResolvedArtifact(ArtifactState.FAILED, null, ArtifactOrigin.ON_DEMAND, null));
+    mockStatuses(null, artifacts);
+
+    underTest.retryDownload(null, Language.CPP);
+
+    assertThat(artifacts.get("cpp").state()).isEqualTo(ArtifactState.FAILED);
+    verify(binaries, never()).downloadAgain(any());
+  }
+
+  private BinariesArtifactSource binariesThatCanDownload(String artifactKey) {
+    return binariesThatCanDownload(artifactKey, mock(ExecutorService.class));
+  }
+
+  private BinariesArtifactSource binariesThatCanDownload(String artifactKey, ExecutorService executor) {
+    var binaries = mock(BinariesArtifactSource.class);
+    when(binaries.getOmnisharpExtraProperties()).thenReturn(Map.of());
+    when(binaries.canDownload(artifactKey)).thenReturn(true);
+    when(binaries.downloadAgain(artifactKey)).thenReturn(CompletableFuture.completedFuture(null));
+    underTest = createService(mock(StandaloneArtifactsLoadingStrategy.class), binaries, executor);
+    return binaries;
   }
 
   @Test
@@ -750,7 +905,7 @@ class PluginsServiceTest {
   }
 
   private void mockEnabledLanguages(Language... languages) {
-    when(initializeParams.getEnabledLanguagesInStandaloneMode()).thenReturn(Set.of(languages));
+    when(initializeParams.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(languages));
     when(initializeParams.getBackendCapabilities()).thenReturn(Set.of());
   }
 }

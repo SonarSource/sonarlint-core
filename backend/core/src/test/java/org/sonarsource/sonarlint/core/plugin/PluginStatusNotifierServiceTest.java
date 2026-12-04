@@ -63,6 +63,7 @@ class PluginStatusNotifierServiceTest {
   @BeforeEach
   void setUp() {
     when(pluginsService.getPluginStatuses(null)).thenReturn(List.of(standaloneStatus));
+    when(pluginsService.getCachedPluginStatuses(null)).thenReturn(List.of(standaloneStatus));
     when(pluginsService.getPluginStatuses(CONNECTION_1)).thenReturn(List.of(connectedStatus));
   }
 
@@ -73,15 +74,16 @@ class PluginStatusNotifierServiceTest {
 
     var expectedScope1Params = new DidChangePluginStatusesParams(SCOPE_1, List.of(standaloneStatusDto()));
     var expectedScope2Params = new DidChangePluginStatusesParams(SCOPE_2, List.of(connectedStatusDto()));
+    var expectedStandaloneParams = new DidChangePluginStatusesParams(null, List.of(standaloneStatusDto()));
 
     underTest.onPluginStatusesChanged(new PluginStatusesChangedEvent(null, List.of()));
 
     var captor = ArgumentCaptor.forClass(DidChangePluginStatusesParams.class);
-    verify(client, times(2)).didChangePluginStatuses(captor.capture());
+    verify(client, times(3)).didChangePluginStatuses(captor.capture());
     assertThat(captor.getAllValues())
       .usingRecursiveComparison()
       .ignoringCollectionOrder()
-      .isEqualTo(List.of(expectedScope1Params, expectedScope2Params));
+      .isEqualTo(List.of(expectedScope1Params, expectedScope2Params, expectedStandaloneParams));
   }
 
   @Test
@@ -113,11 +115,12 @@ class PluginStatusNotifierServiceTest {
     underTest.onPluginStatusUpdate(new PluginStatusUpdateEvent(null, List.of(binariesResult)));
 
     var captor = ArgumentCaptor.forClass(DidChangePluginStatusesParams.class);
-    verify(client).didChangePluginStatuses(captor.capture());
-    assertThat(captor.getValue().getPluginStatuses())
+    verify(client, times(2)).didChangePluginStatuses(captor.capture());
+    assertThat(notificationFor(captor, SCOPE_1).getPluginStatuses())
       .singleElement()
       .extracting(PluginStatusDto::getState, PluginStatusDto::getSource)
       .containsExactly(PluginStateDto.DOWNLOADING, ArtifactSourceDto.SONARQUBE_SERVER);
+    assertThat(notificationFor(captor, null).getConfigScopeId()).isNull();
   }
 
   @Test
@@ -131,8 +134,8 @@ class PluginStatusNotifierServiceTest {
     underTest.onPluginStatusUpdate(new PluginStatusUpdateEvent(CONNECTION_1, List.of(synced(SonarLanguage.JAVA))));
 
     var captor = ArgumentCaptor.forClass(DidChangePluginStatusesParams.class);
-    verify(client, times(2)).didChangePluginStatuses(captor.capture());
-    assertThat(captor.getAllValues().get(1).getPluginStatuses())
+    verify(client, times(3)).didChangePluginStatuses(captor.capture());
+    assertThat(notificationsFor(captor, SCOPE_1).get(1).getPluginStatuses())
       .extracting(PluginStatusDto::getLanguage, PluginStatusDto::getState)
       .containsExactlyInAnyOrder(
         tuple(Language.CPP, PluginStateDto.ACTIVE),
@@ -150,8 +153,8 @@ class PluginStatusNotifierServiceTest {
     underTest.onPluginStatusUpdate(new PluginStatusUpdateEvent(null, List.of(activeFromBinaries(SonarLanguage.CPP))));
 
     var captor = ArgumentCaptor.forClass(DidChangePluginStatusesParams.class);
-    verify(client, times(2)).didChangePluginStatuses(captor.capture());
-    assertThat(captor.getAllValues().get(1).getPluginStatuses())
+    verify(client, times(3)).didChangePluginStatuses(captor.capture());
+    assertThat(notificationsFor(captor, SCOPE_1).get(1).getPluginStatuses())
       .extracting(PluginStatusDto::getLanguage, PluginStatusDto::getState)
       .containsExactlyInAnyOrder(
         tuple(Language.JAVA, PluginStateDto.SYNCED),
@@ -190,7 +193,7 @@ class PluginStatusNotifierServiceTest {
     underTest.onPluginStatusUpdate(new PluginStatusUpdateEvent(null, List.of(activeFromBinaries(SonarLanguage.PYTHON))));
 
     var captor = ArgumentCaptor.forClass(DidChangePluginStatusesParams.class);
-    verify(client, times(6)).didChangePluginStatuses(captor.capture());
+    verify(client, times(9)).didChangePluginStatuses(captor.capture());
     var boundNotifications = captor.getAllValues().stream()
       .filter(notification -> SCOPE_1.equals(notification.getConfigScopeId()))
       .toList();
@@ -214,13 +217,14 @@ class PluginStatusNotifierServiceTest {
     underTest.onPluginStatusUpdate(new PluginStatusUpdateEvent(null, List.of(activeFromBinaries(SonarLanguage.PYTHON))));
 
     var captor = ArgumentCaptor.forClass(DidChangePluginStatusesParams.class);
-    verify(client, times(3)).didChangePluginStatuses(captor.capture());
-    assertThat(captor.getAllValues().get(0).getPluginStatuses())
+    verify(client, times(5)).didChangePluginStatuses(captor.capture());
+    var boundNotifications = notificationsFor(captor, SCOPE_1);
+    assertThat(boundNotifications.get(0).getPluginStatuses())
       .filteredOn(status -> status.getLanguage() == Language.JAVA)
       .singleElement()
       .extracting(PluginStatusDto::getState, PluginStatusDto::getSource)
       .containsExactly(PluginStateDto.FAILED, ArtifactSourceDto.ON_DEMAND);
-    assertThat(captor.getAllValues().get(2).getPluginStatuses())
+    assertThat(boundNotifications.get(2).getPluginStatuses())
       .extracting(PluginStatusDto::getLanguage, PluginStatusDto::getState)
       .containsExactlyInAnyOrder(
         tuple(Language.JAVA, PluginStateDto.DOWNLOADING),
@@ -270,6 +274,42 @@ class PluginStatusNotifierServiceTest {
       List.of(PluginStatus.forCompanion("omnisharp", ArtifactState.FAILED, null, null, null))));
 
     verify(client, never()).didChangePluginStatuses(any());
+  }
+
+  @Test
+  void should_notify_standalone_statuses_when_no_scope_is_open() {
+    var active = activeFromBinaries(SonarLanguage.CPP);
+    when(pluginsService.getCachedPluginStatuses(null)).thenReturn(List.of(active));
+
+    underTest.onPluginStatusUpdate(new PluginStatusUpdateEvent(null, List.of(active)));
+
+    var captor = ArgumentCaptor.forClass(DidChangePluginStatusesParams.class);
+    verify(client).didChangePluginStatuses(captor.capture());
+    assertThat(captor.getValue().getConfigScopeId()).isNull();
+    assertThat(captor.getValue().getPluginStatuses())
+      .singleElement()
+      .extracting(PluginStatusDto::getLanguage, PluginStatusDto::getState)
+      .containsExactly(Language.CPP, PluginStateDto.ACTIVE);
+  }
+
+  @Test
+  void should_not_load_standalone_plugins_to_build_a_snapshot() {
+    when(pluginsService.getCachedPluginStatuses(null)).thenReturn(null);
+
+    underTest.onPluginStatusUpdate(new PluginStatusUpdateEvent(null, List.of(activeFromBinaries(SonarLanguage.CPP))));
+
+    verify(client, never()).didChangePluginStatuses(any());
+    verify(pluginsService, never()).getPluginStatuses(null);
+  }
+
+  private static DidChangePluginStatusesParams notificationFor(ArgumentCaptor<DidChangePluginStatusesParams> captor, String configScopeId) {
+    return notificationsFor(captor, configScopeId).get(0);
+  }
+
+  private static List<DidChangePluginStatusesParams> notificationsFor(ArgumentCaptor<DidChangePluginStatusesParams> captor, String configScopeId) {
+    return captor.getAllValues().stream()
+      .filter(notification -> java.util.Objects.equals(configScopeId, notification.getConfigScopeId()))
+      .toList();
   }
 
   private static PluginStatus downloading(SonarLanguage language) {

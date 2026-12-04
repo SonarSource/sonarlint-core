@@ -20,6 +20,7 @@
 package org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin;
 
 import java.util.concurrent.CompletableFuture;
+import org.eclipse.lsp4j.jsonrpc.services.JsonNotification;
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest;
 import org.eclipse.lsp4j.jsonrpc.services.JsonSegment;
 
@@ -45,5 +46,21 @@ public interface PluginRpcService {
    */
   @JsonRequest
   CompletableFuture<GetPluginStatusesResponse> getPluginStatuses(GetPluginStatusesParams params);
+
+  /**
+   * Replaces the languages the user wants analyzed. Languages outside the IDE catalog are ignored.
+   * A {@code null} selection enables every supported language. An empty selection disables every language.
+   * Plugins are reloaded so the new selection applies without restarting the backend.
+   */
+  @JsonNotification
+  void setEnabledLanguages(SetEnabledLanguagesParams params);
+
+  /**
+   * Starts again the download of the analyzer for {@code language} when that download is still failed.
+   * An active analyzer, a disabled language, or a load error is left unchanged.
+   * Progress is reported through {@code didChangePluginStatuses}.
+   */
+  @JsonNotification
+  void retryDownload(RetryDownloadParams params);
 
 }
