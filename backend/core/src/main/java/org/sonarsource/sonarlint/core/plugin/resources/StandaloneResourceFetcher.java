@@ -29,18 +29,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.commons.io.FileUtils;
 import org.sonar.api.scanner.ResourceFetcher;
-import org.sonar.api.utils.ZipUtils;
 import org.sonarsource.sonarlint.core.UserPaths;
 import org.sonarsource.sonarlint.core.http.HttpClient;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
-import org.sonarsource.sonarlint.core.serverconnection.storage.TarGzUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
@@ -85,16 +82,13 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
 
   @Override
   public Path fetchAndExtract(String pluginKey, String resourcePath) {
-    if (!isZip(resourcePath) && !isTarGz(resourcePath)) {
-      throw new IllegalArgumentException(
-        "Cannot extract '" + resourcePath + "' for plugin '" + pluginKey + "' because only zip and tar.gz resources are supported");
-    }
+    ResourceArchives.requireExtractable(pluginKey, resourcePath);
     var archive = fetch(pluginKey, resourcePath);
     var destination = archive.resolveSibling(archive.getFileName() + ".extracted");
     var extracting = destination.resolveSibling(".extracting-" + UUID.randomUUID());
     try {
       Files.createDirectories(extracting);
-      extract(resourcePath, archive, extracting);
+      ResourceArchives.extract(resourcePath, archive, extracting);
       ConnectedResourceFetcher.publishExtraction(extracting, destination);
       return destination;
     } catch (IOException e) {
@@ -133,22 +127,6 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
       .map(artifact -> new CatalogEntry(artifact.version(), artifact.downloadUrl()));
   }
 
-  private static void extract(String resourcePath, Path archive, Path destination) throws IOException {
-    if (isZip(resourcePath)) {
-      ZipUtils.unzip(archive.toFile(), destination.toFile());
-    } else {
-      TarGzUtils.extractTarGz(archive, destination);
-    }
-  }
-
-  private static boolean isZip(String resourcePath) {
-    return resourcePath.toLowerCase(Locale.ROOT).endsWith(".zip");
-  }
-
-  private static boolean isTarGz(String resourcePath) {
-    return resourcePath.toLowerCase(Locale.ROOT).endsWith(".tar.gz");
-  }
-
   /**
    * Creates the temporary file only after the response succeeds, then streams the body into it.
    */
@@ -163,19 +141,18 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   }
 
   private static Path writeBody(String url, Path target, HttpClient.Response response) {
+    Path temporary;
     try {
       Files.createDirectories(target.getParent());
-      var temporary = Files.createTempFile(target.getParent(), ".download-", ".tmp");
-      try {
-        try (var body = response.bodyAsStream()) {
-          Files.copy(body, temporary, StandardCopyOption.REPLACE_EXISTING);
-        }
-        return temporary;
-      } catch (IOException e) {
-        FileUtils.deleteQuietly(temporary.toFile());
-        throw new UncheckedIOException("Failed to download static resource from " + url, e);
-      }
+      temporary = Files.createTempFile(target.getParent(), ".download-", ".tmp");
     } catch (IOException e) {
+      throw new UncheckedIOException("Failed to download static resource from " + url, e);
+    }
+    try (var body = response.bodyAsStream()) {
+      Files.copy(body, temporary, StandardCopyOption.REPLACE_EXISTING);
+      return temporary;
+    } catch (IOException e) {
+      FileUtils.deleteQuietly(temporary.toFile());
       throw new UncheckedIOException("Failed to download static resource from " + url, e);
     }
   }
