@@ -83,6 +83,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.plugin.DidChangePlugin
 import org.sonarsource.sonarlint.core.rpc.protocol.client.plugin.DidSkipLoadingPluginParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.progress.ReportProgressParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.progress.StartProgressParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.language.SuggestEnablingLanguagesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.promotion.PromoteExtraEnabledLanguagesInConnectedModeParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.sca.DidChangeDependencyRisksParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.smartnotification.ShowSmartNotificationParams;
@@ -398,6 +399,11 @@ public class SonarLintRpcClientImpl implements SonarLintRpcClient {
   @Override
   public void promoteExtraEnabledLanguagesInConnectedMode(PromoteExtraEnabledLanguagesInConnectedModeParams params) {
     notify(() -> delegate.promoteExtraEnabledLanguagesInConnectedMode(params.getConfigurationScopeId(), params.getLanguagesToPromote()));
+  }
+
+  @Override
+  public void suggestEnablingLanguages(SuggestEnablingLanguagesParams params) {
+    notify(() -> delegate.suggestEnablingLanguages(params.getConfigurationScopeId(), params.getLanguages(), params.getTrigger()));
   }
 
   @Override
