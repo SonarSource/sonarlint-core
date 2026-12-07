@@ -61,7 +61,7 @@ import static org.sonarsource.sonarlint.core.serverconnection.storage.TarGzUtils
 
 /**
  * Artifact source backed by publicly downloadable artifacts from binaries.sonarsource.com.
- * Handles both plugins (CFamily, C# OSS) and plugin dependencies (OmniSharp distributions).
+ * Handles plugins published on binaries.sonarsource.com and plugin dependencies (OmniSharp distributions).
  *
  * <p>{@link #listAvailableArtifacts(Set)} is a pure query: it returns all known artifacts, with a
  * non-null {@code jarPath} only for those already cached and verified on disk. {@link #load(Set)}
@@ -129,6 +129,19 @@ public class BinariesArtifactSource implements ArtifactSource {
 
   private CompletableFuture<Void> startDownload(BinariesArtifact artifact) {
     return uniqueTaskExecutor.scheduleIfAbsent(artifact.artifactKey(), () -> downloadAndFireEvent(artifact));
+  }
+
+  public boolean canDownload(String artifactKey) {
+    return BinariesArtifact.findByKey(artifactKey).isPresent();
+  }
+
+  /**
+   * Starts the on-demand download again. A download already in progress for the same artifact is kept.
+   */
+  public CompletableFuture<Void> downloadAgain(String artifactKey) {
+    return BinariesArtifact.findByKey(artifactKey)
+      .map(this::startDownload)
+      .orElseGet(() -> CompletableFuture.completedFuture(null));
   }
 
   private Optional<ResolvedArtifact> findCachedArtifact(BinariesArtifact artifact) {

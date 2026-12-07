@@ -54,6 +54,7 @@ import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifactSource;
 import org.sonarsource.sonarlint.core.repository.connection.ConnectionConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
 import org.sonarsource.sonarlint.core.serverconnection.StoredPlugin;
 import org.sonarsource.sonarlint.core.storage.StorageService;
 import org.sonarsource.sonarlint.core.sync.PluginsSynchronizedEvent;
@@ -164,6 +165,50 @@ public class PluginsService {
       return source == ArtifactOrigin.ON_DEMAND;
     }
     return source == ArtifactOrigin.SONARQUBE_SERVER || source == ArtifactOrigin.SONARQUBE_CLOUD;
+  }
+
+  /**
+   * Restarts a failed on-demand download for {@code language}. The cached failure is replaced by Downloading
+   * before the download starts, so a status query no longer stays on Failed.
+   */
+  public void retryDownload(@Nullable String connectionId, Language language) {
+    var sonarLanguage = SonarLanguage.valueOf(language.name());
+    if (!getEnabledLanguages(connectionId).contains(sonarLanguage)) {
+      return;
+    }
+    var config = connectionId == null ? pluginsRepository.getEmbeddedPlugins() : pluginsRepository.getPlugins(connectionId);
+    if (config == null) {
+      return;
+    }
+    var artifacts = config.artifactsResult();
+    var pluginKey = resolvePluginKey(sonarLanguage, artifacts.resolvedArtifactsByKey());
+    var current = artifacts.getResolvedArtifactByKey(pluginKey).orElse(null);
+    if (!isFailedOnDemandDownload(current, config.downloads(), pluginKey) || !binariesArtifactSource.canDownload(pluginKey)) {
+      return;
+    }
+    config.downloads().clearFailure(pluginKey);
+    artifacts.updateArtifact(pluginKey, artifact -> ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND));
+    eventPublisher.publishEvent(new PluginStatusesChangedEvent(connectionId, getPluginStatuses(connectionId, config)));
+    binariesArtifactSource.downloadAgain(pluginKey)
+      .thenRunAsync(() -> reloadAfterRetriedDownload(connectionId), pluginDownloadExecutor);
+  }
+
+  /**
+   * On-demand jars are shared. A successful retry has to reload standalone plugins, and the connection that asked
+   * for the retry when that connection has its own loaded set.
+   */
+  private void reloadAfterRetriedDownload(@Nullable String connectionId) {
+    publishPluginsSynchronized(null);
+    if (connectionId != null) {
+      publishPluginsSynchronized(connectionId);
+    }
+  }
+
+  private static boolean isFailedOnDemandDownload(@Nullable ResolvedArtifact artifact, DownloadBatch downloads, String pluginKey) {
+    if (artifact == null || artifact.source() != ArtifactOrigin.ON_DEMAND) {
+      return false;
+    }
+    return artifact.state() == ArtifactState.FAILED || (artifact.state() == ArtifactState.DOWNLOADING && downloads.hasFailed(pluginKey));
   }
 
   public List<PluginStatus> getPluginStatuses(@Nullable String connectionId) {
