@@ -728,6 +728,25 @@ class PluginsServiceTest {
 
     verify(binaries).downloadAgain("cpp");
     verify(eventPublisher, never()).publishEvent(any(PluginsSynchronizedEvent.class));
+    assertThat(logTester.logs()).noneMatch(log -> log.contains("Could not reload plugins after retrying a download"));
+  }
+
+  @Test
+  void should_log_when_reloading_after_a_retried_download_fails() {
+    var download = new CompletableFuture<Void>();
+    var binaries = binariesThatCanDownload("cpp", directExecutor());
+    when(binaries.downloadAgain("cpp")).thenReturn(download);
+    mockEnabledInStandalone(SonarLanguage.CPP);
+    var artifacts = new HashMap<String, ResolvedArtifact>();
+    artifacts.put("cpp", new ResolvedArtifact(ArtifactState.FAILED, null, ArtifactOrigin.ON_DEMAND, null));
+    mockStatuses(null, artifacts);
+    doThrow(new IllegalStateException("reload failed")).when(eventPublisher).publishEvent(any(PluginsSynchronizedEvent.class));
+
+    underTest.retryDownload(null, Language.CPP);
+    download.complete(null);
+
+    assertThat(logTester.logs()).anyMatch(log -> log.contains("Could not reload plugins after retrying a download"));
+    verify(binaries).downloadAgain("cpp");
   }
 
   @Test

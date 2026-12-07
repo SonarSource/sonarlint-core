@@ -35,6 +35,7 @@ import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.analysis.NodeJsService;
 import org.sonarsource.sonarlint.core.commons.ConnectionKind;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
+import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
 import org.sonarsource.sonarlint.core.event.PluginStatusUpdateEvent;
@@ -189,8 +190,31 @@ public class PluginsService {
     config.downloads().clearFailure(pluginKey);
     artifacts.updateArtifact(pluginKey, artifact -> ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND));
     eventPublisher.publishEvent(new PluginStatusesChangedEvent(connectionId, getPluginStatuses(connectionId, config)));
+    var logOutput = logger.getTargetForCopy();
     binariesArtifactSource.downloadAgain(pluginKey)
-      .thenRunAsync(() -> reloadAfterRetriedDownload(connectionId), pluginDownloadExecutor);
+      .thenRunAsync(() -> runWithLogOutput(logOutput, () -> reloadAfterSuccessfulRetry(connectionId)), pluginDownloadExecutor);
+  }
+
+  /**
+   * A download failure never reaches this callback. A reload failure is logged with the caller's log target,
+   * which the download executor does not inherit.
+   */
+  private void reloadAfterSuccessfulRetry(@Nullable String connectionId) {
+    try {
+      reloadAfterRetriedDownload(connectionId);
+    } catch (RuntimeException error) {
+      logger.error("Could not reload plugins after retrying a download", error);
+    }
+  }
+
+  private void runWithLogOutput(@Nullable LogOutput logOutput, Runnable action) {
+    var previous = logger.getTargetForCopy();
+    logger.setTarget(logOutput);
+    try {
+      action.run();
+    } finally {
+      logger.setTarget(previous);
+    }
   }
 
   /**
