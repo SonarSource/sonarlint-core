@@ -29,8 +29,8 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.SonarQubeClientManager;
-import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.UserPaths;
+import org.sonarsource.sonarlint.core.plugin.resources.StandaloneResourceFetcher;
 import org.sonarsource.sonarlint.core.fs.ClientFileSystemService;
 import org.sonarsource.sonarlint.core.plugin.DownloadBatch;
 import org.sonarsource.sonarlint.core.plugin.PluginLifecycleService;
@@ -66,7 +66,7 @@ class AnalysisSchedulerCacheTest {
     var cache = new AnalysisSchedulerCache(userPaths,
       mock(ConfigurationRepository.class), mock(NodeJsService.class),
       mock(PluginsService.class), pluginLifecycleService,
-      mock(ClientFileSystemService.class), mock(StorageService.class), mock(SonarQubeClientManager.class), mock(HttpClientProvider.class));
+      mock(ClientFileSystemService.class), mock(StorageService.class), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class));
 
     cache.reloadStandalonePlugins();
 
@@ -82,7 +82,7 @@ class AnalysisSchedulerCacheTest {
     var cache = new AnalysisSchedulerCache(userPaths,
       mock(ConfigurationRepository.class), mock(NodeJsService.class),
       mock(PluginsService.class), pluginLifecycleService,
-      mock(ClientFileSystemService.class), resources.storage(), mock(SonarQubeClientManager.class), mock(HttpClientProvider.class));
+      mock(ClientFileSystemService.class), resources.storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class));
 
     cache.reloadPlugins("conn1");
 
@@ -101,7 +101,7 @@ class AnalysisSchedulerCacheTest {
     var cache = new AnalysisSchedulerCache(mockUserPaths(tempDir),
       mock(ConfigurationRepository.class), mock(NodeJsService.class),
       mock(PluginsService.class), pluginLifecycleService,
-      mock(ClientFileSystemService.class), resources.storage(), mock(SonarQubeClientManager.class), mock(HttpClientProvider.class));
+      mock(ClientFileSystemService.class), resources.storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class));
 
     assertThat(cache.configurationAfterUnload("conn").get()).isNotNull();
 
@@ -118,7 +118,7 @@ class AnalysisSchedulerCacheTest {
     var cache = new AnalysisSchedulerCache(mockUserPaths(tempDir),
       mock(ConfigurationRepository.class), mock(NodeJsService.class),
       mock(PluginsService.class), pluginLifecycleService,
-      mock(ClientFileSystemService.class), resources.storage(), mock(SonarQubeClientManager.class), mock(HttpClientProvider.class));
+      mock(ClientFileSystemService.class), resources.storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class));
 
     cache.reloadPlugins("conn");
 

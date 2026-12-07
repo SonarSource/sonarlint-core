@@ -22,24 +22,32 @@ package org.sonarsource.sonarlint.core.plugin.resources;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.apache.commons.io.FileUtils;
 import org.sonar.api.scanner.ResourceFetcher;
 import org.sonar.api.utils.ZipUtils;
+import org.sonarsource.sonarlint.core.UserPaths;
+import org.sonarsource.sonarlint.core.http.HttpClient;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
 import org.sonarsource.sonarlint.core.serverconnection.storage.TarGzUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * Downloads a standalone static resource from the {@code resources/} directory of the exploded ZIP
  * that contains the catalog JAR under {@code plugin/}.
- * Each call downloads the file again into the work directory.
+ * Each call downloads the file again. Files are stored under the work directory, one directory per plugin version,
+ * because an extraction is never replaced once it has been published.
  */
 public class StandaloneResourceFetcher implements ResourceFetcher {
 
@@ -51,8 +59,13 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   private final Downloader downloader;
   private final Catalog catalog;
 
-  public StandaloneResourceFetcher(Path workDir, HttpClientProvider httpClientProvider) {
-    this(workDir, url -> download(httpClientProvider, url), StandaloneResourceFetcher::findCatalogEntry);
+  @Autowired
+  public StandaloneResourceFetcher(UserPaths userPaths, HttpClientProvider httpClientProvider) {
+    this(userPaths.getWorkDir(), (url, target) -> download(httpClientProvider, url, target), StandaloneResourceFetcher::findCatalogEntry);
+  }
+
+  StandaloneResourceFetcher(Path workDir, HttpClientProvider httpClientProvider) {
+    this(workDir, (url, target) -> download(httpClientProvider, url, target), StandaloneResourceFetcher::findCatalogEntry);
   }
 
   StandaloneResourceFetcher(Path workDir, Downloader downloader, Catalog catalog) {
@@ -64,7 +77,7 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   @Override
   public Path fetch(String pluginKey, String resourcePath) {
     var entry = requireEntry(pluginKey, resourcePath);
-    return downloadTo(resourceFile(pluginKey, resourcePath), resourceUrl(entry.urlPattern(), entry.version(), resourcePath));
+    return downloadTo(resourceFile(pluginKey, entry.version(), resourcePath), resourceUrl(entry.downloadUrl(), resourcePath));
   }
 
   @Override
@@ -92,29 +105,29 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
    * A ZIP plugin is exploded on binaries as {@code <aid>-<version>/plugin/<aid>-<version>.jar} next to
    * {@code <aid>-<version>/resources/...}, so the resources live in the sibling of the JAR's directory.
    */
-  static String resourceUrl(String urlPattern, String version, String resourcePath) {
-    var jarUrl = URI.create(String.format(urlPattern, version, version));
-    return jarUrl.resolve("../" + RESOURCES_DIRECTORY + "/").resolve(resourcePath).toString();
+  static String resourceUrl(String jarDownloadUrl, String resourcePath) {
+    var resources = URI.create(jarDownloadUrl).resolve("../" + RESOURCES_DIRECTORY + "/");
+    return resources.resolve(encodeResourcePath(resourcePath)).toString();
   }
 
   private CatalogEntry requireEntry(String pluginKey, String resourcePath) {
     validateResourcePath(resourcePath);
     var entry = catalog.find(pluginKey)
       .orElseThrow(() -> new IllegalStateException("Plugin '" + pluginKey + "' is not available from binaries.sonarsource.com"));
-    if (!isExplodedZipJar(entry.urlPattern())) {
+    if (!isExplodedZipJar(entry.downloadUrl())) {
       throw new IllegalStateException("Plugin '" + pluginKey + "' is not published as an exploded ZIP on binaries.sonarsource.com");
     }
     return entry;
   }
 
-  private static boolean isExplodedZipJar(String urlPattern) {
-    var segments = urlPattern.split("/");
+  private static boolean isExplodedZipJar(String downloadUrl) {
+    var segments = downloadUrl.split("/");
     return segments.length >= 2 && PLUGIN_DIRECTORY.equals(segments[segments.length - 2]);
   }
 
   private static Optional<CatalogEntry> findCatalogEntry(String pluginKey) {
     return BinariesArtifact.findByKey(pluginKey)
-      .map(artifact -> new CatalogEntry(artifact.version(), artifact.urlPattern()));
+      .map(artifact -> new CatalogEntry(artifact.version(), artifact.downloadUrl()));
   }
 
   private static void extract(String resourcePath, Path archive, Path destination) throws IOException {
@@ -133,16 +146,32 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     return resourcePath.toLowerCase(Locale.ROOT).endsWith(".tar.gz");
   }
 
-  static byte[] download(HttpClientProvider httpClientProvider, String url) {
+  /**
+   * Creates the temporary file only after the response succeeds, then streams the body into it.
+   */
+  static Path download(HttpClientProvider httpClientProvider, String url, Path target) {
     var httpClient = httpClientProvider.getHttpClientWithoutAuth();
     try (var response = httpClient.get(url)) {
       if (!response.isSuccessful()) {
         throw new IllegalStateException("Failed to download static resource: HTTP " + response.code());
       }
+      return writeBody(url, target, response);
+    }
+  }
+
+  private static Path writeBody(String url, Path target, HttpClient.Response response) {
+    Path temporary = null;
+    try {
+      Files.createDirectories(target.getParent());
+      temporary = Files.createTempFile(target.getParent(), ".download-", ".tmp");
       try (var body = response.bodyAsStream()) {
-        return body.readAllBytes();
+        Files.copy(body, temporary, StandardCopyOption.REPLACE_EXISTING);
       }
+      return temporary;
     } catch (IOException e) {
+      if (temporary != null) {
+        FileUtils.deleteQuietly(temporary.toFile());
+      }
       throw new UncheckedIOException("Failed to download static resource from " + url, e);
     }
   }
@@ -150,9 +179,7 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   private Path downloadTo(Path target, String url) {
     Path temporary = null;
     try {
-      Files.createDirectories(target.getParent());
-      temporary = Files.createTempFile(target.getParent(), ".download-", ".tmp");
-      Files.write(temporary, downloader.download(url));
+      temporary = downloader.download(url, target);
       moveAtomically(temporary, target);
       temporary = null;
       return target;
@@ -165,8 +192,8 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     }
   }
 
-  private Path resourceFile(String pluginKey, String resourcePath) {
-    var root = workDir.resolve(STANDALONE_RESOURCES).resolve(pluginKey).normalize();
+  private Path resourceFile(String pluginKey, String version, String resourcePath) {
+    var root = workDir.resolve(STANDALONE_RESOURCES).resolve(pluginKey).resolve(version).normalize();
     var file = root.resolve(resourcePath).normalize();
     if (!file.startsWith(root)) {
       throw new IllegalArgumentException("Invalid static resource path: " + resourcePath);
@@ -180,6 +207,12 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     } catch (AtomicMoveNotSupportedException e) {
       Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
     }
+  }
+
+  private static String encodeResourcePath(String resourcePath) {
+    return Arrays.stream(resourcePath.split("/", -1))
+      .map(segment -> URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20"))
+      .collect(Collectors.joining("/"));
   }
 
   private static void validateResourcePath(String resourcePath) {
@@ -198,12 +231,12 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     Optional<CatalogEntry> find(String pluginKey);
   }
 
-  record CatalogEntry(String version, String urlPattern) {
+  record CatalogEntry(String version, String downloadUrl) {
   }
 
   @FunctionalInterface
   interface Downloader {
-    byte[] download(String url);
+    Path download(String url, Path target) throws IOException;
   }
 
 }

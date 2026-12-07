@@ -153,7 +153,7 @@ public class BinariesServerFixture {
     }
 
     private static String pathOf(BinariesArtifact artifact) {
-      return URI.create(String.format(artifact.urlPattern(), artifact.version())).getPath();
+      return URI.create(artifact.downloadUrl()).getPath();
     }
   }
 }
