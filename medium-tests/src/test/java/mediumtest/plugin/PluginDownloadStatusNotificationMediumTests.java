@@ -147,7 +147,7 @@ class PluginDownloadStatusNotificationMediumTests {
       for (var scopeId : List.of("boundScope", "inheritedScope")) {
         assertLatestStatus(client, scopeId, Language.CPP, PluginStateDto.ACTIVE, ArtifactSourceDto.ON_DEMAND);
         assertLatestStatus(client, scopeId, Language.JAVA, PluginStateDto.SYNCED, ArtifactSourceDto.SONARQUBE_SERVER);
-        assertLatestStatus(client, scopeId, Language.PYTHON, PluginStateDto.UNSUPPORTED, null);
+        assertLatestStatus(client, scopeId, Language.PYTHON, PluginStateDto.FAILED, ArtifactSourceDto.ON_DEMAND);
       }
     });
   }

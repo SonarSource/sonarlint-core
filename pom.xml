@@ -94,9 +94,20 @@
          wiremock-jetty12 has no newer release yet -->
     <handlebars.version>4.5.8</handlebars.version>
     <!-- On-demand plugin versions -->
-    <cfamily.version>6.86.0.113840</cfamily.version>
-    <csharp.version>10.37.0.15768</csharp.version>
+    <cfamily.version>6.87.0.114102</cfamily.version>
+    <csharp.version>10.38.0.16364</csharp.version>
     <omnisharp.version>1.39.15.2-sonar</omnisharp.version>
+    <javascript.plugin.version>14.6.0.46571</javascript.plugin.version>
+    <php.plugin.version>4.3.0.27406</php.plugin.version>
+    <python.plugin.version>5.33.0.48743</python.plugin.version>
+    <kotlin.plugin.version>3.14.0.11245</kotlin.plugin.version>
+    <ruby.plugin.version>1.25.0.2597</ruby.plugin.version>
+    <go.plugin.version>1.49.0.9582</go.plugin.version>
+    <html.plugin.version>3.33.0.9779</html.plugin.version>
+    <xml.plugin.version>2.20.0.18555</xml.plugin.version>
+    <text.plugin.version>2.56.0.14025</text.plugin.version>
+    <iac.plugin.version>2.28.0.24820</iac.plugin.version>
+    <vbnet.plugin.version>10.38.0.16364</vbnet.plugin.version>
   </properties>
 
   <dependencyManagement>

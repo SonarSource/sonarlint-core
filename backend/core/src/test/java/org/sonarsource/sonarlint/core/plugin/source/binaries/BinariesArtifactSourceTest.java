@@ -266,11 +266,13 @@ class BinariesArtifactSourceTest {
     var source = buildSource();
 
     var listed = source.listAvailableArtifacts(EnumSet.allOf(SonarLanguage.class));
-    // Only one unique plugin key for C-family: "cpp"
-    assertThat(listed).hasSize(5);
+    // Java is embedded by the IDEs. C and C++ share the "cpp" artifact.
     assertThat(listed)
       .extracting(AvailableArtifact::key)
-      .containsOnly("cpp", "csharp", "omnisharp-mono", "omnisharp-net472", "omnisharp-net6");
+      .containsExactlyInAnyOrder(
+        "cpp", "csharp", "javascript", "php", "python", "kotlin", "ruby", "go",
+        "web", "xml", "text", "iac", "vbnet",
+        "omnisharp-mono", "omnisharp-net472", "omnisharp-net6");
   }
 
   @Test
