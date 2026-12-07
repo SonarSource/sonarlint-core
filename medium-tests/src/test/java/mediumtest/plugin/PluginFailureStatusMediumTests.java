@@ -312,7 +312,7 @@ class PluginFailureStatusMediumTests {
   }
 
   @SonarLintTest
-  void should_report_disabled_when_a_plugin_is_skipped_because_its_languages_are_not_enabled(SonarLintTestHarness harness) {
+  void should_report_premium_when_a_connected_only_plugin_is_skipped_because_its_languages_are_not_enabled(SonarLintTestHarness harness) {
     var client = harness.newFakeClient().build();
     var backend = harness.newBackend()
       .withStandaloneEmbeddedPlugin(TestPlugin.PYTHON)
@@ -320,9 +320,9 @@ class PluginFailureStatusMediumTests {
       .withUnboundConfigScope(SCOPE_ID)
       .start(client);
 
-    awaitPluginState(client, Language.PYTHON, PluginStateDto.DISABLED);
+    awaitPluginState(client, Language.PYTHON, PluginStateDto.PREMIUM);
     assertThat(notifiedStates(client, Language.PYTHON)).doesNotContain(PluginStateDto.FAILED);
-    assertThat(stateOf(pluginStatuses(backend), Language.PYTHON)).isEqualTo(PluginStateDto.DISABLED);
+    assertThat(stateOf(pluginStatuses(backend), Language.PYTHON)).isEqualTo(PluginStateDto.PREMIUM);
   }
 
   @SonarLintTest
