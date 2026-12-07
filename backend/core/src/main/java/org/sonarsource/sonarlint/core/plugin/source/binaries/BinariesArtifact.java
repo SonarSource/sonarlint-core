@@ -33,6 +33,7 @@ import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 /**
  * Analyzers published on binaries.sonarsource.com for languages at least one IDE enables in standalone mode.
  * Connected-only languages are provided by the server and are not listed here.
+ * The Java analyzer is embedded by the IDEs and passed at startup. It is not downloaded from here.
  */
 @SuppressWarnings("java:S1192")
 public enum BinariesArtifact {
@@ -41,8 +42,6 @@ public enum BinariesArtifact {
     "ondemand/sonar-cpp-plugin.jar.asc"),
   CSHARP_OSS(SonarPlugin.CS_OSS, "cs.version", "/Distribution/sonar-csharp-plugin/sonar-csharp-plugin-%s.jar",
     "ondemand/sonar-cs-plugin.jar.asc"),
-  JAVA(SonarPlugin.JAVA, "java.version", "/Distribution/sonar-java-plugin/sonar-java-plugin-%s.jar",
-    "ondemand/sonar-java-plugin.jar.asc"),
   JS(SonarPlugin.JS, "javascript.version", "/Distribution/sonar-javascript-plugin/sonar-javascript-plugin-%s.jar",
     "ondemand/sonar-javascript-plugin.jar.asc"),
   PHP(SonarPlugin.PHP, "php.version", "/Distribution/sonar-php-plugin/sonar-php-plugin-%s.jar",

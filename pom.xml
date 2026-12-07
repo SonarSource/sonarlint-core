@@ -97,7 +97,6 @@
     <cfamily.version>6.87.0.114102</cfamily.version>
     <csharp.version>10.38.0.16364</csharp.version>
     <omnisharp.version>1.39.15.2-sonar</omnisharp.version>
-    <java.plugin.version>8.46.0.59609</java.plugin.version>
     <javascript.plugin.version>14.6.0.46571</javascript.plugin.version>
     <php.plugin.version>4.3.0.27406</php.plugin.version>
     <python.plugin.version>5.33.0.48743</python.plugin.version>

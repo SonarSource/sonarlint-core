@@ -59,7 +59,6 @@ class BinariesArtifactTest {
   void should_return_versions_from_properties() {
     assertThat(BinariesArtifact.CFAMILY_PLUGIN.version()).isEqualTo("6.87.0.114102");
     assertThat(BinariesArtifact.CSHARP_OSS.version()).isEqualTo("10.38.0.16364");
-    assertThat(BinariesArtifact.JAVA.version()).isEqualTo("8.46.0.59609");
     assertThat(BinariesArtifact.PHP.version()).isEqualTo("4.3.0.27406");
     assertThat(BinariesArtifact.WEB.version()).isEqualTo("3.33.0.9779");
     assertThat(BinariesArtifact.VBNET_OSS.version()).isEqualTo("10.38.0.16364");

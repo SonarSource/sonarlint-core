@@ -270,16 +270,6 @@
             </configuration>
           </execution>
           <execution>
-            <id>download-java-signature</id>
-            <phase>generate-resources</phase>
-            <goals><goal>wget</goal></goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/Distribution/sonar-java-plugin/sonar-java-plugin-${java.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
-              <outputFileName>sonar-java-plugin.jar.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
             <id>download-javascript-signature</id>
             <phase>generate-resources</phase>
             <goals><goal>wget</goal></goals>
