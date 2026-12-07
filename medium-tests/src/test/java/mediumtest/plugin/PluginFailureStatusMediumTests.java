@@ -296,7 +296,7 @@ class PluginFailureStatusMediumTests {
     var javaStatus = pluginStatuses(backend).stream().filter(status -> status.getLanguage() == Language.JAVA).findFirst().orElseThrow();
     assertThat(javaStatus.getState()).isEqualTo(PluginStateDto.FAILED);
     assertThat(javaStatus.getSource()).isEqualTo(ArtifactSourceDto.SONARQUBE_SERVER);
-    assertThat(notifiedStates(client, Language.JAVA)).contains(PluginStateDto.FAILED);
+    awaitPluginState(client, Language.JAVA, PluginStateDto.FAILED);
   }
 
   @SonarLintTest
