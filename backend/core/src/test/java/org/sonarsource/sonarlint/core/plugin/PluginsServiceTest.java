@@ -19,6 +19,7 @@
  */
 package org.sonarsource.sonarlint.core.plugin;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -29,6 +30,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -906,6 +908,63 @@ class PluginsServiceTest {
 
     assertThat(cachedStandaloneState("cpp")).isEqualTo(ArtifactState.FAILED);
     verify(binaries, never()).downloadAgain(any());
+  }
+
+  @Test
+  void should_not_retry_when_plugins_are_not_loaded() {
+    var binaries = binariesThatCanDownload("cpp");
+    mockEnabledInStandalone(SonarLanguage.CPP);
+    when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of(SonarLanguage.CPP));
+    when(pluginsRepository.getEmbeddedPlugins()).thenReturn(null);
+    when(pluginsRepository.getPlugins("conn")).thenReturn(null);
+
+    underTest.retryDownload(null, Language.CPP);
+    underTest.retryDownload("conn", Language.CPP);
+
+    verify(binaries, never()).downloadAgain(any());
+  }
+
+  @Test
+  void should_not_retry_when_the_artifact_is_missing() {
+    var binaries = binariesThatCanDownload("cpp");
+    mockEnabledInStandalone(SonarLanguage.CPP);
+    mockStatuses(null, new HashMap<>());
+
+    underTest.retryDownload(null, Language.CPP);
+
+    verify(binaries, never()).downloadAgain(any());
+  }
+
+  @Test
+  void should_not_retry_when_the_artifact_cannot_be_downloaded() {
+    var binaries = binariesThatCanDownload("cpp");
+    when(binaries.canDownload("cpp")).thenReturn(false);
+    mockEnabledInStandalone(SonarLanguage.CPP);
+    var artifacts = new HashMap<String, ResolvedArtifact>();
+    artifacts.put("cpp", new ResolvedArtifact(ArtifactState.FAILED, null, ArtifactOrigin.ON_DEMAND, null));
+    mockStatuses(null, artifacts);
+
+    underTest.retryDownload(null, Language.CPP);
+
+    verify(binaries, never()).downloadAgain(any());
+  }
+
+  @Test
+  void should_retry_a_download_that_failed_after_it_started() {
+    var binaries = binariesThatCanDownload("cpp", directExecutor());
+    mockEnabledInStandalone(SonarLanguage.CPP);
+    var downloads = new DownloadBatch(List.of(new PendingDownload("cpp", () -> CompletableFuture.failedFuture(new IOException("failed")))), mock(Executor.class));
+    downloads.start(mock(Runnable.class));
+    var artifacts = new HashMap<String, ResolvedArtifact>();
+    artifacts.put("cpp", new ResolvedArtifact(ArtifactState.DOWNLOADING, null, ArtifactOrigin.ON_DEMAND, null));
+    when(pluginsRepository.getEmbeddedPlugins()).thenReturn(
+      new PluginsConfiguration(new ArtifactsLoadingResult(artifacts), mock(LoadedPlugins.class), Map.of(), downloads));
+
+    underTest.retryDownload(null, Language.CPP);
+
+    assertThat(downloads.hasFailed("cpp")).isFalse();
+    assertThat(cachedStandaloneState("cpp")).isEqualTo(ArtifactState.DOWNLOADING);
+    verify(binaries).downloadAgain("cpp");
   }
 
   private ArtifactState cachedStandaloneState(String artifactKey) {
