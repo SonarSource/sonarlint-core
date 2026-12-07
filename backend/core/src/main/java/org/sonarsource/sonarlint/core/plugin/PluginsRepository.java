@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core.plugin;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.LinkedList;
+import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicReference;
@@ -45,11 +46,21 @@ public class PluginsRepository {
 
   @CheckForNull
   public PluginsConfiguration getPlugins(String connectionId) {
-    return pluginsByConnectionId.get(connectionId);
+    synchronized (pluginsByConnectionId) {
+      return pluginsByConnectionId.get(connectionId);
+    }
   }
 
   public void setPlugins(String connectionId, PluginsConfiguration config) {
-    pluginsByConnectionId.put(connectionId, config);
+    synchronized (pluginsByConnectionId) {
+      pluginsByConnectionId.put(connectionId, config);
+    }
+  }
+
+  public List<PluginsConfiguration> getLoadedConnectionConfigurations() {
+    synchronized (pluginsByConnectionId) {
+      return List.copyOf(pluginsByConnectionId.values());
+    }
   }
 
   void unloadAllPlugins() throws IOException {
@@ -67,7 +78,10 @@ public class PluginsRepository {
   }
 
   public void unload(String connectionId) {
-    var config = pluginsByConnectionId.remove(connectionId);
+    PluginsConfiguration config;
+    synchronized (pluginsByConnectionId) {
+      config = pluginsByConnectionId.remove(connectionId);
+    }
     if (config != null) {
       try {
         config.plugins().close();

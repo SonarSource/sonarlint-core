@@ -69,6 +69,8 @@ public class PluginStatusNotifierService {
     } else {
       // Embedded plugins changed: each scope may have a different effective connection, resolve per scope
       notifyEachScope(this::statusesForScope);
+      // Global settings are not a configuration scope. They still need the standalone snapshot, including when no project is open.
+      notifyStandaloneSnapshot();
     }
   }
 
@@ -90,7 +92,19 @@ public class PluginStatusNotifierService {
       notifyBoundScopes(connectionId, mergeKeepingEarlierResults(connectionId, current, event.newStatuses(), false));
     } else {
       notifyEachScope(scopeId -> mergeBinariesDownload(scopeId, event.newStatuses()));
+      notifyStandaloneSnapshot();
     }
+  }
+
+  /**
+   * Standalone statuses are not tied to a configuration scope. A null scope id is the snapshot shown in global settings.
+   */
+  private void notifyStandaloneSnapshot() {
+    var statuses = pluginsService.getCachedPluginStatuses(null);
+    if (statuses == null) {
+      return;
+    }
+    client.didChangePluginStatuses(new DidChangePluginStatusesParams(null, PluginStatusMapper.toDto(statuses)));
   }
 
   private List<PluginStatus> mergeBinariesDownload(String scopeId, Collection<PluginStatus> updates) {

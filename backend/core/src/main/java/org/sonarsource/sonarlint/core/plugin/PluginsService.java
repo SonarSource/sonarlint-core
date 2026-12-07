@@ -37,6 +37,7 @@ import org.sonarsource.sonarlint.core.commons.ConnectionKind;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
+import org.sonarsource.sonarlint.core.event.PluginStatusUpdateEvent;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.plugin.commons.PluginsLoader;
 import org.sonarsource.sonarlint.core.plugin.commons.api.SkipReason;
@@ -47,6 +48,7 @@ import org.sonarsource.sonarlint.core.plugin.loading.strategy.ConnectedArtifacts
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.StandaloneArtifactsLoadingStrategy;
 import org.sonarsource.sonarlint.core.plugin.skipped.SkippedPlugin;
 import org.sonarsource.sonarlint.core.plugin.skipped.SkippedPluginsRepository;
+import org.sonarsource.sonarlint.core.plugin.source.ArtifactOrigin;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactState;
 import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifactSource;
@@ -57,6 +59,9 @@ import org.sonarsource.sonarlint.core.storage.StorageService;
 import org.sonarsource.sonarlint.core.sync.PluginsSynchronizedEvent;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.DATAFLOW_BUG_DETECTION;
 
@@ -101,6 +106,62 @@ public class PluginsService {
     this.pluginDownloadExecutor = pluginDownloadExecutor;
   }
 
+  /**
+   * The cached artifact map keeps the {@code DOWNLOADING} placeholder until the plugins are reloaded.
+   * C and C++ share that one CFamily download, so a later status query would otherwise stay on Downloading
+   * after the jar is already on disk. This runs before the status notification reads the same cache.
+   */
+  @EventListener
+  @Order(Ordered.HIGHEST_PRECEDENCE)
+  public void rememberCompletedDownload(PluginStatusUpdateEvent event) {
+    if (event.connectionId() == null) {
+      // On-demand downloads publish a null connection id, including when a connected config started them.
+      applyCompletedDownload(pluginsRepository.getEmbeddedPlugins(), event);
+      pluginsRepository.getLoadedConnectionConfigurations().forEach(config -> applyCompletedDownload(config, event));
+      return;
+    }
+    applyCompletedDownload(pluginsRepository.getPlugins(event.connectionId()), event);
+  }
+
+  private static void applyCompletedDownload(@Nullable PluginsConfiguration config, PluginStatusUpdateEvent event) {
+    if (config == null) {
+      return;
+    }
+    var artifacts = config.artifactsResult().resolvedArtifactsByKey();
+    var binariesDownload = event.connectionId() == null;
+    for (var status : event.newStatuses()) {
+      var current = status.pluginKey() == null ? null : artifacts.get(status.pluginKey());
+      if (current == null || keepsTheCachedDownload(status, current, binariesDownload)) {
+        continue;
+      }
+      var source = status.source() != null ? status.source() : current.source();
+      artifacts.put(status.pluginKey(), new ResolvedArtifact(status.state(), status.path(), source, status.actualVersion()));
+    }
+  }
+
+  /**
+   * A binaries completion carries a null connection id. It may update an on-demand download, including one started
+   * for a connection, and must leave a server download of the same plugin key running.
+   */
+  private static boolean keepsTheCachedDownload(PluginStatus status, ResolvedArtifact current, boolean binariesDownload) {
+    if (status.state() == ArtifactState.DOWNLOADING || current.state() != ArtifactState.DOWNLOADING) {
+      return true;
+    }
+    return binariesDownload && current.source() != ArtifactOrigin.ON_DEMAND;
+  }
+
+  /**
+   * Statuses of plugins that are already loaded. Does not load them: a status notification must not start downloads.
+   */
+  @Nullable
+  public List<PluginStatus> getCachedPluginStatuses(@Nullable String connectionId) {
+    var plugins = connectionId == null ? pluginsRepository.getEmbeddedPlugins() : pluginsRepository.getPlugins(connectionId);
+    if (plugins == null) {
+      return null;
+    }
+    return getPluginStatuses(connectionId, plugins);
+  }
+
   public List<PluginStatus> getPluginStatuses(@Nullable String connectionId) {
     var plugins = connectionId == null ? getEmbeddedPlugins() : getPlugins(connectionId);
     return getPluginStatuses(connectionId, plugins);
@@ -113,10 +174,14 @@ public class PluginsService {
   }
 
   private PluginStatus buildPluginStatus(@Nullable String connectionId, SonarLanguage language, ArtifactsLoadingResult result, DownloadBatch downloads) {
+    var supported = getSupportedLanguages(connectionId).contains(language);
     var enabled = getEnabledLanguages(connectionId).contains(language);
-    var connectedOnly = !enabled && connectionId == null && languageSupportRepository.isEnabledOnlyInConnectedMode(language);
-    if (!enabled && !connectedOnly) {
-      return PluginStatus.unsupported(language);
+    var connectedOnly = connectionId == null && languageSupportRepository.isSupportedOnlyInConnectedMode(language);
+    if (!enabled) {
+      if (supported) {
+        return PluginStatus.disabled(language);
+      }
+      return connectedOnly ? PluginStatus.premium(language) : PluginStatus.unsupported(language);
     }
     var pluginKey = resolvePluginKey(language, result.resolvedArtifactsByKey());
     return result.getResolvedArtifactByKey(pluginKey)
@@ -153,6 +218,11 @@ public class PluginsService {
 
   private static PluginStatus statusWithoutArtifact(SonarLanguage language, boolean connectedOnly) {
     return connectedOnly ? PluginStatus.premium(language) : PluginStatus.unsupported(language);
+  }
+
+  private Set<SonarLanguage> getSupportedLanguages(@Nullable String connectionId) {
+    return connectionId == null ? languageSupportRepository.getSupportedLanguagesInStandaloneMode()
+      : languageSupportRepository.getSupportedLanguagesInConnectedMode();
   }
 
   private Set<SonarLanguage> getEnabledLanguages(@Nullable String connectionId) {

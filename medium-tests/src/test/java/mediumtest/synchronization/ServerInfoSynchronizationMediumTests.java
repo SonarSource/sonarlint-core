@@ -29,6 +29,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
 import org.sonarsource.sonarlint.core.serverconnection.ServerSettings;
 import org.sonarsource.sonarlint.core.serverconnection.proto.Sonarlint;
 import org.sonarsource.sonarlint.core.serverconnection.storage.ProtobufFileUtil;
+import org.sonarsource.sonarlint.core.serverconnection.storage.StorageException;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
@@ -153,13 +154,23 @@ class ServerInfoSynchronizationMediumTests {
   }
 
   private String readServerVersion(Path protoFilePath) {
-    return ProtobufFileUtil.readFile(protoFilePath, Sonarlint.ServerInfo.parser()).getVersion();
+    return readServerInfo(protoFilePath).getVersion();
   }
 
   @Nullable
   private Boolean readServerMode(Path protoFilePath) {
-    var serverInfo = ProtobufFileUtil.readFile(protoFilePath, Sonarlint.ServerInfo.parser());
-    var mqrModeSetting = serverInfo.getGlobalSettingsMap().get(ServerSettings.MQR_MODE_SETTING);
+    var mqrModeSetting = readServerInfo(protoFilePath).getGlobalSettingsMap().get(ServerSettings.MQR_MODE_SETTING);
     return mqrModeSetting == null ? null : Boolean.valueOf(mqrModeSetting);
+  }
+
+  /**
+   * The file appears as soon as writing starts. A partial file fails the assertion so Awaitility retries.
+   */
+  private static Sonarlint.ServerInfo readServerInfo(Path protoFilePath) {
+    try {
+      return ProtobufFileUtil.readFile(protoFilePath, Sonarlint.ServerInfo.parser());
+    } catch (StorageException e) {
+      throw new AssertionError("Server info file is not ready to be read: " + protoFilePath, e);
+    }
   }
 }

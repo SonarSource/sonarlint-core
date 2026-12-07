@@ -19,8 +19,11 @@
  */
 package org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize;
 
+import com.google.gson.Gson;
 import org.junit.jupiter.api.Test;
+import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class InitializeParamsTests {
@@ -30,12 +33,28 @@ class InitializeParamsTests {
     var params = new InitializeParams(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, false, null, false, null);
     assertNotNull(params.getEmbeddedPluginPaths());
     assertNotNull(params.getConnectedModeEmbeddedPluginPathsByKey());
-    assertNotNull(params.getEnabledLanguagesInStandaloneMode());
-    assertNotNull(params.getExtraEnabledLanguagesInConnectedMode());
+    assertNotNull(params.getSupportedLanguagesInStandaloneMode());
+    assertNotNull(params.getExtraSupportedLanguagesInConnectedMode());
     assertNotNull(params.getSonarQubeConnections());
     assertNotNull(params.getSonarCloudConnections());
     assertNotNull(params.getStandaloneRuleConfigByKey());
     assertNotNull(params.getDisabledPluginKeysForAnalysis());
+  }
+
+  @Test
+  void should_accept_previous_and_current_language_catalog_json_keys() {
+    var gson = new Gson();
+    var previous = gson.fromJson(
+      "{\"enabledLanguagesInStandaloneMode\":[\"JAVA\"],\"extraEnabledLanguagesInConnectedMode\":[\"C\"]}",
+      InitializeParams.class);
+    var current = gson.fromJson(
+      "{\"supportedLanguagesInStandaloneMode\":[\"PYTHON\"],\"extraSupportedLanguagesInConnectedMode\":[\"GO\"]}",
+      InitializeParams.class);
+
+    assertThat(previous.getSupportedLanguagesInStandaloneMode()).containsExactly(Language.JAVA);
+    assertThat(previous.getExtraSupportedLanguagesInConnectedMode()).containsExactly(Language.C);
+    assertThat(current.getSupportedLanguagesInStandaloneMode()).containsExactly(Language.PYTHON);
+    assertThat(current.getExtraSupportedLanguagesInConnectedMode()).containsExactly(Language.GO);
   }
 
 }

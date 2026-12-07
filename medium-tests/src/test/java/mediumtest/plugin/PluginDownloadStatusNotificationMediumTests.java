@@ -20,6 +20,8 @@
 package mediumtest.plugin;
 
 import java.util.List;
+import java.util.Objects;
+import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.ArtifactSourceDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.GetPluginStatusesParams;
@@ -61,7 +63,7 @@ class PluginDownloadStatusNotificationMediumTests {
 
     assertThat(client.getPluginStatusChanges())
       .extracting(DidChangePluginStatusesParams::getConfigScopeId)
-      .containsOnly(SCOPE_ID);
+      .containsOnly(SCOPE_ID, null);
   }
 
   @SonarLintTest
@@ -92,8 +94,10 @@ class PluginDownloadStatusNotificationMediumTests {
 
     var serverDownloadNotifications = client.getPluginStatusChanges().stream()
       .filter(change -> {
-        var state = statusOf(change.getPluginStatuses(), Language.JAVA).getState();
-        return state == PluginStateDto.DOWNLOADING || state == PluginStateDto.SYNCED;
+        var status = statusOf(change.getPluginStatuses(), Language.JAVA);
+        var state = status.getState();
+        return status.getSource() == ArtifactSourceDto.SONARQUBE_SERVER
+          && (state == PluginStateDto.DOWNLOADING || state == PluginStateDto.SYNCED);
       })
       .toList();
     assertThat(serverDownloadNotifications)
@@ -125,23 +129,36 @@ class PluginDownloadStatusNotificationMediumTests {
 
     await().atMost(20, SECONDS).untilAsserted(() -> {
       var completedDownloads = client.getPluginStatusChanges().stream()
+        .filter(change -> change.getConfigScopeId() != null)
         .filter(change -> statusOf(change.getPluginStatuses(), Language.CPP).getState() == PluginStateDto.ACTIVE)
         .toList();
       assertThat(completedDownloads)
         .extracting(DidChangePluginStatusesParams::getConfigScopeId)
         .contains(SCOPE_ID, "secondUnboundScope", "boundScope", "inheritedScope");
-      assertThat(completedDownloads).allSatisfy(change -> {
-        if (List.of("boundScope", "inheritedScope").contains(change.getConfigScopeId())) {
-          assertThat(statusOf(change.getPluginStatuses(), Language.JAVA).getState()).isEqualTo(PluginStateDto.SYNCED);
-          assertThat(statusOf(change.getPluginStatuses(), Language.JAVA).getSource()).isEqualTo(ArtifactSourceDto.SONARQUBE_SERVER);
-          assertThat(statusOf(change.getPluginStatuses(), Language.PYTHON).getState()).isEqualTo(PluginStateDto.UNSUPPORTED);
-        } else {
-          assertThat(statusOf(change.getPluginStatuses(), Language.PYTHON).getState()).isEqualTo(PluginStateDto.ACTIVE);
-          assertThat(statusOf(change.getPluginStatuses(), Language.PYTHON).getSource()).isEqualTo(ArtifactSourceDto.EMBEDDED);
-          assertThat(statusOf(change.getPluginStatuses(), Language.JAVA).getState()).isEqualTo(PluginStateDto.PREMIUM);
-        }
-      });
+      assertThat(client.getPluginStatusChanges().stream()
+        .filter(change -> change.getConfigScopeId() == null)
+        .filter(change -> statusOf(change.getPluginStatuses(), Language.CPP).getState() == PluginStateDto.ACTIVE))
+        .isNotEmpty();
+      assertLatestStatus(client, "boundScope", Language.JAVA, PluginStateDto.SYNCED, ArtifactSourceDto.SONARQUBE_SERVER);
+      assertLatestStatus(client, "inheritedScope", Language.JAVA, PluginStateDto.SYNCED, ArtifactSourceDto.SONARQUBE_SERVER);
+      assertLatestStatus(client, "boundScope", Language.PYTHON, PluginStateDto.UNSUPPORTED, null);
+      assertLatestStatus(client, "inheritedScope", Language.PYTHON, PluginStateDto.UNSUPPORTED, null);
+      assertLatestStatus(client, SCOPE_ID, Language.PYTHON, PluginStateDto.ACTIVE, ArtifactSourceDto.EMBEDDED);
+      assertLatestStatus(client, "secondUnboundScope", Language.PYTHON, PluginStateDto.ACTIVE, ArtifactSourceDto.EMBEDDED);
+      assertLatestStatus(client, SCOPE_ID, Language.JAVA, PluginStateDto.PREMIUM, null);
+      assertLatestStatus(client, "secondUnboundScope", Language.JAVA, PluginStateDto.PREMIUM, null);
     });
+  }
+
+  private static void assertLatestStatus(FakeSonarLintRpcClient client, @Nullable String scopeId, Language language, PluginStateDto state,
+    @Nullable ArtifactSourceDto source) {
+    var latest = client.getPluginStatusChanges().stream()
+      .filter(change -> Objects.equals(change.getConfigScopeId(), scopeId))
+      .reduce((first, second) -> second);
+    assertThat(latest).isPresent();
+    var status = statusOf(latest.get().getPluginStatuses(), language);
+    assertThat(status.getState()).isEqualTo(state);
+    assertThat(status.getSource()).isEqualTo(source);
   }
 
   private static List<PluginStateDto> notifiedStates(FakeSonarLintRpcClient client, String scopeId, Language language) {

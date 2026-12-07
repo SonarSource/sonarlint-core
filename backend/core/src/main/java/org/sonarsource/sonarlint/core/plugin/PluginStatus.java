@@ -68,4 +68,8 @@ public record PluginStatus(
   public static PluginStatus failed(SonarLanguage language) {
     return forLanguage(language, ArtifactState.FAILED, null, null, null, null, null);
   }
+
+  public static PluginStatus disabled(SonarLanguage language) {
+    return forLanguage(language, ArtifactState.DISABLED, null, null, null, null, null);
+  }
 }
