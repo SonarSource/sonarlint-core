@@ -21,7 +21,6 @@ package org.sonarsource.sonarlint.core.languages;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -31,7 +30,6 @@ import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.fs.ClientFile;
 import org.sonarsource.sonarlint.core.fs.FileOpenedEvent;
 import org.sonarsource.sonarlint.core.fs.FileSystemInitializedEvent;
-import org.sonarsource.sonarlint.core.repository.connection.ConnectionConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.language.LanguageEnablementTrigger;
@@ -46,6 +44,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class LanguageEnablementServiceTest {
@@ -56,10 +55,8 @@ class LanguageEnablementServiceTest {
     when(params.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(Language.JAVA, Language.PYTHON));
     when(params.getExtraSupportedLanguagesInConnectedMode()).thenReturn(Set.of(Language.C));
     when(params.getEnabledLanguages()).thenReturn(Set.of(Language.PYTHON));
-    var connections = mock(ConnectionConfigurationRepository.class);
-    when(connections.getConnectionsById()).thenReturn(Map.of());
     var client = mock(SonarLintRpcClient.class);
-    var service = new LanguageEnablementService(new LanguageSupportRepository(params), connections, unboundConfiguration(), mock(ApplicationEventPublisher.class), client);
+    var service = new LanguageEnablementService(new LanguageSupportRepository(params), unboundConfiguration(), mock(ApplicationEventPublisher.class), client);
 
     var javaFile = file("src/Foo.java");
     var cFile = file("src/foo.c");
@@ -81,16 +78,15 @@ class LanguageEnablementServiceTest {
     when(params.getExtraSupportedLanguagesInConnectedMode()).thenReturn(Set.of(Language.C));
     when(params.getEnabledLanguages()).thenReturn(Set.of());
     var repository = new LanguageSupportRepository(params);
-    var connections = mock(ConnectionConfigurationRepository.class);
-    when(connections.getConnectionsById()).thenReturn(Map.of());
     var publisher = mock(ApplicationEventPublisher.class);
-    var service = new LanguageEnablementService(repository, connections, unboundConfiguration(), publisher, mock(SonarLintRpcClient.class));
+    var service = new LanguageEnablementService(repository, unboundConfiguration(), publisher, mock(SonarLintRpcClient.class));
 
     service.setEnabledLanguages(null);
 
     assertThat(repository.getEnabledLanguagesInStandaloneMode()).containsExactly(SonarLanguage.JAVA);
     assertThat(repository.getEnabledLanguagesInConnectedMode()).containsExactlyInAnyOrder(SonarLanguage.JAVA, SonarLanguage.C);
     verify(publisher).publishEvent(new PluginsSynchronizedEvent(null));
+    verifyNoMoreInteractions(publisher);
   }
 
   @Test
@@ -102,8 +98,7 @@ class LanguageEnablementServiceTest {
     var configuration = mock(ConfigurationRepository.class);
     when(configuration.getEffectiveBinding(anyString())).thenReturn(Optional.of(new Binding("connection", "project")));
     var client = mock(SonarLintRpcClient.class);
-    var service = new LanguageEnablementService(new LanguageSupportRepository(params), mock(ConnectionConfigurationRepository.class), configuration,
-      mock(ApplicationEventPublisher.class), client);
+    var service = new LanguageEnablementService(new LanguageSupportRepository(params), configuration, mock(ApplicationEventPublisher.class), client);
 
     service.onFileOpened(new FileOpenedEvent("bound", Path.of("src/Foo.java").toUri()));
 

@@ -613,12 +613,12 @@ class PluginsServiceTest {
   }
 
   @Test
-  void should_report_disabled_for_connected_only_language_with_embedded_plugin_when_not_enabled() {
+  void should_report_premium_for_connected_only_language_with_embedded_plugin_when_not_enabled() {
     var artifact = new ResolvedArtifact(ArtifactState.ACTIVE, ossPath, ArtifactOrigin.EMBEDDED, null);
     mockConnectedOnly(SonarLanguage.PYTHON);
     mockStatuses(null, Map.of("python", artifact));
 
-    assertThat(status(null, SonarLanguage.PYTHON)).isEqualTo(PluginStatus.disabled(SonarLanguage.PYTHON));
+    assertThat(status(null, SonarLanguage.PYTHON)).isEqualTo(PluginStatus.premium(SonarLanguage.PYTHON));
   }
 
   @Test
@@ -767,6 +767,22 @@ class PluginsServiceTest {
     assertThat(embedded.get("cpp").path()).isEqualTo(Path.of("cpp.jar"));
     assertThat(connected.get("cpp").state()).isEqualTo(ArtifactState.ACTIVE);
     assertThat(alreadyActive.get("cpp").path()).isEqualTo(keptPath);
+  }
+
+  @Test
+  void should_keep_a_server_download_when_the_same_key_finishes_from_binaries() {
+    var connected = new HashMap<String, ResolvedArtifact>();
+    var serverPath = Path.of("server.jar");
+    connected.put("python", new ResolvedArtifact(ArtifactState.DOWNLOADING, serverPath, ArtifactOrigin.SONARQUBE_SERVER, null));
+    when(pluginsRepository.getEmbeddedPlugins()).thenReturn(configuration(new HashMap<>()));
+    when(pluginsRepository.getLoadedConnectionConfigurations()).thenReturn(List.of(configuration(connected)));
+
+    underTest.rememberCompletedDownload(new PluginStatusUpdateEvent(null, List.of(
+      PluginStatus.forLanguage(SonarLanguage.PYTHON, ArtifactState.ACTIVE, ArtifactOrigin.ON_DEMAND, null, null, Path.of("binaries.jar"), null))));
+
+    assertThat(connected.get("python").state()).isEqualTo(ArtifactState.DOWNLOADING);
+    assertThat(connected.get("python").source()).isEqualTo(ArtifactOrigin.SONARQUBE_SERVER);
+    assertThat(connected.get("python").path()).isEqualTo(serverPath);
   }
 
   private static PluginsConfiguration configuration(Map<String, ResolvedArtifact> artifacts) {

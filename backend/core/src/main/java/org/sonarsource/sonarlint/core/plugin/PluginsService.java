@@ -129,17 +129,26 @@ public class PluginsService {
       return;
     }
     var artifacts = config.artifactsResult().resolvedArtifactsByKey();
+    var binariesDownload = event.connectionId() == null;
     for (var status : event.newStatuses()) {
-      if (status.pluginKey() == null || status.state() == ArtifactState.DOWNLOADING) {
-        continue;
-      }
-      var current = artifacts.get(status.pluginKey());
-      if (current == null || current.state() != ArtifactState.DOWNLOADING) {
+      var current = status.pluginKey() == null ? null : artifacts.get(status.pluginKey());
+      if (current == null || keepsTheCachedDownload(status, current, binariesDownload)) {
         continue;
       }
       var source = status.source() != null ? status.source() : current.source();
       artifacts.put(status.pluginKey(), new ResolvedArtifact(status.state(), status.path(), source, status.actualVersion()));
     }
+  }
+
+  /**
+   * A binaries completion carries a null connection id. It may update an on-demand download, including one started
+   * for a connection, and must leave a server download of the same plugin key running.
+   */
+  private static boolean keepsTheCachedDownload(PluginStatus status, ResolvedArtifact current, boolean binariesDownload) {
+    if (status.state() == ArtifactState.DOWNLOADING || current.state() != ArtifactState.DOWNLOADING) {
+      return true;
+    }
+    return binariesDownload && current.source() != ArtifactOrigin.ON_DEMAND;
   }
 
   /**
@@ -214,13 +223,10 @@ public class PluginsService {
     var enabled = getEnabledLanguages(connectionId).contains(language);
     var connectedOnly = connectionId == null && languageSupportRepository.isSupportedOnlyInConnectedMode(language);
     if (!enabled) {
-      if (supported || (connectedOnly && hasResolvedArtifact(language, result))) {
+      if (supported) {
         return PluginStatus.disabled(language);
       }
-      if (!connectedOnly) {
-        return PluginStatus.unsupported(language);
-      }
-      return PluginStatus.premium(language);
+      return connectedOnly ? PluginStatus.premium(language) : PluginStatus.unsupported(language);
     }
     var pluginKey = resolvePluginKey(language, result.resolvedArtifactsByKey());
     return result.getResolvedArtifactByKey(pluginKey)
@@ -271,11 +277,6 @@ public class PluginsService {
 
   private ArtifactsLoadingStrategy getPluginLoadingStrategy(@Nullable String connectionId) {
     return connectionId != null ? connectedArtifactsLoadingStrategyFactory.getOrCreate(connectionId) : standaloneArtifactsLoadingStrategy;
-  }
-
-  private boolean hasResolvedArtifact(SonarLanguage language, ArtifactsLoadingResult result) {
-    var pluginKey = resolvePluginKey(language, result.resolvedArtifactsByKey());
-    return result.getResolvedArtifactByKey(pluginKey).isPresent();
   }
 
   /**

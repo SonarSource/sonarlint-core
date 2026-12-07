@@ -31,7 +31,6 @@ import org.sonarsource.sonarlint.core.fs.ClientFile;
 import org.sonarsource.sonarlint.core.fs.FileOpenedEvent;
 import org.sonarsource.sonarlint.core.fs.FileSystemInitializedEvent;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
-import org.sonarsource.sonarlint.core.repository.connection.ConnectionConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.language.LanguageEnablementTrigger;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.language.SuggestEnablingLanguagesParams;
@@ -47,17 +46,14 @@ import org.springframework.context.event.EventListener;
 public class LanguageEnablementService {
 
   private final LanguageSupportRepository languageSupportRepository;
-  private final ConnectionConfigurationRepository connectionConfigurationRepository;
   private final ConfigurationRepository configurationRepository;
   private final ApplicationEventPublisher eventPublisher;
   private final SonarLintRpcClient client;
   private final Map<String, Set<Language>> alreadySuggestedByScope = new ConcurrentHashMap<>();
 
-  public LanguageEnablementService(LanguageSupportRepository languageSupportRepository,
-    ConnectionConfigurationRepository connectionConfigurationRepository, ConfigurationRepository configurationRepository,
+  public LanguageEnablementService(LanguageSupportRepository languageSupportRepository, ConfigurationRepository configurationRepository,
     ApplicationEventPublisher eventPublisher, SonarLintRpcClient client) {
     this.languageSupportRepository = languageSupportRepository;
-    this.connectionConfigurationRepository = connectionConfigurationRepository;
     this.configurationRepository = configurationRepository;
     this.eventPublisher = eventPublisher;
     this.client = client;
@@ -68,8 +64,6 @@ public class LanguageEnablementService {
       : requested.stream().map(language -> SonarLanguage.valueOf(language.name())).collect(Collectors.toSet());
     if (languageSupportRepository.setEnabledLanguages(sonarLanguages)) {
       eventPublisher.publishEvent(new PluginsSynchronizedEvent(null));
-      connectionConfigurationRepository.getConnectionsById().keySet()
-        .forEach(connectionId -> eventPublisher.publishEvent(new PluginsSynchronizedEvent(connectionId)));
     }
   }
 

@@ -20,18 +20,24 @@
 package org.sonarsource.sonarlint.core.rpc.protocol.client.plugin;
 
 import java.util.List;
+import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.PluginStatusDto;
 
 public class DidChangePluginStatusesParams {
 
+  @Nullable
   private final String configScopeId;
   private final List<PluginStatusDto> pluginStatuses;
 
-  public DidChangePluginStatusesParams(String configScopeId, List<PluginStatusDto> pluginStatuses) {
+  /**
+   * @param configScopeId the bound scope, or null for the standalone snapshot shown in global settings
+   */
+  public DidChangePluginStatusesParams(@Nullable String configScopeId, List<PluginStatusDto> pluginStatuses) {
     this.configScopeId = configScopeId;
     this.pluginStatuses = pluginStatuses;
   }
 
+  @Nullable
   public String getConfigScopeId() {
     return configScopeId;
   }

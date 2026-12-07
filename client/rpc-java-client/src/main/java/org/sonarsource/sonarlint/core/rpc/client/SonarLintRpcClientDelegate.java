@@ -257,7 +257,7 @@ public interface SonarLintRpcClientDelegate {
    * The parameters contain the full updated list of plugin statuses (one entry per known language) for the given scope.
    * Clients should use this to refresh the "Supported Languages" panel for the corresponding project.
    */
-  default void didChangePluginStatuses(String configScopeId, List<PluginStatusDto> pluginStatuses) {
+  default void didChangePluginStatuses(@Nullable String configScopeId, List<PluginStatusDto> pluginStatuses) {
   }
 
 }
