@@ -31,24 +31,34 @@ import org.junit.jupiter.api.extension.AfterAllCallback;
 import org.junit.jupiter.api.extension.AfterEachCallback;
 import org.junit.jupiter.api.extension.AfterTestExecutionCallback;
 import org.junit.jupiter.api.extension.BeforeAllCallback;
+import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.ParameterContext;
 import org.junit.jupiter.api.extension.support.TypeBasedParameterResolver;
+import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintBackendFixture;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.server.BinariesServerFixture;
 import org.sonarsource.sonarlint.core.test.utils.server.ServerFixture;
 
 public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTestHarness>
-  implements BeforeAllCallback, AfterTestExecutionCallback, AfterEachCallback, AfterAllCallback {
+  implements BeforeAllCallback, BeforeEachCallback, AfterTestExecutionCallback, AfterEachCallback, AfterAllCallback {
   private static final Logger LOG = Logger.getLogger(SonarLintTestHarness.class.getName());
   private static final long SHUTDOWN_TIMEOUT_SECONDS = 10;
+  /**
+   * Closed port. Medium tests that enable an on-demand language must not download it from binaries.sonarsource.com.
+   * A test that needs downloads starts {@link #fakeBinariesServerBuilder()}, which replaces this value.
+   */
+  private static final String BLOCKED_ONDEMAND_URL = "http://127.0.0.1:9";
 
   private final List<SonarLintTestRpcServer> backends = new ArrayList<>();
   private final List<ServerFixture.Server> servers = new ArrayList<>();
   @Nullable
   private BinariesServerFixture.BinariesServer binariesServer;
   private boolean isStatic;
+  @Nullable
+  private String previousOndemandUrl;
+  private boolean blockedOndemandUrl;
 
   @Override
   public SonarLintTestHarness resolveParameter(ParameterContext parameterContext, ExtensionContext extensionContext) {
@@ -94,9 +104,26 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
   }
 
   @Override
+  public void beforeEach(ExtensionContext context) {
+    previousOndemandUrl = System.getProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
+    if (previousOndemandUrl == null) {
+      System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, BLOCKED_ONDEMAND_URL);
+      blockedOndemandUrl = true;
+    }
+  }
+
+  @Override
   public void afterEach(ExtensionContext context) {
     if (!isStatic) {
       shutdownAll();
+    }
+    if (blockedOndemandUrl) {
+      if (previousOndemandUrl == null) {
+        System.clearProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
+      } else {
+        System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, previousOndemandUrl);
+      }
+      blockedOndemandUrl = false;
     }
   }
 
