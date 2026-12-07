@@ -24,6 +24,7 @@ import com.google.protobuf.Parser;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 public class ProtobufFileUtil {
   private ProtobufFileUtil() {
@@ -38,11 +39,28 @@ public class ProtobufFileUtil {
     }
   }
 
+  /**
+   * Replaces {@code toFile} only after the message is fully written. A reader that finds the file can parse it.
+   */
   public static void writeToFile(Message message, Path toFile) {
-    try (var out = Files.newOutputStream(toFile)) {
-      message.writeTo(out);
-      out.flush();
+    Path temporary = null;
+    try {
+      var parent = toFile.getParent();
+      temporary = parent == null ? Files.createTempFile("pb-", ".tmp") : Files.createTempFile(parent, "pb-", ".tmp");
+      try (var out = Files.newOutputStream(temporary)) {
+        message.writeTo(out);
+        out.flush();
+      }
+      Files.move(temporary, toFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      temporary = null;
     } catch (IOException e) {
+      if (temporary != null) {
+        try {
+          Files.deleteIfExists(temporary);
+        } catch (IOException deleteError) {
+          e.addSuppressed(deleteError);
+        }
+      }
       throw new StorageException("Unable to write protocol buffer data to file " + toFile, e);
     }
   }

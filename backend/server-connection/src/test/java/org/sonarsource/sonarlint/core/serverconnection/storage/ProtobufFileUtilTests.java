@@ -20,8 +20,10 @@
 package org.sonarsource.sonarlint.core.serverconnection.storage;
 
 import com.google.protobuf.Parser;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.serverconnection.proto.Sonarlint;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,6 +39,16 @@ class ProtobufFileUtilTests {
     var p = Paths.get("invalid_non_existing_file");
     var thrown = assertThrows(StorageException.class, () -> ProtobufFileUtil.readFile(p, SOME_PARSER));
     assertThat(thrown).hasMessageStartingWith("Failed to read file");
+  }
+
+  @Test
+  void writes_a_file_that_can_be_read_back(@TempDir Path directory) {
+    var file = directory.resolve("server_info.pb");
+    var written = Sonarlint.ServerInfo.newBuilder().setVersion("2025.1").putGlobalSettings("sonar.multi-quality-mode.enabled", "true").build();
+
+    ProtobufFileUtil.writeToFile(written, file);
+
+    assertThat(ProtobufFileUtil.readFile(file, Sonarlint.ServerInfo.parser())).isEqualTo(written);
   }
 
   @Test
