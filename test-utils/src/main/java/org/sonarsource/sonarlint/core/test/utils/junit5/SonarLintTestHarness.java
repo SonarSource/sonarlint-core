@@ -68,12 +68,14 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
   @Override
   public void beforeAll(ExtensionContext context) {
     isStatic = true;
+    installOndemandGuard();
   }
 
   @Override
   public void afterAll(ExtensionContext context) {
     if (isStatic) {
       shutdownAll();
+      restoreOndemandGuard();
     }
   }
 
@@ -105,10 +107,8 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
 
   @Override
   public void beforeEach(ExtensionContext context) {
-    previousOndemandUrl = System.getProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
-    if (previousOndemandUrl == null) {
-      System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, BLOCKED_ONDEMAND_URL);
-      blockedOndemandUrl = true;
+    if (!isStatic) {
+      installOndemandGuard();
     }
   }
 
@@ -116,15 +116,35 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
   public void afterEach(ExtensionContext context) {
     if (!isStatic) {
       shutdownAll();
+      restoreOndemandGuard();
     }
+  }
+
+  /**
+   * A static harness lives for the whole class, and a fake binaries server keeps its URL until that harness shuts down.
+   * Restoring the guard after every test clears that URL and lets the next test hit the public binaries host.
+   */
+  private void installOndemandGuard() {
     if (blockedOndemandUrl) {
-      if (previousOndemandUrl == null) {
-        System.clearProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
-      } else {
-        System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, previousOndemandUrl);
-      }
-      blockedOndemandUrl = false;
+      return;
     }
+    previousOndemandUrl = System.getProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
+    if (previousOndemandUrl == null) {
+      System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, BLOCKED_ONDEMAND_URL);
+      blockedOndemandUrl = true;
+    }
+  }
+
+  private void restoreOndemandGuard() {
+    if (!blockedOndemandUrl) {
+      return;
+    }
+    if (previousOndemandUrl == null) {
+      System.clearProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
+    } else {
+      System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, previousOndemandUrl);
+    }
+    blockedOndemandUrl = false;
   }
 
   private void shutdownAll() {
