@@ -143,6 +143,20 @@ class LanguageEnablementServiceTest {
   }
 
   @Test
+  void does_not_suggest_languages_when_every_standalone_language_is_enabled() {
+    var params = mock(InitializeParams.class);
+    when(params.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(Language.JAVA));
+    when(params.getExtraSupportedLanguagesInConnectedMode()).thenReturn(Set.of(Language.C));
+    when(params.getStandaloneEnabledLanguages()).thenReturn(Set.of(Language.JAVA));
+    var client = mock(SonarLintRpcClient.class);
+    var service = new LanguageEnablementService(new LanguageSupportRepository(params), unboundConfiguration(), mock(ApplicationEventPublisher.class), client);
+
+    service.onFileSystemInitialized(new FileSystemInitializedEvent("scope", List.of(file("src/Foo.java"), file("src/bar.py"))));
+
+    verify(client, never()).suggestEnablingLanguages(org.mockito.ArgumentMatchers.any());
+  }
+
+  @Test
   void does_not_suggest_languages_for_a_bound_scope() {
     var params = mock(InitializeParams.class);
     when(params.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(Language.JAVA));
@@ -153,6 +167,7 @@ class LanguageEnablementServiceTest {
     var client = mock(SonarLintRpcClient.class);
     var service = new LanguageEnablementService(new LanguageSupportRepository(params), configuration, mock(ApplicationEventPublisher.class), client);
 
+    service.onFileSystemInitialized(new FileSystemInitializedEvent("bound", List.of(file("src/Foo.java"))));
     service.onFileOpened(new FileOpenedEvent("bound", Path.of("src/Foo.java").toUri()));
 
     verify(client, never()).suggestEnablingLanguages(org.mockito.ArgumentMatchers.any());

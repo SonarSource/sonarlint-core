@@ -102,6 +102,9 @@ public class LanguageEnablementService {
 
   @EventListener
   public void onFileSystemInitialized(FileSystemInitializedEvent event) {
+    if (!maySuggest(event.configurationScopeId())) {
+      return;
+    }
     var fileNames = event.files().stream()
       .map(ClientFile::getClientRelativePath)
       .map(path -> path.getFileName() == null ? path.toString() : path.getFileName().toString())
@@ -111,11 +114,27 @@ public class LanguageEnablementService {
 
   @EventListener
   public void onFileOpened(FileOpenedEvent event) {
+    if (!maySuggest(event.configurationScopeId())) {
+      return;
+    }
     var path = event.fileUri().getPath();
     if (path == null) {
       return;
     }
     suggest(event.configurationScopeId(), SuffixLanguageDetection.detect(Set.of(SuffixLanguageDetection.fileName(path))), LanguageEnablementTrigger.FILE_OPENED);
+  }
+
+  /**
+   * Bound scopes and a selection that already includes every standalone language cannot produce a suggestion.
+   * Checking that first avoids reading every project file.
+   */
+  private boolean maySuggest(String configurationScopeId) {
+    if (configurationRepository.getEffectiveBinding(configurationScopeId).isPresent()) {
+      return false;
+    }
+    var enabled = languageSupportRepository.getEnabledLanguagesInStandaloneMode();
+    return languageSupportRepository.getSupportedLanguagesInStandaloneMode().stream()
+      .anyMatch(language -> !enabled.contains(language) && !languageSupportRepository.isSupportedOnlyInConnectedMode(language));
   }
 
   private void suggest(String configurationScopeId, Collection<SonarLanguage> detected, LanguageEnablementTrigger trigger) {
