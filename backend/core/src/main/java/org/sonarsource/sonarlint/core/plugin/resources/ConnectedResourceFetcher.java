@@ -26,13 +26,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.io.FileUtils;
 import org.sonar.api.scanner.ResourceFetcher;
-import org.sonar.api.utils.ZipUtils;
 import org.sonarsource.sonarlint.core.SonarQubeClientManager;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
 import org.sonarsource.sonarlint.core.serverapi.ServerApi;
@@ -40,7 +38,6 @@ import org.sonarsource.sonarlint.core.serverapi.plugins.SonarCloudCdnPlugins;
 import org.sonarsource.sonarlint.core.serverapi.plugins.StaticResource;
 import org.sonarsource.sonarlint.core.serverconnection.StoredPlugin;
 import org.sonarsource.sonarlint.core.serverconnection.storage.StaticResourceStorage;
-import org.sonarsource.sonarlint.core.serverconnection.storage.TarGzUtils;
 
 /**
  * Returns a connected-mode static resource from {@code resources/{sha256}/{filename}}.
@@ -49,9 +46,7 @@ import org.sonarsource.sonarlint.core.serverconnection.storage.TarGzUtils;
 public class ConnectedResourceFetcher implements ResourceFetcher {
 
   private static final Duration STALE_EXTRACTING_AGE = Duration.ofHours(1);
-  private static final String EXTRACTING_PREFIX = ".extracting-";
-  private static final String DOWNLOAD_TEMPORARY_PREFIX = ".download-";
-  private static final String DOWNLOAD_TEMPORARY_SUFFIX = ".tmp";
+  static final String EXTRACTING_PREFIX = ".extracting-";
 
   private final String connectionId;
   private final Map<String, StoredPlugin> plugins;
@@ -92,12 +87,7 @@ public class ConnectedResourceFetcher implements ResourceFetcher {
 
   @Override
   public Path fetchAndExtract(String pluginKey, String resourcePath) {
-    var normalized = resourcePath.toLowerCase(Locale.ROOT);
-    var zip = normalized.endsWith(".zip");
-    var tarGz = normalized.endsWith(".tar.gz");
-    if (!zip && !tarGz) {
-      throw new IllegalArgumentException("Cannot extract '" + resourcePath + "' for plugin '" + pluginKey + "' because only zip and tar.gz resources are supported");
-    }
+    ResourceArchives.requireExtractable(pluginKey, resourcePath);
     var resource = requireResource(requirePlugin(pluginKey), pluginKey, resourcePath);
     var destination = storage.extractionDirectory(resource.hash());
     deleteStaleExtractingDirectories(destination);
@@ -109,11 +99,7 @@ public class ConnectedResourceFetcher implements ResourceFetcher {
     var extracting = destination.resolveSibling(EXTRACTING_PREFIX + UUID.randomUUID());
     try {
       Files.createDirectories(extracting);
-      if (zip) {
-        ZipUtils.unzip(archive.toFile(), extracting.toFile());
-      } else {
-        TarGzUtils.extractTarGz(archive, extracting);
-      }
+      ResourceArchives.extract(resourcePath, archive, extracting);
       Files.writeString(extracting.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), "");
       if (Files.isRegularFile(complete) || keepNewlyCompletedExtraction(destination)) {
         deleteRecursivelyQuietly(extracting);
@@ -295,10 +281,10 @@ public class ConnectedResourceFetcher implements ResourceFetcher {
    * Requiring the digits avoids deleting a real resource that merely starts with that prefix.
    */
   private static boolean isDownloadTemporary(String name) {
-    if (!name.startsWith(DOWNLOAD_TEMPORARY_PREFIX) || !name.endsWith(DOWNLOAD_TEMPORARY_SUFFIX)) {
+    if (!name.startsWith(StaticResourceStorage.DOWNLOAD_TEMPORARY_PREFIX) || !name.endsWith(StaticResourceStorage.DOWNLOAD_TEMPORARY_SUFFIX)) {
       return false;
     }
-    var random = name.substring(DOWNLOAD_TEMPORARY_PREFIX.length(), name.length() - DOWNLOAD_TEMPORARY_SUFFIX.length());
+    var random = name.substring(StaticResourceStorage.DOWNLOAD_TEMPORARY_PREFIX.length(), name.length() - StaticResourceStorage.DOWNLOAD_TEMPORARY_SUFFIX.length());
     return !random.isEmpty() && random.chars().allMatch(Character::isDigit);
   }
 

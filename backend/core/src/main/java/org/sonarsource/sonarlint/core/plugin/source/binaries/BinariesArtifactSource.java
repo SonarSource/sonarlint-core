@@ -86,7 +86,7 @@ public class BinariesArtifactSource implements ArtifactSource {
   BinariesArtifactSource(UserPaths userPaths, HttpClientProvider httpClientProvider,
     ApplicationEventPublisher eventPublisher, @Qualifier("pluginDownloadExecutor") ExecutorService downloadExecutor,
     BinariesSignatureVerifier signatureVerifier, BinariesLocalCacheManager binariesLocalCacheManager) {
-    this.cacheBaseDirectory = userPaths.getStorageRoot().resolve(CACHE_SUBDIR);
+    this.cacheBaseDirectory = cacheDirectory(userPaths.getStorageRoot());
     this.httpClientProvider = httpClientProvider;
     this.signatureVerifier = signatureVerifier;
     this.cacheManager = binariesLocalCacheManager;
@@ -276,7 +276,7 @@ public class BinariesArtifactSource implements ArtifactSource {
   }
 
   private void downloadArtifact(BinariesArtifact artifact, Path destination) throws IOException {
-    var url = String.format(artifact.urlPattern(), artifact.version());
+    var url = artifact.downloadUrl();
     var httpClient = httpClientProvider.getHttpClientWithoutAuth();
     LOG.info("Downloading {} plugin version {} from {}", artifact.artifactKey(), artifact.version(), url);
     try (var response = httpClient.get(url)) {
@@ -287,6 +287,21 @@ public class BinariesArtifactSource implements ArtifactSource {
         FileUtils.copyInputStreamToFile(inputStream, destination.toFile());
       }
     }
+  }
+
+  /**
+   * Root of the on-demand plugin cache. Each plugin version lives in {@code <root>/<artifactKey>/<version>}, and
+   * versions other than the catalog one are deleted when the plugin is resolved.
+   */
+  public static Path cacheDirectory(Path storageRoot) {
+    return storageRoot.resolve(CACHE_SUBDIR);
+  }
+
+  /**
+   * Directory that holds one version of an on-demand plugin. It is deleted along with that version.
+   */
+  public static Path versionDirectory(Path storageRoot, String artifactKey, String version) {
+    return cacheDirectory(storageRoot).resolve(artifactKey).resolve(version);
   }
 
   private Path buildArtifactLocalPath(BinariesArtifact artifact) {

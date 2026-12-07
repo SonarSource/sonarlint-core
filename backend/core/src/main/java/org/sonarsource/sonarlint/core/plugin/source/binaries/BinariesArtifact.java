@@ -80,6 +80,17 @@ public enum BinariesArtifact {
     return base + urlPattern;
   }
 
+  /**
+   * Download URL with the catalog version filled into every {@code %s} of {@link #urlPattern()}.
+   */
+  public String downloadUrl() {
+    return formatUrl(urlPattern(), version());
+  }
+
+  static String formatUrl(String pattern, String version) {
+    return String.format(pattern, version, version);
+  }
+
   public String artifactKey() {
     return artifact.getKey();
   }

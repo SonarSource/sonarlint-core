@@ -30,7 +30,7 @@ import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
@@ -40,9 +40,11 @@ import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.sonarsource.sonarlint.core.UserPaths;
 import org.sonarsource.sonarlint.core.http.HttpClient;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.plugin.resources.StandaloneResourceFetcher.CatalogEntry;
+import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifactSource;
 import org.sonarsource.sonarlint.core.serverconnection.storage.StaticResourceStorage;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,8 +54,8 @@ import static org.mockito.Mockito.when;
 
 class StandaloneResourceFetcherTests {
 
-  private static final String TEXT_URL_PATTERN =
-    "https://binaries.sonarsource.com/Distribution/sonar-text-plugin/sonar-text-plugin-%s/plugin/sonar-text-plugin-%s.jar";
+  private static final String TEXT_JAR_URL =
+    "https://binaries.sonarsource.com/Distribution/sonar-text-plugin/sonar-text-plugin-2.56.0.14025/plugin/sonar-text-plugin-2.56.0.14025.jar";
   private static final String TEXT_VERSION = "2.56.0.14025";
   private static final String TEXT_RESOURCE_URL =
     "https://binaries.sonarsource.com/Distribution/sonar-text-plugin/sonar-text-plugin-2.56.0.14025/resources/some/nested/file.txt";
@@ -111,22 +113,31 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void failed_download_keeps_the_previous_file() throws IOException {
-    var stored = textFetcher(url -> "previous".getBytes(StandardCharsets.UTF_8));
-    var path = stored.fetch("text", "some/nested/file.txt");
-    var failing = textFetcher(url -> {
-      throw new IllegalStateException("Failed to download static resource: HTTP 500");
+  void fetch_encodes_spaces_in_the_resource_path() {
+    var calls = new ArrayList<String>();
+    var fetcher = textFetcher(url -> {
+      calls.add(url);
+      return "hello".getBytes(StandardCharsets.UTF_8);
     });
 
-    assertThatThrownBy(() -> failing.downloadTo(path, TEXT_RESOURCE_URL))
-      .isInstanceOf(IllegalStateException.class)
-      .hasMessage("Failed to download static resource: HTTP 500");
+    fetcher.fetch("text", "some/my file.txt");
 
-    assertThat(path).hasContent("previous");
-    assertThat(failing.fetch("text", "some/nested/file.txt")).isEqualTo(path);
-    try (var children = Files.list(path.getParent())) {
-      assertThat(children).containsExactly(path);
-    }
+    assertThat(calls).containsExactly(
+      "https://binaries.sonarsource.com/Distribution/sonar-text-plugin/sonar-text-plugin-2.56.0.14025/resources/some/my%20file.txt");
+  }
+
+  @Test
+  void fetch_keeps_each_plugin_version_apart() {
+    var current = versionFetcher(TEXT_VERSION, url -> "current".getBytes(StandardCharsets.UTF_8));
+    var next = versionFetcher("2.57.0.14026", url -> "next".getBytes(StandardCharsets.UTF_8));
+
+    var currentFile = current.fetch("text", "some/nested/file.txt");
+    var nextFile = next.fetch("text", "some/nested/file.txt");
+
+    assertThat(currentFile).isEqualTo(cached("some/nested/file.txt")).hasContent("current");
+    assertThat(nextFile)
+      .isEqualTo(BinariesArtifactSource.versionDirectory(storage, "text", "2.57.0.14026").resolve("resources/some/nested/file.txt"))
+      .hasContent("next");
   }
 
   @Test
@@ -139,14 +150,14 @@ class StandaloneResourceFetcherTests {
     var provider = mock(HttpClientProvider.class);
     when(provider.getHttpClientWithoutAuth()).thenReturn(client);
 
-    var path = textFetcher(url -> StandaloneResourceFetcher.download(provider, url)).fetch("text", "some/nested/file.txt");
+    var path = textFetcherDownloadingWith((url, target) -> StandaloneResourceFetcher.download(provider, url, target)).fetch("text", "some/nested/file.txt");
 
     assertThat(path).hasContent("plugin");
   }
 
   @Test
   void fetch_fails_for_a_plugin_published_as_a_flat_jar() {
-    var fetcher = new StandaloneResourceFetcher(storage, mock(HttpClientProvider.class));
+    var fetcher = catalogFetcher();
 
     assertThatThrownBy(() -> fetcher.fetch("cpp", "some/nested/file.txt"))
       .isInstanceOf(IllegalStateException.class)
@@ -154,7 +165,7 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void fetch_fails_when_the_download_is_not_successful() {
+  void fetch_fails_when_the_download_is_not_successful() throws IOException {
     var response = mock(HttpClient.Response.class);
     when(response.isSuccessful()).thenReturn(false);
     when(response.code()).thenReturn(404);
@@ -163,16 +174,17 @@ class StandaloneResourceFetcherTests {
     var provider = mock(HttpClientProvider.class);
     when(provider.getHttpClientWithoutAuth()).thenReturn(client);
 
-    var fetcher = textFetcher(url -> StandaloneResourceFetcher.download(provider, url));
+    var fetcher = textFetcherDownloadingWith((url, target) -> StandaloneResourceFetcher.download(provider, url, target));
 
     assertThatThrownBy(() -> fetcher.fetch("text", "some/nested/file.txt"))
       .isInstanceOf(IllegalStateException.class)
       .hasMessage("Failed to download static resource: HTTP 404");
+    assertThat(regularFiles(storage)).isEmpty();
   }
 
   @Test
   void fetch_fails_when_the_plugin_is_not_in_the_catalog() {
-    var fetcher = new StandaloneResourceFetcher(storage, mock(HttpClientProvider.class));
+    var fetcher = catalogFetcher();
 
     assertThatThrownBy(() -> fetcher.fetch("javascript", "some/nested/file.txt"))
       .isInstanceOf(IllegalStateException.class)
@@ -267,7 +279,7 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void fetch_and_extract_fails_when_the_archive_cannot_be_unpacked() {
+  void fetch_and_extract_fails_when_the_archive_cannot_be_unpacked() throws IOException {
     var fetcher = textFetcher(url -> "not-a-zip".getBytes(StandardCharsets.UTF_8));
 
     assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/native.zip"))
@@ -276,6 +288,7 @@ class StandaloneResourceFetcherTests {
 
     assertThat(cached("some/nested/native.zip")).doesNotExist();
     assertThat(cached("some/nested/native.zip.extracted")).doesNotExist();
+    assertThat(regularFiles(storage)).isEmpty();
   }
 
   @Test
@@ -293,32 +306,47 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void fetch_and_extract_keeps_a_readable_archive_when_extraction_fails() {
+  void fetch_and_extract_does_not_cache_a_download_that_fails_to_extract() {
     var fetcher = textFetcher(url -> zip("../outside.txt", "escape"));
 
     assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/native.zip"))
       .isInstanceOf(IllegalStateException.class)
       .hasMessageContaining("outside the target directory");
 
-    assertThat(cached("some/nested/native.zip")).isRegularFile();
+    assertThat(cached("some/nested/native.zip")).doesNotExist();
     assertThat(cached("some/nested/native.zip.extracted")).doesNotExist();
   }
 
   @Test
-  void archive_is_readable_only_when_every_entry_can_be_read() throws IOException {
-    var zip = Files.write(storage.resolve("good.zip"), zip("hello.txt", "hello"));
-    var tarGz = Files.write(storage.resolve("good.tar.gz"), tarGz("hello.txt", "hello"));
-    var zipBytes = zip("hello.txt", "hello");
-    var truncatedZip = Files.write(storage.resolve("truncated.zip"), Arrays.copyOf(zipBytes, zipBytes.length / 2));
-    var tarGzBytes = tarGz("hello.txt", "hello");
-    var truncatedTarGz = Files.write(storage.resolve("truncated.tar.gz"), Arrays.copyOf(tarGzBytes, tarGzBytes.length / 2));
-    var html = Files.writeString(storage.resolve("page.tar.gz"), "<html>proxy error</html>");
+  void fetch_and_extract_reuses_an_archive_cached_by_fetch() {
+    var calls = new AtomicInteger();
+    var fetcher = textFetcher(url -> {
+      calls.incrementAndGet();
+      return zip("hello.txt", "hello");
+    });
+    fetcher.fetch("text", "some/nested/native.zip");
 
-    assertThat(StandaloneResourceFetcher.isReadable("good.zip", zip)).isTrue();
-    assertThat(StandaloneResourceFetcher.isReadable("good.tar.gz", tarGz)).isTrue();
-    assertThat(StandaloneResourceFetcher.isReadable("truncated.zip", truncatedZip)).isFalse();
-    assertThat(StandaloneResourceFetcher.isReadable("truncated.tar.gz", truncatedTarGz)).isFalse();
-    assertThat(StandaloneResourceFetcher.isReadable("page.tar.gz", html)).isFalse();
+    var extracted = fetcher.fetchAndExtract("text", "some/nested/native.zip");
+
+    assertThat(calls).hasValue(1);
+    assertThat(extracted.resolve("hello.txt")).hasContent("hello");
+  }
+
+  @Test
+  void fetch_and_extract_downloads_again_when_the_cached_archive_cannot_be_unpacked() {
+    var calls = new AtomicInteger();
+    var fetcher = textFetcher(url -> calls.incrementAndGet() == 1 ? "not-a-zip".getBytes(StandardCharsets.UTF_8) : zip("hello.txt", "hello"));
+    fetcher.fetch("text", "some/nested/native.zip");
+
+    assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/native.zip"))
+      .isInstanceOf(UncheckedIOException.class)
+      .hasMessage("Cannot extract 'some/nested/native.zip' for plugin 'text'");
+    assertThat(cached("some/nested/native.zip")).doesNotExist();
+
+    var extracted = fetcher.fetchAndExtract("text", "some/nested/native.zip");
+
+    assertThat(calls).hasValue(2);
+    assertThat(extracted.resolve("hello.txt")).hasContent("hello");
   }
 
   @Test
@@ -429,14 +457,54 @@ class StandaloneResourceFetcherTests {
       .hasMessage("Cannot extract 'some/nested/file.txt' for plugin 'text' because only zip and tar.gz resources are supported");
   }
 
-  private StandaloneResourceFetcher textFetcher(StandaloneResourceFetcher.Downloader downloader) {
+  private StandaloneResourceFetcher textFetcher(BodyDownloader downloader) {
+    return versionFetcher(TEXT_VERSION, downloader);
+  }
+
+  private StandaloneResourceFetcher versionFetcher(String version, BodyDownloader downloader) {
+    return fetcher(version, (url, target) -> write(target, downloader.download(url)));
+  }
+
+  private StandaloneResourceFetcher textFetcherDownloadingWith(StandaloneResourceFetcher.Downloader downloader) {
+    return fetcher(TEXT_VERSION, downloader);
+  }
+
+  private StandaloneResourceFetcher fetcher(String version, StandaloneResourceFetcher.Downloader downloader) {
+    var jarUrl = TEXT_JAR_URL.replace(TEXT_VERSION, version);
     return new StandaloneResourceFetcher(storage, downloader, key -> "text".equals(key)
-      ? Optional.of(new CatalogEntry(TEXT_VERSION, TEXT_URL_PATTERN))
+      ? Optional.of(new CatalogEntry(version, jarUrl))
       : Optional.empty());
   }
 
+  private StandaloneResourceFetcher catalogFetcher() {
+    var userPaths = mock(UserPaths.class);
+    when(userPaths.getStorageRoot()).thenReturn(storage);
+    return new StandaloneResourceFetcher(userPaths, mock(HttpClientProvider.class));
+  }
+
   private Path cached(String resourcePath) {
-    return storage.resolve(StandaloneResourceFetcher.ON_DEMAND_PLUGINS).resolve("text").resolve(TEXT_VERSION).resolve("resources").resolve(resourcePath);
+    return BinariesArtifactSource.versionDirectory(storage, "text", TEXT_VERSION).resolve("resources").resolve(resourcePath);
+  }
+
+  private static Path write(Path target, byte[] content) throws IOException {
+    Files.createDirectories(target.getParent());
+    var temporary = StaticResourceStorage.createDownloadTemporary(target.getParent());
+    Files.write(temporary, content);
+    return temporary;
+  }
+
+  private static List<Path> regularFiles(Path root) throws IOException {
+    if (!Files.exists(root)) {
+      return List.of();
+    }
+    try (var walk = Files.walk(root)) {
+      return walk.filter(Files::isRegularFile).toList();
+    }
+  }
+
+  @FunctionalInterface
+  private interface BodyDownloader {
+    byte[] download(String url);
   }
 
   private static byte[] zip(String name, String content) {
