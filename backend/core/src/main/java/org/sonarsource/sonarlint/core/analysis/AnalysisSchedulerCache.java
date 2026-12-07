@@ -189,7 +189,9 @@ public class AnalysisSchedulerCache {
     if (scheduler != null) {
       scheduler.reset(() -> toSchedulerResetConfiguration(pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches(), null));
     } else {
-      pluginLifecycleService.unloadEmbeddedPluginsAndEvictCaches();
+      // Global settings can change the selection before any analysis scheduler exists.
+      // Reloading publishes the standalone statuses; unloading alone leaves that view unchanged.
+      pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches();
     }
   }
 
