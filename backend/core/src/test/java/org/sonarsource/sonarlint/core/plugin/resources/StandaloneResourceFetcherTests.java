@@ -57,7 +57,7 @@ class StandaloneResourceFetcherTests {
   Path work;
 
   @Test
-  void fetch_downloads_from_the_resources_directory_of_the_exploded_zip() throws IOException {
+  void fetch_downloads_from_the_resources_directory_of_the_exploded_zip() {
     var calls = new ArrayList<String>();
     var fetcher = textFetcher((url, target) -> {
       calls.add(url);
@@ -75,7 +75,7 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void fetch_encodes_spaces_in_the_resource_path() throws IOException {
+  void fetch_encodes_spaces_in_the_resource_path() {
     var calls = new ArrayList<String>();
     var fetcher = textFetcher((url, target) -> {
       calls.add(url);
@@ -149,7 +149,7 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void fetch_and_extract_unpacks_a_zip() throws IOException {
+  void fetch_and_extract_unpacks_a_zip() {
     var fetcher = textFetcher((url, target) -> write(target, zip("hello.txt", "hello")));
 
     var extracted = fetcher.fetchAndExtract("text", "some/nested/native.zip");
@@ -184,16 +184,31 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void fetch_and_extract_keeps_each_plugin_version_apart() throws IOException {
+  void fetch_removes_resources_from_other_plugin_versions() throws IOException {
     var current = versionFetcher(TEXT_VERSION, (url, target) -> write(target, zip("hello.txt", "current")));
     var next = versionFetcher("2.57.0.14026", (url, target) -> write(target, zip("hello.txt", "next")));
 
     var currentExtraction = current.fetchAndExtract("text", "some/nested/native.zip");
     var nextExtraction = next.fetchAndExtract("text", "some/nested/native.zip");
 
-    assertThat(currentExtraction).isNotEqualTo(nextExtraction);
-    assertThat(currentExtraction.resolve("hello.txt")).hasContent("current");
+    assertThat(currentExtraction).doesNotExist();
     assertThat(nextExtraction.resolve("hello.txt")).hasContent("next");
+    try (var versions = Files.list(work.resolve("standalone-resources").resolve("text"))) {
+      assertThat(versions.map(path -> path.getFileName().toString())).containsExactly("2.57.0.14026");
+    }
+  }
+
+  @Test
+  void fetch_keeps_other_versions_when_the_download_fails() {
+    var current = versionFetcher(TEXT_VERSION, (url, target) -> write(target, "current".getBytes(StandardCharsets.UTF_8)));
+    var stored = current.fetch("text", "some/nested/file.txt");
+    var next = versionFetcher("2.57.0.14026", (url, target) -> {
+      throw new IllegalStateException("Failed to download static resource: HTTP 404");
+    });
+
+    assertThatThrownBy(() -> next.fetch("text", "some/nested/file.txt"))
+      .isInstanceOf(IllegalStateException.class);
+    assertThat(stored).hasContent("current");
   }
 
   @Test

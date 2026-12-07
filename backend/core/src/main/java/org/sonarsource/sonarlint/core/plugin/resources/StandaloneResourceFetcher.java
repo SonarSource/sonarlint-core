@@ -77,7 +77,10 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   @Override
   public Path fetch(String pluginKey, String resourcePath) {
     var entry = requireEntry(pluginKey, resourcePath);
-    return downloadTo(resourceFile(pluginKey, entry.version(), resourcePath), resourceUrl(entry.downloadUrl(), resourcePath));
+    var versionDirectory = versionDirectory(pluginKey, entry.version());
+    var stored = downloadTo(resourceFile(versionDirectory, resourcePath), resourceUrl(entry.downloadUrl(), resourcePath));
+    deleteOtherVersions(versionDirectory);
+    return stored;
   }
 
   @Override
@@ -160,18 +163,19 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   }
 
   private static Path writeBody(String url, Path target, HttpClient.Response response) {
-    Path temporary = null;
     try {
       Files.createDirectories(target.getParent());
-      temporary = Files.createTempFile(target.getParent(), ".download-", ".tmp");
-      try (var body = response.bodyAsStream()) {
-        Files.copy(body, temporary, StandardCopyOption.REPLACE_EXISTING);
-      }
-      return temporary;
-    } catch (IOException e) {
-      if (temporary != null) {
+      var temporary = Files.createTempFile(target.getParent(), ".download-", ".tmp");
+      try {
+        try (var body = response.bodyAsStream()) {
+          Files.copy(body, temporary, StandardCopyOption.REPLACE_EXISTING);
+        }
+        return temporary;
+      } catch (IOException e) {
         FileUtils.deleteQuietly(temporary.toFile());
+        throw new UncheckedIOException("Failed to download static resource from " + url, e);
       }
+    } catch (IOException e) {
       throw new UncheckedIOException("Failed to download static resource from " + url, e);
     }
   }
@@ -192,13 +196,35 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     }
   }
 
-  private Path resourceFile(String pluginKey, String version, String resourcePath) {
-    var root = workDir.resolve(STANDALONE_RESOURCES).resolve(pluginKey).resolve(version).normalize();
-    var file = root.resolve(resourcePath).normalize();
-    if (!file.startsWith(root)) {
+  private Path versionDirectory(String pluginKey, String version) {
+    return workDir.resolve(STANDALONE_RESOURCES).resolve(pluginKey).resolve(version).normalize();
+  }
+
+  private static Path resourceFile(Path versionDirectory, String resourcePath) {
+    var file = versionDirectory.resolve(resourcePath).normalize();
+    if (!file.startsWith(versionDirectory)) {
       throw new IllegalArgumentException("Invalid static resource path: " + resourcePath);
     }
     return file;
+  }
+
+  /**
+   * A plugin upgrade leaves the previous version's downloads and extractions behind. Remove those sibling directories
+   * once the current version is stored. A failed cleanup must not fail the download.
+   */
+  private static void deleteOtherVersions(Path versionDirectory) {
+    var pluginDirectory = versionDirectory.getParent();
+    if (pluginDirectory == null) {
+      return;
+    }
+    var currentVersion = versionDirectory.getFileName();
+    try (var children = Files.list(pluginDirectory)) {
+      for (var child : children.filter(path -> !currentVersion.equals(path.getFileName())).toList()) {
+        FileUtils.deleteQuietly(child.toFile());
+      }
+    } catch (IOException | UncheckedIOException ignored) {
+      // The next fetch tries again.
+    }
   }
 
   private static void moveAtomically(Path source, Path target) throws IOException {
