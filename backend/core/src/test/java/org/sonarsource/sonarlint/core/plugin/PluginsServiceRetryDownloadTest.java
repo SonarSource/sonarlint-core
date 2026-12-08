@@ -51,9 +51,11 @@ import org.sonarsource.sonarlint.core.sync.PluginsSynchronizedEvent;
 import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -85,7 +87,7 @@ class PluginsServiceRetryDownloadTest {
     when(initializeParams.getBackendCapabilities()).thenReturn(Set.of());
     underTest = new PluginsService(pluginsRepository, mock(SkippedPluginsRepository.class), mock(StorageService.class), initializeParams,
       mock(ConnectionConfigurationRepository.class), mock(NodeJsService.class), eventPublisher, mock(StandaloneArtifactsLoadingStrategy.class),
-      mock(ConnectedArtifactsLoadingStrategyFactory.class), binariesArtifactSource, languageSupportRepository, directExecutor());
+      mock(ConnectedArtifactsLoadingStrategyFactory.class), binariesArtifactSource, languageSupportRepository, blockingExecutor());
   }
 
   @Test
@@ -161,8 +163,40 @@ class PluginsServiceRetryDownloadTest {
   }
 
   @Test
+  void should_start_the_download_and_rethrow_when_publishing_the_statuses_fails() {
+    var publicationFailure = new IllegalStateException("status listener failed");
+    doThrow(publicationFailure).when(eventPublisher).publishEvent(any(PluginStatusesChangedEvent.class));
+    var standalone = loadStandalone(failedOnDemand());
+
+    var thrown = assertThrows(IllegalStateException.class, () -> underTest.retryDownload(null, SonarLanguage.CPP));
+
+    assertThat(thrown).isSameAs(publicationFailure);
+    assertThat(downloadStarts).isEqualTo(1);
+    assertThat(cachedState(standalone)).isEqualTo(ArtifactState.DOWNLOADING);
+    download.complete(null);
+    assertThat(synchronizedConnections()).containsExactly((String) null);
+  }
+
+  @Test
+  void should_put_the_failure_back_when_publishing_fails_and_the_download_cannot_start() {
+    var publicationFailure = new IllegalStateException("status listener failed");
+    doThrow(publicationFailure).doNothing().when(eventPublisher).publishEvent(any(PluginStatusesChangedEvent.class));
+    when(binariesArtifactSource.planDownload(CPP)).thenReturn(Optional.of(new PendingDownload(CPP, PluginsServiceRetryDownloadTest::failToStart)));
+    var standalone = loadStandalone(failedOnDemand());
+
+    var thrown = assertThrows(IllegalStateException.class, () -> underTest.retryDownload(null, SonarLanguage.CPP));
+
+    assertThat(thrown).isSameAs(publicationFailure);
+    assertThat(cachedState(standalone)).isEqualTo(ArtifactState.FAILED);
+    when(binariesArtifactSource.planDownload(CPP)).thenReturn(Optional.of(new PendingDownload(CPP, this::startDownload)));
+    underTest.retryDownload(null, SonarLanguage.CPP);
+    assertThat(downloadStarts).isEqualTo(1);
+    assertThat(cachedState(standalone)).isEqualTo(ArtifactState.DOWNLOADING);
+  }
+
+  @Test
   void should_retry_a_download_whose_failure_is_only_known_to_its_batch() {
-    var failedBatch = new DownloadBatch(List.of(new PendingDownload(CPP, () -> CompletableFuture.failedFuture(new IOException("failed")))), Runnable::run);
+    var failedBatch = new DownloadBatch(List.of(new PendingDownload(CPP, () -> CompletableFuture.failedFuture(new IOException("failed")))), blockingExecutor());
     failedBatch.start(() -> {
     });
     var standalone = new PluginsConfiguration(new ArtifactsLoadingResult(Map.of(CPP, ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND))), mock(LoadedPlugins.class),
@@ -264,10 +298,16 @@ class PluginsServiceRetryDownloadTest {
     return event.pluginStatuses().stream().filter(status -> status.language() == SonarLanguage.CPP).findFirst().orElseThrow().state();
   }
 
-  private static ExecutorService directExecutor() {
+  /**
+   * Runs each task to completion before returning, on another thread: the download callback clears the log target of
+   * the thread it runs on, and the test thread must keep the one set by the log tester.
+   */
+  private static ExecutorService blockingExecutor() {
     var executor = mock(ExecutorService.class);
     doAnswer(invocation -> {
-      invocation.getArgument(0, Runnable.class).run();
+      var thread = new Thread(invocation.getArgument(0, Runnable.class));
+      thread.start();
+      thread.join();
       return null;
     }).when(executor).execute(any());
     return executor;

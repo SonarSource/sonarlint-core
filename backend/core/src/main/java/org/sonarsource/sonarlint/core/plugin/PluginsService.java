@@ -193,13 +193,17 @@ public class PluginsService {
       loaded.config().downloads().clearFailure(pluginKey);
       loaded.config().artifactsResult().updateArtifact(pluginKey, artifact -> ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND));
     });
-    // Published before the download starts, so a fast completion is not followed by a stale Downloading status
-    publishStatuses(affected);
+    // Published before the download starts, so a fast completion is not followed by a stale Downloading status.
+    // A publication failure must not skip the start, or the artifacts would stay on Downloading and could not be retried.
+    var publicationFailure = publishStatuses(affected, null);
     var batch = new DownloadBatch(List.of(download.get()), pluginDownloadExecutor);
     batch.start(() -> affected.forEach(loaded -> publishPluginsSynchronized(loaded.connectionId())));
     if (batch.failureToStart() != null) {
       affected.forEach(loaded -> loaded.config().artifactsResult().updateArtifact(pluginKey, PluginsService::failedIfDownloading));
-      publishStatuses(affected);
+      publicationFailure = publishStatuses(affected, publicationFailure);
+    }
+    if (publicationFailure != null) {
+      throw publicationFailure;
     }
   }
 
@@ -217,9 +221,22 @@ public class PluginsService {
     return configurations;
   }
 
-  private void publishStatuses(List<LoadedConfiguration> configurations) {
-    configurations.forEach(loaded -> eventPublisher.publishEvent(
-      new PluginStatusesChangedEvent(loaded.connectionId(), getPluginStatuses(loaded.connectionId(), loaded.config()))));
+  /**
+   * @return the earlier failure, with a new one suppressed into it, or the new failure when there was none
+   */
+  @Nullable
+  private RuntimeException publishStatuses(List<LoadedConfiguration> configurations, @Nullable RuntimeException earlierFailure) {
+    try {
+      configurations.forEach(loaded -> eventPublisher.publishEvent(
+        new PluginStatusesChangedEvent(loaded.connectionId(), getPluginStatuses(loaded.connectionId(), loaded.config()))));
+      return earlierFailure;
+    } catch (RuntimeException error) {
+      if (earlierFailure == null) {
+        return error;
+      }
+      earlierFailure.addSuppressed(error);
+      return earlierFailure;
+    }
   }
 
   /**
