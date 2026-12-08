@@ -19,6 +19,7 @@
  */
 package mediumtest.hotspots;
 
+import com.github.tomakehurst.wiremock.client.WireMock;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,9 +30,13 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.sonarsource.sonarlint.core.commons.HotspotReviewStatus;
+import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.VulnerabilityProbability;
 import org.sonarsource.sonarlint.core.commons.api.TextRange;
 import org.sonarsource.sonarlint.core.commons.api.TextRangeWithHash;
@@ -45,6 +50,9 @@ import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
 import utils.TestPlugin;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
@@ -56,6 +64,7 @@ import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.Bac
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.SECURITY_HOTSPOTS;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.SERVER_SENT_EVENTS;
 import static org.sonarsource.sonarlint.core.rpc.protocol.common.Language.JAVA;
+import static org.sonarsource.sonarlint.core.test.utils.storage.ServerIssueFixtures.aServerIssue;
 import static org.sonarsource.sonarlint.core.test.utils.storage.ServerSecurityHotspotFixture.aServerHotspot;
 import static utils.AnalysisUtils.analyzeFileAndGetHotspots;
 
@@ -580,6 +589,66 @@ class HotspotEventsMediumTests {
         .extracting(ServerHotspot::getKey, ServerHotspot::getStatus)
         .containsExactly(tuple("knownKey", HotspotReviewStatus.SAFE)));
       await().untilAsserted(() -> assertThat(client.getLogMessages()).anyMatch(log -> log.contains("Cannot parse 'SecurityHotspotRaised' received event")));
+      await().untilAsserted(() -> assertThat(client.getLogMessages()).contains("Ignoring 'changed' event for unknown hotspot 'unknownKey' of project 'projectKey'"));
+      await().untilAsserted(() -> assertThat(client.getLogMessages()).contains("Ignoring 'closed' event for unknown hotspot 'unknownKey' of project 'projectKey'"));
+    }
+
+    // Documents that handling a hotspot event never depends on the hotspot API, which is going away on the server.
+    @ParameterizedTest(name = "hotspot event should be handled and not break the stream when api/hotspots/* answers HTTP {0}")
+    @ValueSource(ints = {404, 410})
+    @ExtendWith(SonarLintTestHarness.class)
+    void it_should_handle_hotspot_event_and_following_issue_event_when_hotspot_api_is_gone(int status, SonarLintTestHarness harness) {
+      var server = harness.newFakeSonarQubeServer("2025.1")
+        .withServerSentEventsEnabled()
+        .withProject("projectKey",
+          project -> project.withBranch("branchName"))
+        .start();
+      server.getMockServer().stubFor(WireMock.any(urlPathMatching("/api/hotspots/.*")).willReturn(aResponse().withStatus(status)));
+      var client = harness.newFakeClient().build();
+      var backend = harness.newBackend()
+        .withExtraEnabledLanguagesInConnectedMode(JAVA)
+        .withBackendCapability(SERVER_SENT_EVENTS)
+        .withSonarQubeConnection("connectionId", server,
+          storage -> storage.withProject("projectKey",
+            project -> project.withMainBranch("branchName", branch -> branch.withIssue(aServerIssue("issueKey").withType(RuleType.BUG)))))
+        .withBoundConfigScope("configScope", "connectionId", "projectKey")
+        .start(client);
+
+      server.pushEvent("""
+        event: SecurityHotspotRaised
+        data: {\
+          "status": "TO_REVIEW",\
+          "vulnerabilityProbability": "MEDIUM",\
+          "creationDate": 1685006550000,\
+          "mainLocation": {\
+            "filePath": "file/path",\
+            "message": "msg",\
+            "textRange": {"startLine": 12, "startLineOffset": 29, "endLine": 12, "endLineOffset": 36, "hash": "hash"}\
+          },\
+          "ruleKey": "java:S2245",\
+          "key": "hotspotKey",\
+          "projectKey": "projectKey",\
+          "branch": "branchName"\
+        }
+
+        """);
+      server.pushEvent("""
+        event: IssueChanged
+        data: {\
+          "projectKey": "projectKey",\
+          "issues": [{"issueKey": "issueKey", "branchName": "branchName"}],\
+          "resolved": true\
+        }
+
+        """);
+
+      await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> {
+        assertThat(readHotspots(backend, "connectionId", "projectKey", "branchName", "file/path"))
+          .extracting(ServerHotspot::getKey)
+          .containsExactly("hotspotKey");
+        assertThat(backend.getIssueStorageService().connection("connectionId").project("projectKey").findings().getIssue("issueKey").isResolved()).isTrue();
+      });
+      assertThat(server.getMockServer().findAll(anyRequestedFor(urlPathMatching("/api/hotspots/.*")))).isEmpty();
     }
   }
 

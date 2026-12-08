@@ -19,6 +19,7 @@
  */
 package mediumtest.websockets;
 
+import com.github.tomakehurst.wiremock.client.WireMock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -28,7 +29,10 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.sonarsource.sonarlint.core.commons.HotspotReviewStatus;
 import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.api.TextRangeWithHash;
@@ -46,6 +50,7 @@ import org.sonarsource.sonarlint.core.test.utils.SonarLintBackendFixture;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
+import org.sonarsource.sonarlint.core.test.utils.server.ServerFixture;
 import org.sonarsource.sonarlint.core.test.utils.server.websockets.WebSocketConnection;
 import org.sonarsource.sonarlint.core.test.utils.server.websockets.WebSocketServer;
 import org.sonarsource.sonarlint.core.websocket.WebSocketManager;
@@ -1511,6 +1516,46 @@ class WebSocketMediumTests {
       assertThat(issueStorage.getHotspot("unknownKey")).isNull();
       assertThat(issueStorage.getHotspot("malformedKey")).isNull();
       await().untilAsserted(() -> assertThat(client.getLogMessages()).anyMatch(log -> log.contains("Cannot parse 'SecurityHotspotRaised' received event")));
+      await().untilAsserted(() -> assertThat(client.getLogMessages()).contains("Ignoring 'changed' event for unknown hotspot 'unknownKey' of project 'projectKey'"));
+      await().untilAsserted(() -> assertThat(client.getLogMessages()).contains("Ignoring 'closed' event for unknown hotspot 'unknownKey' of project 'projectKey'"));
+    }
+
+    // Documents that handling a hotspot event never depends on the hotspot API, which is going away on the server.
+    @ParameterizedTest(name = "hotspot event should be handled and not break the WebSocket when api/hotspots/* answers HTTP {0}")
+    @ValueSource(ints = {404, 410})
+    @ExtendWith(SonarLintTestHarness.class)
+    void should_handle_hotspot_event_and_following_issue_event_when_hotspot_api_is_gone(int status, SonarLintTestHarness harness) {
+      var cloudServer = harness.newFakeSonarCloudServer().start();
+      cloudServer.getMockServer().stubFor(WireMock.any(WireMock.urlPathMatching("/api/hotspots/.*")).willReturn(WireMock.aResponse().withStatus(status)));
+      var serverIssue = aServerIssue("myIssueKey").withTextRange(new TextRangeWithHash(1, 2, 3, 4, "hash"))
+        .withIntroductionDate(Instant.EPOCH.plusSeconds(1)).withType(RuleType.BUG);
+      var client = harness.newFakeClient()
+        .withToken("connectionId", "token")
+        .build();
+      var backend = newBackendWithWebSockets(harness, cloudServer)
+        .withSonarCloudConnectionAndNotifications("connectionId", "orgKey", storage -> storage
+          .withProject("projectKey", project -> project.withMainBranch("master", branch -> branch.withIssue(serverIssue))))
+        .withBoundConfigScope("configScope", "connectionId", "projectKey")
+        .start(client);
+      awaitUntilFirstWebSocketSubscribedTo("projectKey");
+      var issueStorage = backend.getIssueStorageService().connection("connectionId").project("projectKey").findings();
+      var connection = webSocketServerEU.getConnections().get(0);
+
+      connection.sendMessage(
+        """
+          {"event": "SecurityHotspotRaised", "data": {"status": "TO_REVIEW", "vulnerabilityProbability": "MEDIUM",
+            "creationDate": 1685006550000, "ruleKey": "java:S2245", "key": "hotspotKey", "projectKey": "projectKey", "branch": "master",
+            "mainLocation": {"filePath": "src/Main.java", "message": "msg",
+              "textRange": {"startLine": 12, "startLineOffset": 29, "endLine": 12, "endLineOffset": 36, "hash": "hash"}}}}""");
+      connection.sendMessage(
+        """
+          {"event": "IssueChanged", "data": {"projectKey": "projectKey", "issues": [{"issueKey": "myIssueKey", "branchName": "master"}], "resolved": true}}""");
+
+      await().untilAsserted(() -> {
+        assertThat(issueStorage.getHotspot("hotspotKey")).isNotNull();
+        assertThat(issueStorage.getIssue("myIssueKey").isResolved()).isTrue();
+      });
+      assertThat(cloudServer.getMockServer().findAll(WireMock.anyRequestedFor(WireMock.urlPathMatching("/api/hotspots/.*")))).isEmpty();
     }
   }
 
@@ -1616,7 +1661,10 @@ class WebSocketMediumTests {
   }
 
   public SonarLintBackendFixture.SonarLintBackendBuilder newBackendWithWebSockets(SonarLintTestHarness harness) {
-    var server = harness.newFakeSonarCloudServer().start();
+    return newBackendWithWebSockets(harness, harness.newFakeSonarCloudServer().start());
+  }
+
+  public SonarLintBackendFixture.SonarLintBackendBuilder newBackendWithWebSockets(SonarLintTestHarness harness, ServerFixture.Server server) {
     return harness.newBackend()
       .withBackendCapability(SERVER_SENT_EVENTS)
       .withSonarQubeCloudEuRegionUri(server.baseUrl())

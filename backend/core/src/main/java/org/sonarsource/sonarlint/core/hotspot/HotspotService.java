@@ -176,14 +176,23 @@ public class HotspotService {
     var connectionId = event.getConnectionId();
     var serverEvent = event.getEvent();
     if (serverEvent instanceof SecurityHotspotChangedEvent hotspotChangedEvent) {
+      logIfHotspotIsUnknown(connectionId, hotspotChangedEvent.getProjectKey(), hotspotChangedEvent.getHotspotKey(), "changed");
       updateStorage(connectionId, hotspotChangedEvent);
       republishPreviouslyRaisedHotspots(connectionId, hotspotChangedEvent);
     } else if (serverEvent instanceof SecurityHotspotClosedEvent hotspotClosedEvent) {
+      logIfHotspotIsUnknown(connectionId, hotspotClosedEvent.getProjectKey(), hotspotClosedEvent.getHotspotKey(), "closed");
       updateStorage(connectionId, hotspotClosedEvent);
       republishPreviouslyRaisedHotspots(connectionId, hotspotClosedEvent);
     } else if (serverEvent instanceof SecurityHotspotRaisedEvent hotspotRaisedEvent) {
       // We could try to match with an existing hotspot. But we don't do it because we don't invest in hotspots right now.
       updateStorage(connectionId, hotspotRaisedEvent);
+    }
+  }
+
+  // The event is still a no-op for storage; the log makes the silent drop visible.
+  private void logIfHotspotIsUnknown(String connectionId, String projectKey, String hotspotKey, String eventKind) {
+    if (storageService.connection(connectionId).project(projectKey).findings().getHotspot(hotspotKey) == null) {
+      LOG.debug("Ignoring '{}' event for unknown hotspot '{}' of project '{}'", eventKind, hotspotKey, projectKey);
     }
   }
 
