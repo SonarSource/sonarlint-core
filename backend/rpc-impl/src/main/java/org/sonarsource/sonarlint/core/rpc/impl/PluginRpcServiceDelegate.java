@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core.rpc.impl;
 import java.util.concurrent.CompletableFuture;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.Binding;
+import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.languages.LanguageEnablementService;
 import org.sonarsource.sonarlint.core.plugin.PluginStatusMapper;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
@@ -55,7 +56,14 @@ public class PluginRpcServiceDelegate extends AbstractRpcServiceDelegate impleme
 
   @Override
   public void retryDownload(RetryDownloadParams params) {
-    notify(() -> getBean(PluginsService.class).retryDownload(resolveConnectionId(params.getConfigurationScopeId()), params.getLanguage()));
+    var configScopeId = params.getConfigurationScopeId();
+    var language = params.getLanguage();
+    notify(() -> {
+      if (language == null) {
+        return;
+      }
+      getBean(PluginsService.class).retryDownload(resolveConnectionId(configScopeId), SonarLanguage.valueOf(language.name()));
+    }, configScopeId);
   }
 
   @Nullable

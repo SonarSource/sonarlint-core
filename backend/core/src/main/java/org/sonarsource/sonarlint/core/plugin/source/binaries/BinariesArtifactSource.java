@@ -131,17 +131,12 @@ public class BinariesArtifactSource implements ArtifactSource {
     return uniqueTaskExecutor.scheduleIfAbsent(artifact.artifactKey(), () -> downloadAndFireEvent(artifact));
   }
 
-  public boolean canDownload(String artifactKey) {
-    return BinariesArtifact.findByKey(artifactKey).isPresent();
-  }
-
   /**
-   * Starts the on-demand download again. A download already in progress for the same artifact is kept.
+   * The download of this artifact from binaries, empty when binaries does not publish it. Starting it keeps a download
+   * already in progress for the same artifact.
    */
-  public CompletableFuture<Void> downloadAgain(String artifactKey) {
-    return BinariesArtifact.findByKey(artifactKey)
-      .map(this::startDownload)
-      .orElseGet(() -> CompletableFuture.completedFuture(null));
+  public Optional<PendingDownload> planDownload(String artifactKey) {
+    return BinariesArtifact.findByKey(artifactKey).map(artifact -> new PendingDownload(artifactKey, () -> startDownload(artifact)));
   }
 
   private Optional<ResolvedArtifact> findCachedArtifact(BinariesArtifact artifact) {

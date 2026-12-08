@@ -24,6 +24,7 @@ import java.util.concurrent.ExecutorService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.sonarsource.sonarlint.core.commons.Binding;
+import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
@@ -36,6 +37,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -70,7 +72,7 @@ class PluginRpcServiceDelegateTest {
   void retries_a_standalone_download_when_the_scope_is_absent() {
     underTest.retryDownload(new RetryDownloadParams(null, Language.JAVA));
 
-    verify(plugins).retryDownload(isNull(), eq(Language.JAVA));
+    verify(plugins).retryDownload(isNull(), eq(SonarLanguage.JAVA));
   }
 
   @Test
@@ -79,7 +81,7 @@ class PluginRpcServiceDelegateTest {
 
     underTest.retryDownload(new RetryDownloadParams("scope", Language.CPP));
 
-    verify(plugins).retryDownload("conn", Language.CPP);
+    verify(plugins).retryDownload("conn", SonarLanguage.CPP);
   }
 
   @Test
@@ -88,6 +90,13 @@ class PluginRpcServiceDelegateTest {
 
     underTest.retryDownload(new RetryDownloadParams("scope", Language.JS));
 
-    verify(plugins).retryDownload(isNull(), eq(Language.JS));
+    verify(plugins).retryDownload(isNull(), eq(SonarLanguage.JS));
+  }
+
+  @Test
+  void ignores_a_retry_without_a_language() {
+    underTest.retryDownload(new RetryDownloadParams(null, null));
+
+    verify(plugins, never()).retryDownload(any(), any());
   }
 }

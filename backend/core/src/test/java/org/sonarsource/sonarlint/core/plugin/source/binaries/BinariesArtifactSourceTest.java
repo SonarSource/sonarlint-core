@@ -27,7 +27,6 @@ import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -61,7 +60,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -275,28 +274,19 @@ class BinariesArtifactSourceTest {
   }
 
   @Test
-  void can_download_only_artifacts_published_on_binaries() {
-    var source = buildSource();
-
-    assertThat(source.canDownload("cpp")).isTrue();
-    assertThat(source.canDownload("not-a-plugin")).isFalse();
-  }
-
-  @Test
-  void download_again_schedules_a_known_artifact_and_ignores_an_unknown_one() {
+  void plans_a_download_only_for_artifacts_published_on_binaries() {
     var executor = mock(ExecutorService.class);
     var source = buildSource(executor);
 
-    var again = source.downloadAgain("cpp");
+    assertThat(source.planDownload("not-a-plugin")).isEmpty();
+    var download = source.planDownload("cpp").orElseThrow();
+    verify(executor, never()).execute(any(Runnable.class));
 
+    var started = download.starter().get();
+
+    assertThat(download.artifactKey()).isEqualTo("cpp");
+    assertThat(started).isNotDone();
     verify(executor).execute(any(Runnable.class));
-    assertThat(again).isNotDone();
-
-    var ignored = source.downloadAgain("not-a-plugin");
-
-    assertThat(ignored).isDone();
-    assertThat(ignored.join()).isNull();
-    verify(executor, times(1)).execute(any(Runnable.class));
   }
 
   private static void startDownload(PendingDownload download) {
