@@ -186,9 +186,9 @@ class StandaloneResourceFetcherTests {
   void fetch_fails_when_the_plugin_is_not_in_the_catalog() {
     var fetcher = catalogFetcher();
 
-    assertThatThrownBy(() -> fetcher.fetch("javascript", "some/nested/file.txt"))
+    assertThatThrownBy(() -> fetcher.fetch("java", "some/nested/file.txt"))
       .isInstanceOf(IllegalStateException.class)
-      .hasMessage("Plugin 'javascript' is not available from binaries.sonarsource.com");
+      .hasMessage("Plugin 'java' is not available from binaries.sonarsource.com");
   }
 
   @Test

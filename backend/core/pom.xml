@@ -204,9 +204,11 @@
         <groupId>com.googlecode.maven-download-plugin</groupId>
         <artifactId>download-maven-plugin</artifactId>
         <configuration>
-          <!-- These URLs stay stable when an artifact is replaced, so a cached signature would no longer match the jar. -->
-          <skipCache>true</skipCache>
+          <!-- The URLs contain the versions, so the download cache stays valid and builds can run offline. The output file
+               names have no version: overwrite them, or a version bump keeps the previous signature in target. -->
+          <skipCache>false</skipCache>
           <overwrite>true</overwrite>
+          <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
         </configuration>
         <executions>
           <execution>
@@ -216,8 +218,7 @@
               <goal>wget</goal>
             </goals>
             <configuration>
-              <url>https://binaries.sonarsource.com/CommercialDistribution/sonar-cfamily-plugin/sonar-cfamily-plugin-${cfamily.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
+              <url>https://binaries.sonarsource.com/CommercialDistribution/sonar-cfamily-plugin/sonar-cfamily-plugin-${cfamily.plugin.version}.jar.asc</url>
               <outputFileName>sonar-cpp-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
@@ -228,8 +229,7 @@
               <goal>wget</goal>
             </goals>
             <configuration>
-              <url>https://binaries.sonarsource.com/Distribution/sonar-csharp-plugin/sonar-csharp-plugin-${csharp.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
+              <url>https://binaries.sonarsource.com/Distribution/sonar-csharp-plugin/sonar-csharp-plugin-${csharp.plugin.version}.jar.asc</url>
               <outputFileName>sonar-cs-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
@@ -241,7 +241,6 @@
             </goals>
             <configuration>
               <url>https://binaries.sonarsource.com/OmniSharp-Roslyn/${omnisharp.version}/omnisharp-mono.tar.gz.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>omnisharp-mono.tar.gz.asc</outputFileName>
             </configuration>
           </execution>
@@ -253,7 +252,6 @@
             </goals>
             <configuration>
               <url>https://binaries.sonarsource.com/OmniSharp-Roslyn/${omnisharp.version}/omnisharp-net472.tar.gz.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>omnisharp-net472.tar.gz.asc</outputFileName>
             </configuration>
           </execution>
@@ -265,7 +263,6 @@
             </goals>
             <configuration>
               <url>https://binaries.sonarsource.com/OmniSharp-Roslyn/${omnisharp.version}/omnisharp-net6.0.tar.gz.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>omnisharp-net6.0.tar.gz.asc</outputFileName>
             </configuration>
           </execution>
@@ -275,7 +272,6 @@
             <goals><goal>wget</goal></goals>
             <configuration>
               <url>https://binaries.sonarsource.com/Distribution/sonar-javascript-plugin/sonar-javascript-plugin-${javascript.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>sonar-javascript-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
@@ -285,7 +281,6 @@
             <goals><goal>wget</goal></goals>
             <configuration>
               <url>https://binaries.sonarsource.com/Distribution/sonar-php-plugin/sonar-php-plugin-${php.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>sonar-php-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
@@ -295,7 +290,6 @@
             <goals><goal>wget</goal></goals>
             <configuration>
               <url>https://binaries.sonarsource.com/Distribution/sonar-python-plugin/sonar-python-plugin-${python.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>sonar-python-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
@@ -305,7 +299,6 @@
             <goals><goal>wget</goal></goals>
             <configuration>
               <url>https://binaries.sonarsource.com/Distribution/sonar-kotlin-plugin/sonar-kotlin-plugin-${kotlin.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>sonar-kotlin-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
@@ -315,7 +308,6 @@
             <goals><goal>wget</goal></goals>
             <configuration>
               <url>https://binaries.sonarsource.com/Distribution/sonar-ruby-plugin/sonar-ruby-plugin-${ruby.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>sonar-ruby-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
@@ -325,7 +317,6 @@
             <goals><goal>wget</goal></goals>
             <configuration>
               <url>https://binaries.sonarsource.com/Distribution/sonar-go-plugin/sonar-go-plugin-${go.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>sonar-go-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
@@ -335,7 +326,6 @@
             <goals><goal>wget</goal></goals>
             <configuration>
               <url>https://binaries.sonarsource.com/Distribution/sonar-html-plugin/sonar-html-plugin-${html.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>sonar-html-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
@@ -345,7 +335,6 @@
             <goals><goal>wget</goal></goals>
             <configuration>
               <url>https://binaries.sonarsource.com/Distribution/sonar-xml-plugin/sonar-xml-plugin-${xml.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>sonar-xml-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
@@ -355,7 +344,6 @@
             <goals><goal>wget</goal></goals>
             <configuration>
               <url>https://binaries.sonarsource.com/Distribution/sonar-text-plugin/sonar-text-plugin-${text.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>sonar-text-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
@@ -365,7 +353,6 @@
             <goals><goal>wget</goal></goals>
             <configuration>
               <url>https://binaries.sonarsource.com/Distribution/sonar-iac-plugin/sonar-iac-plugin-${iac.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>sonar-iac-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
@@ -375,7 +362,6 @@
             <goals><goal>wget</goal></goals>
             <configuration>
               <url>https://binaries.sonarsource.com/Distribution/sonar-vbnet-plugin/sonar-vbnet-plugin-${vbnet.plugin.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>sonar-vbnet-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
