@@ -290,15 +290,17 @@ public class BinariesArtifactSource implements ArtifactSource {
   }
 
   /**
-   * Root of the on-demand plugin cache. Each plugin version lives in {@code <root>/<artifactKey>/<version>}, and
-   * versions other than the catalog one are deleted when the plugin is resolved.
+   * Root of the on-demand plugin cache. Each plugin version lives in {@code <root>/<artifactKey>/<version>}. After a
+   * plugin is downloaded, {@link BinariesLocalCacheManager#cleanupOldVersions} deletes its other version directories
+   * once they have not been modified for 60 days, so an IDE still on an older version keeps its files meanwhile.
    */
   public static Path cacheDirectory(Path storageRoot) {
     return storageRoot.resolve(CACHE_SUBDIR);
   }
 
   /**
-   * Directory that holds one version of an on-demand plugin. It is deleted along with that version.
+   * Directory that holds one version of an on-demand plugin, including the static resources fetched for it. It is
+   * deleted with that version, following the rules of {@link #cacheDirectory}.
    */
   public static Path versionDirectory(Path storageRoot, String artifactKey, String version) {
     return cacheDirectory(storageRoot).resolve(artifactKey).resolve(version);

@@ -306,14 +306,50 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void fetch_and_extract_does_not_cache_a_download_that_fails_to_extract() {
+  void fetch_and_extract_rejects_an_entry_outside_the_extraction() {
     var fetcher = textFetcher(url -> zip("../outside.txt", "escape"));
 
     assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/native.zip"))
       .isInstanceOf(IllegalStateException.class)
       .hasMessageContaining("outside the target directory");
 
-    assertThat(cached("some/nested/native.zip")).doesNotExist();
+    assertThat(cached("some/nested/native.zip.extracted")).doesNotExist();
+  }
+
+  @Test
+  void fetch_and_extract_caches_a_readable_download_when_writing_the_extraction_fails() {
+    var calls = new AtomicInteger();
+    var fetcher = textFetcher(url -> {
+      calls.incrementAndGet();
+      return unwritableZip();
+    });
+
+    assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/native.zip"))
+      .isInstanceOf(UncheckedIOException.class)
+      .hasMessage("Cannot extract 'some/nested/native.zip' for plugin 'text'");
+    assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/native.zip"))
+      .isInstanceOf(UncheckedIOException.class);
+
+    assertThat(calls).hasValue(1);
+    assertThat(cached("some/nested/native.zip")).isRegularFile();
+    assertThat(cached("some/nested/native.zip.extracted")).doesNotExist();
+  }
+
+  @Test
+  void fetch_and_extract_keeps_a_readable_cached_archive_when_writing_the_extraction_fails() {
+    var calls = new AtomicInteger();
+    var fetcher = textFetcher(url -> {
+      calls.incrementAndGet();
+      return unwritableZip();
+    });
+    var archive = fetcher.fetch("text", "some/nested/native.zip");
+
+    assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/native.zip"))
+      .isInstanceOf(UncheckedIOException.class)
+      .hasMessage("Cannot extract 'some/nested/native.zip' for plugin 'text'");
+
+    assertThat(calls).hasValue(1);
+    assertThat(archive).isRegularFile();
     assertThat(cached("some/nested/native.zip.extracted")).doesNotExist();
   }
 
@@ -512,6 +548,24 @@ class StandaloneResourceFetcherTests {
     try (var zip = new ZipOutputStream(bytes)) {
       zip.putNextEntry(new ZipEntry(name));
       zip.write(content.getBytes(StandardCharsets.UTF_8));
+      zip.closeEntry();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    return bytes.toByteArray();
+  }
+
+  /**
+   * A readable zip whose extraction fails on write: {@code a} is unpacked as a file, so {@code a/b} cannot be created.
+   */
+  private static byte[] unwritableZip() {
+    var bytes = new ByteArrayOutputStream();
+    try (var zip = new ZipOutputStream(bytes)) {
+      zip.putNextEntry(new ZipEntry("a"));
+      zip.write("file".getBytes(StandardCharsets.UTF_8));
+      zip.closeEntry();
+      zip.putNextEntry(new ZipEntry("a/b"));
+      zip.write("nested".getBytes(StandardCharsets.UTF_8));
       zip.closeEntry();
     } catch (IOException e) {
       throw new UncheckedIOException(e);

@@ -47,7 +47,9 @@ import org.springframework.beans.factory.annotation.Autowired;
  * Returns a standalone static resource from
  * {@code {storageRoot}/ondemand-plugins/{key}/{version}/resources/{resourcePath}}, downloading it on first use from the
  * {@code resources/} directory of the exploded ZIP that contains the catalog JAR under {@code plugin/}.
- * Resources sit in the plugin's version directory, so they are deleted together with that plugin version.
+ * Resources sit in the plugin's version directory, so they follow its cleanup: a newer plugin download deletes the
+ * other versions once they are 60 days old (see {@link BinariesArtifactSource#cacheDirectory}). Until then, an older
+ * version keeps its resources for the IDEs that still use it.
  */
 public class StandaloneResourceFetcher implements ResourceFetcher {
 
@@ -91,9 +93,10 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   }
 
   /**
-   * Standalone downloads have no checksum, so an archive is only cached once it has been unpacked: a fresh download is
-   * extracted from its temporary file and moved into the cache afterwards. A cached archive that can no longer be
-   * unpacked is deleted, so the next call downloads it again.
+   * Standalone downloads have no checksum, so a fresh download is extracted from its temporary file and only then moved
+   * into the cache. When extraction fails, an archive that cannot be read, such as a proxy error page, is deleted so the
+   * next call downloads it again. A readable archive is kept, because the failure came from writing the extraction, for
+   * example a full disk.
    */
   @Override
   public Path fetchAndExtract(String pluginKey, String resourcePath) {
@@ -110,11 +113,11 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     Path downloaded = null;
     try {
       Files.createDirectories(extracting);
-      if (Files.isRegularFile(archive)) {
-        extractCached(resourcePath, archive, extracting);
-      } else {
+      if (!Files.isRegularFile(archive)) {
         downloaded = downloader.download(resourceUrl(entry.downloadUrl(), resourcePath), archive);
-        ResourceArchives.extract(resourcePath, downloaded, extracting);
+      }
+      extractKeepingReadableArchive(resourcePath, downloaded == null ? archive : downloaded, archive, extracting);
+      if (downloaded != null) {
         moveAtomically(downloaded, archive);
         downloaded = null;
       }
@@ -156,12 +159,28 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     ConnectedResourceFetcher.publishExtraction(extracting, destination);
   }
 
-  private static void extractCached(String resourcePath, Path archive, Path destination) throws IOException {
+  /**
+   * Extracts {@code source}, which is either the cached {@code archive} or a fresh download. On failure, an unreadable
+   * source is deleted, and a readable fresh download is cached so the next call does not download it again.
+   */
+  private static void extractKeepingReadableArchive(String resourcePath, Path source, Path archive, Path destination) throws IOException {
     try {
-      ResourceArchives.extract(resourcePath, archive, destination);
+      ResourceArchives.extract(resourcePath, source, destination);
     } catch (IOException | RuntimeException e) {
-      FileUtils.deleteQuietly(archive.toFile());
+      if (!ResourceArchives.isReadable(resourcePath, source)) {
+        FileUtils.deleteQuietly(source.toFile());
+      } else if (!source.equals(archive)) {
+        cacheQuietly(source, archive, e);
+      }
       throw e;
+    }
+  }
+
+  private static void cacheQuietly(Path download, Path archive, Exception extractionFailure) {
+    try {
+      moveAtomically(download, archive);
+    } catch (IOException moveFailure) {
+      extractionFailure.addSuppressed(moveFailure);
     }
   }
 
