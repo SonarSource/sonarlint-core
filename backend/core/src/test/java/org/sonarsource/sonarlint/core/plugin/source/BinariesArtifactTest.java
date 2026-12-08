@@ -99,6 +99,20 @@ class BinariesArtifactTest {
   }
 
   @Test
+  void should_fill_the_version_into_the_download_url() {
+    assertThat(BinariesArtifact.CFAMILY_PLUGIN.downloadUrl())
+      .isEqualTo("https://binaries.sonarsource.com/CommercialDistribution/sonar-cfamily-plugin/sonar-cfamily-plugin-6.86.0.113840.jar");
+  }
+
+  @Test
+  void should_fill_the_version_when_the_base_url_is_overridden() {
+    systemProperties.set(BinariesArtifact.PROPERTY_URL_PATTERN, "http://mock-server");
+
+    assertThat(BinariesArtifact.CSHARP_OSS.downloadUrl())
+      .isEqualTo("http://mock-server/Distribution/sonar-csharp-plugin/sonar-csharp-plugin-10.37.0.15768.jar");
+  }
+
+  @Test
   void should_return_correct_omnisharp_url_patterns() {
     assertThat(BinariesArtifact.OMNISHARP_MONO.urlPattern())
       .isEqualTo("https://binaries.sonarsource.com/OmniSharp-Roslyn/%s/omnisharp-mono.tar.gz");

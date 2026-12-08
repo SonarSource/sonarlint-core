@@ -276,7 +276,7 @@ public class BinariesArtifactSource implements ArtifactSource {
   }
 
   private void downloadArtifact(BinariesArtifact artifact, Path destination) throws IOException {
-    var url = String.format(artifact.urlPattern(), artifact.version());
+    var url = artifact.downloadUrl();
     var httpClient = httpClientProvider.getHttpClientWithoutAuth();
     LOG.info("Downloading {} plugin version {} from {}", artifact.artifactKey(), artifact.version(), url);
     try (var response = httpClient.get(url)) {

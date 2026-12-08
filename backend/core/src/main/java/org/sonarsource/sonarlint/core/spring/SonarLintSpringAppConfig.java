@@ -91,6 +91,7 @@ import org.sonarsource.sonarlint.core.plugin.PluginStatusNotifierService;
 import org.sonarsource.sonarlint.core.plugin.PluginsRepository;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.ConnectedArtifactsLoadingStrategyFactory;
+import org.sonarsource.sonarlint.core.plugin.resources.StandaloneResourceFetcher;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.StandaloneArtifactsLoadingStrategy;
 import org.sonarsource.sonarlint.core.plugin.skipped.SkippedPluginsNotifierService;
 import org.sonarsource.sonarlint.core.plugin.skipped.SkippedPluginsRepository;
@@ -206,6 +207,7 @@ import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.Bac
   SharedConnectedModeSettingsProvider.class,
   MCPServerConfigurationProvider.class,
   AnalysisSchedulerCache.class,
+  StandaloneResourceFetcher.class,
   TrackingService.class,
   FindingsSynchronizationService.class,
   FindingReportingService.class,

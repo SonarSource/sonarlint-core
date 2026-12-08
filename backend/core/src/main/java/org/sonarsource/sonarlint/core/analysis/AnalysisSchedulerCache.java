@@ -43,6 +43,7 @@ import org.sonarsource.sonarlint.core.plugin.PluginLifecycleService;
 import org.sonarsource.sonarlint.core.plugin.PluginsConfiguration;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.plugin.resources.ConnectedResourceFetcher;
+import org.sonarsource.sonarlint.core.plugin.resources.StandaloneResourceFetcher;
 import org.sonarsource.sonarlint.core.storage.StorageService;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.springframework.context.event.EventListener;
@@ -60,18 +61,20 @@ public class AnalysisSchedulerCache {
   private final NodeJsService nodeJsService;
   private final StorageService storageService;
   private final SonarQubeClientManager sonarQubeClientManager;
+  private final StandaloneResourceFetcher standaloneResourceFetcher;
   private final AtomicReference<AnalysisScheduler> standaloneScheduler = new AtomicReference<>();
   private final ConcurrentHashMap<String, AnalysisScheduler> connectedSchedulerByConnectionId = new ConcurrentHashMap<>();
 
   public AnalysisSchedulerCache(UserPaths userPaths, ConfigurationRepository configurationRepository,
     NodeJsService nodeJsService, PluginsService pluginsService, PluginLifecycleService pluginLifecycleService, ClientFileSystemService clientFileSystemService,
-    StorageService storageService, SonarQubeClientManager sonarQubeClientManager) {
+    StorageService storageService, SonarQubeClientManager sonarQubeClientManager, StandaloneResourceFetcher standaloneResourceFetcher) {
     this.configurationRepository = configurationRepository;
     this.pluginsService = pluginsService;
     this.pluginLifecycleService = pluginLifecycleService;
     this.nodeJsService = nodeJsService;
     this.storageService = storageService;
     this.sonarQubeClientManager = sonarQubeClientManager;
+    this.standaloneResourceFetcher = standaloneResourceFetcher;
     this.workDir = userPaths.getWorkDir();
     this.clientFileSystemService = clientFileSystemService;
   }
@@ -106,7 +109,7 @@ public class AnalysisSchedulerCache {
   private synchronized AnalysisScheduler getOrCreateStandaloneScheduler(@Nullable Trace trace) {
     var scheduler = standaloneScheduler.get();
     if (scheduler == null) {
-      scheduler = createScheduler(pluginsService.getEmbeddedPlugins(), null, trace);
+      scheduler = createScheduler(pluginsService.getEmbeddedPlugins(), standaloneResourceFetcher, trace);
       standaloneScheduler.set(scheduler);
     }
     return scheduler;
@@ -117,12 +120,12 @@ public class AnalysisSchedulerCache {
     return standaloneScheduler.get();
   }
 
-  private AnalysisScheduler createScheduler(PluginsConfiguration pluginsConfiguration, @Nullable ResourceFetcher resourceFetcher, @Nullable Trace trace) {
+  private AnalysisScheduler createScheduler(PluginsConfiguration pluginsConfiguration, ResourceFetcher resourceFetcher, @Nullable Trace trace) {
     var config = buildSchedulerConfiguration(pluginsConfiguration.extraProperties(), resourceFetcher, trace);
     return new AnalysisScheduler(config, pluginsConfiguration.plugins(), SonarLintLogger.get().getTargetForCopy());
   }
 
-  private AnalysisSchedulerConfiguration buildSchedulerConfiguration(Map<String, String> extraProperties, @Nullable ResourceFetcher resourceFetcher, @Nullable Trace trace) {
+  private AnalysisSchedulerConfiguration buildSchedulerConfiguration(Map<String, String> extraProperties, ResourceFetcher resourceFetcher, @Nullable Trace trace) {
     var activeNodeJs = startChild(trace, "getActiveNodeJs", "createSchedulerConfiguration", nodeJsService::getActiveNodeJs);
     var nodeJsPath = activeNodeJs == null ? null : activeNodeJs.getPath();
     return AnalysisSchedulerConfiguration.builder()
@@ -141,7 +144,7 @@ public class AnalysisSchedulerCache {
   }
 
   private SchedulerResetConfiguration toSchedulerResetConfiguration(PluginsConfiguration pluginsConfiguration, @Nullable String connectionId) {
-    var resourceFetcher = connectionId == null ? null : connectedResourceFetcher(connectionId);
+    var resourceFetcher = connectionId == null ? standaloneResourceFetcher : connectedResourceFetcher(connectionId);
     return new SchedulerResetConfiguration(buildSchedulerConfiguration(pluginsConfiguration.extraProperties(), resourceFetcher, null), pluginsConfiguration.plugins());
   }
 
