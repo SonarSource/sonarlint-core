@@ -413,9 +413,9 @@ class CampaignMediumTests {
     awaitUntilFeedbackNotificationShown(client);
 
     var campaignsFile = getCampaignsPath(DEFAULT_KEY);
-    assertThat(getCampaigns(campaignsFile))
+    await().untilAsserted(() -> assertThat(getCampaigns(campaignsFile))
       .hasSize(1)
-      .containsKey(CampaignConstants.FEEDBACK_2026_01_CAMPAIGN);
+      .containsKey(CampaignConstants.FEEDBACK_2026_01_CAMPAIGN));
   }
 
   private void verifyOpenUrlOnResponse(SonarLintTestHarness harness, String response, String productKey, String expectedUrl) throws MalformedURLException {
