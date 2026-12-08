@@ -579,7 +579,7 @@ class HotspotEventsMediumTests {
       await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(readHotspots(backend, "connectionId", "projectKey", "branchName", "file/path"))
         .extracting(ServerHotspot::getKey, ServerHotspot::getStatus)
         .containsExactly(tuple("knownKey", HotspotReviewStatus.SAFE)));
-      assertThat(client.getLogMessages()).anyMatch(log -> log.contains("Cannot parse 'SecurityHotspotRaised' received event"));
+      await().untilAsserted(() -> assertThat(client.getLogMessages()).anyMatch(log -> log.contains("Cannot parse 'SecurityHotspotRaised' received event")));
     }
   }
 

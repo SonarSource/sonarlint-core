@@ -1510,7 +1510,7 @@ class WebSocketMediumTests {
       await().untilAsserted(() -> assertThat(issueStorage.getHotspot("knownKey").getStatus()).isEqualTo(HotspotReviewStatus.SAFE));
       assertThat(issueStorage.getHotspot("unknownKey")).isNull();
       assertThat(issueStorage.getHotspot("malformedKey")).isNull();
-      assertThat(client.getLogMessages()).anyMatch(log -> log.contains("Cannot parse 'SecurityHotspotRaised' received event"));
+      await().untilAsserted(() -> assertThat(client.getLogMessages()).anyMatch(log -> log.contains("Cannot parse 'SecurityHotspotRaised' received event")));
     }
   }
 
