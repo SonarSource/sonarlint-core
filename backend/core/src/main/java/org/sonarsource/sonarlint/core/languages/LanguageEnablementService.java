@@ -19,23 +19,32 @@
  */
 package org.sonarsource.sonarlint.core.languages;
 
+import com.google.common.util.concurrent.MoreExecutors;
+import jakarta.annotation.PreDestroy;
 import java.util.EnumSet;
 import java.util.Set;
-import java.util.stream.Collectors;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
+import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
+import org.sonarsource.sonarlint.core.commons.util.FailSafeExecutors;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
-import org.sonarsource.sonarlint.core.sync.PluginsSynchronizedEvent;
 import org.springframework.context.ApplicationEventPublisher;
 
 /**
  * Applies the user language selection in standalone mode.
  * Connected mode keeps the whole catalog.
+ * <p>
+ * The selection is stored at once. Listeners of {@link StandaloneEnabledLanguagesChangedEvent} reload plugins, so the event
+ * is published on a dedicated thread and the RPC thread is not blocked by that reload.
  */
 public class LanguageEnablementService {
+  private static final SonarLintLogger LOG = SonarLintLogger.get();
 
   private final LanguageSupportRepository languageSupportRepository;
   private final ApplicationEventPublisher eventPublisher;
+  private final ExecutorService executor = FailSafeExecutors.newSingleThreadExecutor("sonarlint-language-enablement");
 
   public LanguageEnablementService(LanguageSupportRepository languageSupportRepository, ApplicationEventPublisher eventPublisher) {
     this.languageSupportRepository = languageSupportRepository;
@@ -43,10 +52,34 @@ public class LanguageEnablementService {
   }
 
   public void setEnabledLanguages(@Nullable Set<Language> requested) {
-    var sonarLanguages = requested == null ? EnumSet.allOf(SonarLanguage.class)
-      : requested.stream().map(language -> SonarLanguage.valueOf(language.name())).collect(Collectors.toSet());
+    var sonarLanguages = requested == null ? null : toSonarLanguages(requested);
     if (languageSupportRepository.setEnabledLanguages(sonarLanguages)) {
-      eventPublisher.publishEvent(new PluginsSynchronizedEvent(null));
+      var event = new StandaloneEnabledLanguagesChangedEvent(languageSupportRepository.getEnabledLanguagesInStandaloneMode());
+      var logOutput = LOG.getTargetForCopy();
+      // A single thread keeps successive changes in order.
+      executor.execute(() -> {
+        LOG.setTarget(logOutput);
+        try {
+          eventPublisher.publishEvent(event);
+        } catch (RuntimeException error) {
+          LOG.error("Could not apply the standalone language selection", error);
+        } finally {
+          LOG.setTarget(null);
+        }
+      });
+    }
+  }
+
+  private static Set<SonarLanguage> toSonarLanguages(Set<Language> languages) {
+    var sonarLanguages = EnumSet.noneOf(SonarLanguage.class);
+    languages.forEach(language -> sonarLanguages.add(SonarLanguage.valueOf(language.name())));
+    return sonarLanguages;
+  }
+
+  @PreDestroy
+  public void shutdown() {
+    if (!MoreExecutors.shutdownAndAwaitTermination(executor, 1, TimeUnit.SECONDS)) {
+      LOG.warn("Unable to stop the language enablement executor in a timely manner");
     }
   }
 }

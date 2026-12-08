@@ -74,6 +74,22 @@ class AnalysisSchedulerCacheTest {
   }
 
   @Test
+  void reloadStandalonePluginsForLanguageSelection_reloads_plugins_when_no_scheduler_started(@TempDir Path tempDir) {
+    var userPaths = mockUserPaths(tempDir);
+    var pluginLifecycleService = mock(PluginLifecycleService.class);
+
+    var cache = new AnalysisSchedulerCache(userPaths,
+      mock(ConfigurationRepository.class), mock(NodeJsService.class),
+      mock(PluginsService.class), pluginLifecycleService,
+      mock(ClientFileSystemService.class), mock(StorageService.class), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class));
+
+    cache.reloadStandalonePluginsForLanguageSelection();
+
+    verify(pluginLifecycleService).reloadEmbeddedPluginsAndEvictCaches();
+    verify(pluginLifecycleService, never()).unloadEmbeddedPluginsAndEvictCaches();
+  }
+
+  @Test
   void reloadPlugins_evicts_caches_when_no_connected_scheduler_exists(@TempDir Path tempDir) {
     var userPaths = mockUserPaths(tempDir);
     var pluginLifecycleService = mock(PluginLifecycleService.class);
