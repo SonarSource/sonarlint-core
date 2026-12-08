@@ -355,7 +355,7 @@ public interface SonarLintRpcClient {
 
   /**
    * Called when files of a supported language are present and the user has not enabled that language.
-   * Sent at most once per language per scope in a session. Clients should offer to enable the languages and remember dismissals.
+   * Sent at most once per language while a scope stays open. Clients should offer to enable the languages and remember dismissals.
    */
   @JsonNotification
   default void suggestEnablingLanguages(SuggestEnablingLanguagesParams params) {

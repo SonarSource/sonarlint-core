@@ -82,6 +82,17 @@ class LanguageSupportRepositoryTest {
     assertThat(repository(Set.of()).areTaintVulnerabilitiesSupported()).isTrue();
   }
 
+  @Test
+  void lists_the_standalone_languages_the_user_did_not_enable() {
+    var repository = repository(Set.of(Language.JAVA));
+
+    var notEnabled = repository.getStandaloneLanguagesNotEnabled();
+
+    assertThat(notEnabled).containsExactly(SonarLanguage.PYTHON);
+    notEnabled.clear();
+    assertThat(repository.getStandaloneLanguagesNotEnabled()).containsExactly(SonarLanguage.PYTHON);
+  }
+
   private static LanguageSupportRepository repository(Set<Language> enabled) {
     var params = mock(InitializeParams.class);
     when(params.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(Language.JAVA, Language.PYTHON));

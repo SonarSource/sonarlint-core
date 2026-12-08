@@ -120,7 +120,6 @@ public class ClientFileSystemService {
       filesByUri.put(clientFileDto.getUri(), clientFile);
       result.put(clientFileDto.getUri(), clientFile);
     });
-    eventPublisher.publishEvent(new FileSystemInitializedEvent(configScopeId, result.values()));
     return result;
   }
 

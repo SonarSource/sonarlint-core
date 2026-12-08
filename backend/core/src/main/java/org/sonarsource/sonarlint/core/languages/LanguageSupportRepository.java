@@ -84,6 +84,16 @@ public class LanguageSupportRepository {
   }
 
   /**
+   * Standalone languages the user has not enabled yet, in a new set that the caller may change.
+   */
+  public Set<SonarLanguage> getStandaloneLanguagesNotEnabled() {
+    var notEnabled = EnumSet.noneOf(SonarLanguage.class);
+    notEnabled.addAll(supportedLanguagesInStandaloneMode);
+    notEnabled.removeAll(enabledLanguages.get());
+    return notEnabled;
+  }
+
+  /**
    * Replaces the standalone selection. {@code null} enables every language of the standalone catalog. Languages outside
    * that catalog are ignored.
    *
