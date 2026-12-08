@@ -1468,6 +1468,53 @@ class WebSocketMediumTests {
   }
 
   @Nested
+  class WhenReceivingHotspotEventsThatCannotBeApplied {
+    @SonarLintTest
+    void should_drop_them_and_keep_processing_following_events(SonarLintTestHarness harness) {
+      var serverHotspot = aServerHotspot("knownKey").withTextRange(new TextRangeWithHash(1, 2, 3, 4, "hash"))
+        .withIntroductionDate(Instant.EPOCH.plusSeconds(1));
+      var client = harness.newFakeClient()
+        .withToken("connectionId", "token")
+        .build();
+      var backend = newBackendWithWebSockets(harness)
+        .withSonarCloudConnectionAndNotifications("connectionId", "orgKey", storage -> storage
+          .withProject("projectKey", project -> project.withMainBranch(branch -> branch.withHotspot(serverHotspot))))
+        .withBoundConfigScope("configScope", "connectionId", "projectKey")
+        .start(client);
+      awaitUntilFirstWebSocketSubscribedTo("projectKey");
+      var issueStorage = backend.getIssueStorageService().connection("connectionId").project("projectKey").findings();
+      var connection = webSocketServerEU.getConnections().get(0);
+
+      // unknown hotspot
+      connection.sendMessage(
+        """
+          {"event": "SecurityHotspotChanged", "data": {"key": "unknownKey", "projectKey": "projectKey", "updateDate": 1685007187000,
+            "status": "REVIEWED", "resolution": "SAFE", "filePath": "/project/path/to/file"}}""");
+      // unknown hotspot
+      connection.sendMessage(
+        """
+          {"event": "SecurityHotspotClosed", "data": {"key": "unknownKey", "projectKey": "projectKey", "filePath": "/project/path/to/file"}}""");
+      // payload that cannot be parsed
+      connection.sendMessage(
+        """
+          {"event": "SecurityHotspotRaised", "data": {"status": "TO_REVIEW", "vulnerabilityProbability": "NOT_A_PROBABILITY",
+            "creationDate": 1685006550000, "ruleKey": "java:S2245", "key": "malformedKey", "projectKey": "projectKey", "branch": "some-branch",
+            "mainLocation": {"filePath": "src/Main.java", "message": "msg",
+              "textRange": {"startLine": 12, "startLineOffset": 29, "endLine": 12, "endLineOffset": 36, "hash": "hash"}}}}""");
+      // the WebSocket must still process this one
+      connection.sendMessage(
+        """
+          {"event": "SecurityHotspotChanged", "data": {"key": "knownKey", "projectKey": "projectKey", "updateDate": 1685007187000,
+            "status": "REVIEWED", "resolution": "SAFE", "filePath": "/project/path/to/file"}}""");
+
+      await().untilAsserted(() -> assertThat(issueStorage.getHotspot("knownKey").getStatus()).isEqualTo(HotspotReviewStatus.SAFE));
+      assertThat(issueStorage.getHotspot("unknownKey")).isNull();
+      assertThat(issueStorage.getHotspot("malformedKey")).isNull();
+      assertThat(client.getLogMessages()).anyMatch(log -> log.contains("Cannot parse 'SecurityHotspotRaised' received event"));
+    }
+  }
+
+  @Nested
   class WhenReceivingUnexpectedEvents {
     @SonarLintTest
     void should_ignore_if_the_event_type_is_unknown(SonarLintTestHarness harness) {

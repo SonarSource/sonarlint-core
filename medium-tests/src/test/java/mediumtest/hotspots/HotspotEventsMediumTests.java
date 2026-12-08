@@ -500,6 +500,89 @@ class HotspotEventsMediumTests {
     }
   }
 
+  @Nested
+  class WhenReceivingHotspotEventsThatCannotBeApplied {
+
+    @SonarLintTest
+    void it_should_drop_them_and_keep_processing_following_events(SonarLintTestHarness harness) {
+      var server = harness.newFakeSonarQubeServer("2025.1")
+        .withServerSentEventsEnabled()
+        .withProject("projectKey",
+          project -> project.withBranch("branchName"))
+        .start();
+      var client = harness.newFakeClient().build();
+      var backend = harness.newBackend()
+        .withExtraEnabledLanguagesInConnectedMode(JAVA)
+        .withBackendCapability(SERVER_SENT_EVENTS)
+        .withSonarQubeConnection("connectionId", server,
+          storage -> storage.withProject("projectKey",
+            project -> project.withMainBranch("branchName", branch -> branch.withHotspot(aServerHotspot("knownKey").withStatus(HotspotReviewStatus.TO_REVIEW)))))
+        .withBoundConfigScope("configScope", "connectionId", "projectKey")
+        .start(client);
+
+      // unknown hotspot
+      server.pushEvent("""
+        event: SecurityHotspotChanged
+        data: {\
+          "key": "unknownKey",\
+          "projectKey": "projectKey",\
+          "updateDate": 1685007187000,\
+          "status": "REVIEWED",\
+          "resolution": "SAFE",\
+          "filePath": "file/path"\
+        }
+
+        """);
+      // unknown hotspot
+      server.pushEvent("""
+        event: SecurityHotspotClosed
+        data: {\
+          "key": "unknownKey",\
+          "projectKey": "projectKey",\
+          "filePath": "file/path"\
+        }
+
+        """);
+      // payload that cannot be parsed
+      server.pushEvent("""
+        event: SecurityHotspotRaised
+        data: {\
+          "status": "TO_REVIEW",\
+          "vulnerabilityProbability": "NOT_A_PROBABILITY",\
+          "creationDate": 1685006550000,\
+          "mainLocation": {\
+            "filePath": "file/path",\
+            "message": "msg",\
+            "textRange": {"startLine": 12, "startLineOffset": 29, "endLine": 12, "endLineOffset": 36, "hash": "hash"}\
+          },\
+          "ruleKey": "java:S2245",\
+          "key": "malformedKey",\
+          "projectKey": "projectKey",\
+          "branch": "branchName"\
+        }
+
+        """);
+      // the event stream must still process this one
+      server.pushEvent("""
+        event: SecurityHotspotChanged
+        data: {\
+          "key": "knownKey",\
+          "projectKey": "projectKey",\
+          "updateDate": 1685007187000,\
+          "status": "REVIEWED",\
+          "resolution": "SAFE",\
+          "filePath": "file/path"\
+        }
+
+        """);
+
+      await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(readHotspots(backend, "connectionId", "projectKey", "branchName", "file/path"))
+        .extracting(ServerHotspot::getKey, ServerHotspot::getStatus)
+        .containsExactly(tuple("knownKey", HotspotReviewStatus.SAFE)));
+      assertThat(client.getLogMessages()).anyMatch(log -> log.contains("Cannot parse 'SecurityHotspotRaised' received event"));
+    }
+  }
+
   private static Path createFile(Path folderPath, String fileName, String content) {
     var filePath = folderPath.resolve(fileName);
     try {
