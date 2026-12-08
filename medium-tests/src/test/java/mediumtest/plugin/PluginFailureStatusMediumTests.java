@@ -34,6 +34,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.ArtifactSource
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.GetPluginStatusesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.PluginStateDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.PluginStatusDto;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.RetryDownloadParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
 import org.sonarsource.sonarlint.core.test.utils.server.ServerFixture;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintBackendFixture.FakeSonarLintRpcClient;
@@ -87,6 +88,29 @@ class PluginFailureStatusMediumTests {
       .allSatisfy(statuses -> assertThat(sourceOf(statuses, Language.CPP)).isEqualTo(ArtifactSourceDto.ON_DEMAND));
     assertThat(stateOf(pluginStatuses(backend), Language.CPP)).isEqualTo(PluginStateDto.FAILED);
     assertThat(sourceOf(pluginStatuses(backend), Language.CPP)).isEqualTo(ArtifactSourceDto.ON_DEMAND);
+  }
+
+  @SonarLintTest
+  void should_download_again_and_notify_when_a_failed_binaries_download_is_retried(SonarLintTestHarness harness) {
+    var binariesServer = harness.fakeBinariesServerBuilder()
+      .withArtifact(BinariesArtifact.CFAMILY_PLUGIN, 500)
+      .start();
+    var client = harness.newFakeClient().build();
+    var backend = harness.newBackend()
+      .withEnabledLanguageInStandaloneMode(Language.CPP)
+      .withUnboundConfigScope(SCOPE_ID)
+      .start(client);
+    awaitPluginState(client, Language.CPP, PluginStateDto.FAILED);
+    var notificationsBeforeRetry = notifiedStates(client, Language.CPP).size();
+
+    backend.getPluginService().retryDownload(new RetryDownloadParams(SCOPE_ID, Language.CPP));
+
+    await().atMost(20, SECONDS).untilAsserted(() -> {
+      assertThat(binariesServer.requestCount(BinariesArtifact.CFAMILY_PLUGIN)).isEqualTo(2);
+      assertThat(notifiedStates(client, Language.CPP).subList(notificationsBeforeRetry, notifiedStates(client, Language.CPP).size()))
+        .containsSubsequence(PluginStateDto.DOWNLOADING, PluginStateDto.FAILED);
+    });
+    assertThat(stateOf(pluginStatuses(backend), Language.CPP)).isEqualTo(PluginStateDto.FAILED);
   }
 
   @SonarLintTest
