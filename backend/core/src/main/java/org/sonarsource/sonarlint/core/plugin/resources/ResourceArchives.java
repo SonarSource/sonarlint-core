@@ -89,7 +89,9 @@ final class ResourceArchives {
   }
 
   /**
-   * Rejects the entries {@link TarGzUtils#extractTarGz} would refuse to unpack.
+   * Reads every entry without writing anything. Like {@link TarGzUtils#extractTarGz}, it fails on an entry whose data
+   * cannot be read. It does not check entry paths, so an archive with entries outside the target directory still counts
+   * as readable: downloading it again would not help.
    */
   private static boolean readTarGz(Path archive) throws IOException {
     try (var tar = new TarArchiveInputStream(new GzipCompressorInputStream(new BufferedInputStream(Files.newInputStream(archive))))) {
