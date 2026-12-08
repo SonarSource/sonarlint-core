@@ -68,7 +68,8 @@ class HotspotSynchronizationServiceTests {
   @BeforeEach
   void prepare() {
     var storageService = mock(StorageService.class);
-    when(storageService.connection(CONNECTION_ID)).thenReturn(mock(ConnectionStorage.class, Answers.RETURNS_DEEP_STUBS));
+    var connectionStorage = mock(ConnectionStorage.class, Answers.RETURNS_DEEP_STUBS);
+    when(storageService.connection(CONNECTION_ID)).thenReturn(connectionStorage);
     var languageSupportRepository = mock(LanguageSupportRepository.class);
     when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of());
     var sonarQubeClientManager = mock(SonarQubeClientManager.class);
