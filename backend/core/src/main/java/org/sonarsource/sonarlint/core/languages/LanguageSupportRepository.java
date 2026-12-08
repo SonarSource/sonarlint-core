@@ -23,6 +23,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
@@ -44,7 +45,7 @@ public class LanguageSupportRepository {
   private final Set<SonarLanguage> supportedLanguagesInStandaloneMode;
   private final Set<SonarLanguage> extraSupportedLanguagesInConnectedMode;
   private final Set<SonarLanguage> supportedLanguagesInConnectedMode;
-  private volatile Set<SonarLanguage> enabledLanguages;
+  private final AtomicReference<Set<SonarLanguage>> enabledLanguages;
 
   public LanguageSupportRepository(InitializeParams params) {
     this.supportedLanguagesInStandaloneMode = Collections.unmodifiableSet(toSonarLanguages(params.getSupportedLanguagesInStandaloneMode()));
@@ -54,7 +55,7 @@ public class LanguageSupportRepository {
     connected.addAll(extraSupportedLanguagesInConnectedMode);
     this.supportedLanguagesInConnectedMode = Collections.unmodifiableSet(connected);
     var requested = params.getStandaloneEnabledLanguages();
-    this.enabledLanguages = restrictToStandaloneCatalog(requested == null ? null : toSonarLanguages(requested));
+    this.enabledLanguages = new AtomicReference<>(restrictToStandaloneCatalog(requested == null ? null : toSonarLanguages(requested)));
   }
 
   private static EnumSet<SonarLanguage> toSonarLanguages(Collection<Language> languagesDto) {
@@ -71,7 +72,7 @@ public class LanguageSupportRepository {
    * Languages the user enabled that this IDE can analyze in standalone mode.
    */
   public Set<SonarLanguage> getEnabledLanguagesInStandaloneMode() {
-    return enabledLanguages;
+    return enabledLanguages.get();
   }
 
   /**
@@ -88,13 +89,9 @@ public class LanguageSupportRepository {
    *
    * @return whether the effective selection changed
    */
-  public synchronized boolean setStandaloneEnabledLanguages(@Nullable Set<SonarLanguage> requested) {
+  public boolean setStandaloneEnabledLanguages(@Nullable Set<SonarLanguage> requested) {
     var next = restrictToStandaloneCatalog(requested);
-    if (next.equals(enabledLanguages)) {
-      return false;
-    }
-    enabledLanguages = next;
-    return true;
+    return !next.equals(enabledLanguages.getAndSet(next));
   }
 
   private Set<SonarLanguage> restrictToStandaloneCatalog(@Nullable Collection<SonarLanguage> requested) {

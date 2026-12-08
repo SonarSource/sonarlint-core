@@ -69,9 +69,12 @@ class LanguageSupportRepositoryTest {
     var repository = repository(null);
 
     assertThat(repository.getSupportedLanguagesInStandaloneMode()).containsExactly(SonarLanguage.JAVA, SonarLanguage.PYTHON);
-    assertThatThrownBy(() -> repository.getSupportedLanguagesInStandaloneMode().add(SonarLanguage.GO)).isInstanceOf(UnsupportedOperationException.class);
-    assertThatThrownBy(() -> repository.getEnabledLanguagesInStandaloneMode().clear()).isInstanceOf(UnsupportedOperationException.class);
-    assertThatThrownBy(() -> repository.getEnabledLanguagesInConnectedMode().clear()).isInstanceOf(UnsupportedOperationException.class);
+    var supported = repository.getSupportedLanguagesInStandaloneMode();
+    var enabledInStandalone = repository.getEnabledLanguagesInStandaloneMode();
+    var enabledInConnected = repository.getEnabledLanguagesInConnectedMode();
+    assertThatThrownBy(() -> supported.add(SonarLanguage.GO)).isInstanceOf(UnsupportedOperationException.class);
+    assertThatThrownBy(enabledInStandalone::clear).isInstanceOf(UnsupportedOperationException.class);
+    assertThatThrownBy(enabledInConnected::clear).isInstanceOf(UnsupportedOperationException.class);
   }
 
   @Test
