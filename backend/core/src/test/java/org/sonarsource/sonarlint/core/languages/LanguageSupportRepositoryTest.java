@@ -48,8 +48,8 @@ class LanguageSupportRepositoryTest {
 
     assertThat(repository.getEnabledLanguagesInStandaloneMode()).containsExactly(SonarLanguage.JAVA);
     assertThat(repository.getEnabledLanguagesInConnectedMode()).containsExactly(SonarLanguage.C, SonarLanguage.JAVA, SonarLanguage.PYTHON);
-    assertThat(repository.setEnabledLanguages(Set.of(SonarLanguage.PYTHON, SonarLanguage.C, SonarLanguage.GO))).isTrue();
-    assertThat(repository.setEnabledLanguages(Set.of(SonarLanguage.PYTHON, SonarLanguage.C))).isFalse();
+    assertThat(repository.setStandaloneEnabledLanguages(Set.of(SonarLanguage.PYTHON, SonarLanguage.C, SonarLanguage.GO))).isTrue();
+    assertThat(repository.setStandaloneEnabledLanguages(Set.of(SonarLanguage.PYTHON, SonarLanguage.C))).isFalse();
     assertThat(repository.getEnabledLanguagesInStandaloneMode()).containsExactly(SonarLanguage.PYTHON);
     assertThat(repository.getEnabledLanguagesInConnectedMode()).containsExactly(SonarLanguage.C, SonarLanguage.JAVA, SonarLanguage.PYTHON);
   }
@@ -59,9 +59,9 @@ class LanguageSupportRepositoryTest {
     var repository = repository(Set.of());
 
     assertThat(repository.getEnabledLanguagesInStandaloneMode()).isEmpty();
-    assertThat(repository.setEnabledLanguages(null)).isTrue();
+    assertThat(repository.setStandaloneEnabledLanguages(null)).isTrue();
     assertThat(repository.getEnabledLanguagesInStandaloneMode()).containsExactly(SonarLanguage.JAVA, SonarLanguage.PYTHON);
-    assertThat(repository.setEnabledLanguages(null)).isFalse();
+    assertThat(repository.setStandaloneEnabledLanguages(null)).isFalse();
   }
 
   @Test
@@ -83,7 +83,7 @@ class LanguageSupportRepositoryTest {
     var params = mock(InitializeParams.class);
     when(params.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(Language.JAVA, Language.PYTHON));
     when(params.getExtraSupportedLanguagesInConnectedMode()).thenReturn(Set.of(Language.C));
-    when(params.getEnabledLanguages()).thenReturn(enabled);
+    when(params.getStandaloneEnabledLanguages()).thenReturn(enabled);
     return new LanguageSupportRepository(params);
   }
 }

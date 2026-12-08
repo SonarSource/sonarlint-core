@@ -53,7 +53,7 @@ public class LanguageSupportRepository {
     connected.addAll(supportedLanguagesInStandaloneMode);
     connected.addAll(extraSupportedLanguagesInConnectedMode);
     this.supportedLanguagesInConnectedMode = Collections.unmodifiableSet(connected);
-    var requested = params.getEnabledLanguages();
+    var requested = params.getStandaloneEnabledLanguages();
     this.enabledLanguages = restrictToStandaloneCatalog(requested == null ? null : toSonarLanguages(requested));
   }
 
@@ -88,7 +88,7 @@ public class LanguageSupportRepository {
    *
    * @return whether the effective selection changed
    */
-  public synchronized boolean setEnabledLanguages(@Nullable Set<SonarLanguage> requested) {
+  public synchronized boolean setStandaloneEnabledLanguages(@Nullable Set<SonarLanguage> requested) {
     var next = restrictToStandaloneCatalog(requested);
     if (next.equals(enabledLanguages)) {
       return false;

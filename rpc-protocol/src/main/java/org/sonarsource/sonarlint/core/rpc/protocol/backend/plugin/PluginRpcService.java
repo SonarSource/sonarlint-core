@@ -55,6 +55,6 @@ public interface PluginRpcService {
    * Standalone plugins are reloaded so the new selection applies without restarting the backend.
    */
   @JsonNotification
-  void setEnabledLanguages(SetEnabledLanguagesParams params);
+  void setStandaloneEnabledLanguages(SetStandaloneEnabledLanguagesParams params);
 
 }

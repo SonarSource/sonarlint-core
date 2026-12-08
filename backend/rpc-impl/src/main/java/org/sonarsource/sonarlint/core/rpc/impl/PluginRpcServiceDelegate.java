@@ -29,7 +29,7 @@ import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.GetPluginStatusesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.GetPluginStatusesResponse;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.PluginRpcService;
-import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.SetEnabledLanguagesParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.SetStandaloneEnabledLanguagesParams;
 
 public class PluginRpcServiceDelegate extends AbstractRpcServiceDelegate implements PluginRpcService {
 
@@ -48,8 +48,8 @@ public class PluginRpcServiceDelegate extends AbstractRpcServiceDelegate impleme
   }
 
   @Override
-  public void setEnabledLanguages(SetEnabledLanguagesParams params) {
-    notify(() -> getBean(LanguageEnablementService.class).setEnabledLanguages(params.getEnabledLanguages()));
+  public void setStandaloneEnabledLanguages(SetStandaloneEnabledLanguagesParams params) {
+    notify(() -> getBean(LanguageEnablementService.class).setStandaloneEnabledLanguages(params.getStandaloneEnabledLanguages()));
   }
 
   @Nullable

@@ -51,9 +51,9 @@ public class LanguageEnablementService {
     this.eventPublisher = eventPublisher;
   }
 
-  public void setEnabledLanguages(@Nullable Set<Language> requested) {
+  public void setStandaloneEnabledLanguages(@Nullable Set<Language> requested) {
     var sonarLanguages = requested == null ? null : toSonarLanguages(requested);
-    if (languageSupportRepository.setEnabledLanguages(sonarLanguages)) {
+    if (languageSupportRepository.setStandaloneEnabledLanguages(sonarLanguages)) {
       var event = new StandaloneEnabledLanguagesChangedEvent(languageSupportRepository.getEnabledLanguagesInStandaloneMode());
       var logOutput = LOG.getTargetForCopy();
       // A single thread keeps successive changes in order.

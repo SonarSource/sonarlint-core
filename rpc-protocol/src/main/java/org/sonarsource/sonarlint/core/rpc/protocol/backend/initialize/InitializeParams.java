@@ -58,7 +58,7 @@ public class InitializeParams {
    * Languages the user asked to analyze in standalone mode. Bound scopes ignore this selection.
    * {@code null} means every language of the standalone catalog is enabled. Values outside that catalog are ignored.
    */
-  private final Set<Language> enabledLanguages;
+  private final Set<Language> standaloneEnabledLanguages;
   private final Set<String> disabledPluginKeysForAnalysis;
   private final List<SonarQubeConnectionConfigurationDto> sonarQubeConnections;
   private final List<SonarCloudConnectionConfigurationDto> sonarCloudConnections;
@@ -146,7 +146,7 @@ public class InitializeParams {
   /**
    * @param supportedLanguagesInStandaloneMode languages the IDE can analyze in standalone mode
    * @param extraSupportedLanguagesInConnectedMode languages the IDE can analyze only when a scope is bound
-   * @param enabledLanguages languages the user wants analyzed in standalone mode. Bound scopes ignore this selection.
+   * @param standaloneEnabledLanguages languages the user wants analyzed in standalone mode. Bound scopes ignore this selection.
    *        {@code null} enables every language of the standalone catalog
    */
   public InitializeParams(
@@ -171,7 +171,7 @@ public class InitializeParams {
     boolean automaticAnalysisEnabled,
     @Nullable TelemetryMigrationDto telemetryMigration,
     LogLevel logLevel,
-    @Nullable Set<Language> enabledLanguages) {
+    @Nullable Set<Language> standaloneEnabledLanguages) {
     this.clientConstantInfo = clientConstantInfo;
     this.telemetryConstantAttributes = telemetryConstantAttributes;
     this.httpConfiguration = httpConfiguration;
@@ -183,7 +183,7 @@ public class InitializeParams {
     this.connectedModeEmbeddedPluginPathsByKey = connectedModeEmbeddedPluginPathsByKey;
     this.supportedLanguagesInStandaloneMode = supportedLanguagesInStandaloneMode;
     this.extraSupportedLanguagesInConnectedMode = extraSupportedLanguagesInConnectedMode;
-    this.enabledLanguages = enabledLanguages;
+    this.standaloneEnabledLanguages = standaloneEnabledLanguages;
     this.disabledPluginKeysForAnalysis = disabledPluginKeysForAnalysis;
     this.sonarQubeConnections = sonarQubeConnections;
     this.sonarCloudConnections = sonarCloudConnections;
@@ -247,8 +247,8 @@ public class InitializeParams {
    * {@code null} means the client did not send a selection, and every language of the standalone catalog stays enabled.
    */
   @CheckForNull
-  public Set<Language> getEnabledLanguages() {
-    return enabledLanguages;
+  public Set<Language> getStandaloneEnabledLanguages() {
+    return standaloneEnabledLanguages;
   }
 
   public List<SonarQubeConnectionConfigurationDto> getSonarQubeConnections() {

@@ -27,12 +27,12 @@ import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
 /**
  * The languages the user wants analyzed in standalone mode. Bound configuration scopes ignore this selection.
  */
-public class SetEnabledLanguagesParams {
+public class SetStandaloneEnabledLanguagesParams {
 
-  private final Set<Language> enabledLanguages;
+  private final Set<Language> standaloneEnabledLanguages;
 
-  public SetEnabledLanguagesParams(@Nullable Set<Language> enabledLanguages) {
-    this.enabledLanguages = enabledLanguages;
+  public SetStandaloneEnabledLanguagesParams(@Nullable Set<Language> standaloneEnabledLanguages) {
+    this.standaloneEnabledLanguages = standaloneEnabledLanguages;
   }
 
   /**
@@ -40,7 +40,7 @@ public class SetEnabledLanguagesParams {
    *         every standalone language. Bound scopes are not affected.
    */
   @CheckForNull
-  public Set<Language> getEnabledLanguages() {
-    return enabledLanguages;
+  public Set<Language> getStandaloneEnabledLanguages() {
+    return standaloneEnabledLanguages;
   }
 }

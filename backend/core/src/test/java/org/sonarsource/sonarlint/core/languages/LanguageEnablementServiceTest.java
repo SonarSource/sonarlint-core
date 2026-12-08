@@ -58,7 +58,7 @@ class LanguageEnablementServiceTest {
     var repository = repository(Set.of());
     service = new LanguageEnablementService(repository, publisher);
 
-    service.setEnabledLanguages(null);
+    service.setStandaloneEnabledLanguages(null);
 
     assertThat(repository.getEnabledLanguagesInStandaloneMode()).containsExactly(SonarLanguage.JAVA);
     assertThat(repository.getEnabledLanguagesInConnectedMode()).containsExactlyInAnyOrder(SonarLanguage.JAVA, SonarLanguage.C);
@@ -70,7 +70,7 @@ class LanguageEnablementServiceTest {
   void should_not_publish_when_the_selection_does_not_change() {
     service = new LanguageEnablementService(repository(null), publisher);
 
-    service.setEnabledLanguages(Set.of(Language.JAVA, Language.C));
+    service.setStandaloneEnabledLanguages(Set.of(Language.JAVA, Language.C));
 
     verify(publisher, after(200).never()).publishEvent(any(Object.class));
   }
@@ -82,7 +82,7 @@ class LanguageEnablementServiceTest {
     doAnswer(invocation -> publishingThread.complete(Thread.currentThread())).when(publisher).publishEvent(any(Object.class));
     service = new LanguageEnablementService(repository(null), publisher);
 
-    service.setEnabledLanguages(Set.of());
+    service.setStandaloneEnabledLanguages(Set.of());
 
     assertThat(publishingThread.get(5, TimeUnit.SECONDS)).isNotSameAs(callingThread);
     verify(publisher).publishEvent(new StandaloneEnabledLanguagesChangedEvent(Set.of()));
@@ -95,8 +95,8 @@ class LanguageEnablementServiceTest {
     }).doNothing().when(publisher).publishEvent(any(Object.class));
     service = new LanguageEnablementService(repository(null), publisher);
 
-    service.setEnabledLanguages(Set.of());
-    service.setEnabledLanguages(null);
+    service.setStandaloneEnabledLanguages(Set.of());
+    service.setStandaloneEnabledLanguages(null);
 
     verify(publisher, timeout(5000)).publishEvent(new StandaloneEnabledLanguagesChangedEvent(Set.of(SonarLanguage.JAVA)));
   }
@@ -105,7 +105,7 @@ class LanguageEnablementServiceTest {
     var params = mock(InitializeParams.class);
     when(params.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(Language.JAVA));
     when(params.getExtraSupportedLanguagesInConnectedMode()).thenReturn(Set.of(Language.C));
-    when(params.getEnabledLanguages()).thenReturn(enabled);
+    when(params.getStandaloneEnabledLanguages()).thenReturn(enabled);
     return new LanguageSupportRepository(params);
   }
 }

@@ -27,7 +27,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.ArtifactSource
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.GetPluginStatusesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.PluginStateDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.PluginStatusDto;
-import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.SetEnabledLanguagesParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.SetStandaloneEnabledLanguagesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.plugin.DidChangePluginStatusesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintBackendFixture.FakeSonarLintRpcClient;
@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 /**
- * Covers the standalone language selection: {@code InitializeParams.enabledLanguages}, {@code plugin/setEnabledLanguages},
+ * Covers the standalone language selection: {@code InitializeParams.standaloneEnabledLanguages}, {@code plugin/setStandaloneEnabledLanguages},
  * the {@code DISABLED} state, and the null-scope status notification sent for global settings.
  */
 class StandaloneLanguageSelectionMediumTests {
@@ -54,7 +54,7 @@ class StandaloneLanguageSelectionMediumTests {
     var backend = harness.newBackend()
       .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
       .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.JAVA)
-      .withUserEnabledLanguages(Language.JAVA)
+      .withStandaloneEnabledLanguages(Language.JAVA)
       .start();
 
     var statuses = backend.getPluginService().getPluginStatuses(new GetPluginStatusesParams(null)).join().getPluginStatuses();
@@ -71,13 +71,13 @@ class StandaloneLanguageSelectionMediumTests {
       .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
       .start(client);
 
-    backend.getPluginService().setEnabledLanguages(new SetEnabledLanguagesParams(Set.of()));
+    backend.getPluginService().setStandaloneEnabledLanguages(new SetStandaloneEnabledLanguagesParams(Set.of()));
 
     await().atMost(20, SECONDS).untilAsserted(() -> assertLatestState(client, null, Language.PYTHON, PluginStateDto.DISABLED));
     assertThat(statusOf(backend.getPluginService().getPluginStatuses(new GetPluginStatusesParams(null)).join().getPluginStatuses(), Language.PYTHON).getState())
       .isEqualTo(PluginStateDto.DISABLED);
 
-    backend.getPluginService().setEnabledLanguages(new SetEnabledLanguagesParams(null));
+    backend.getPluginService().setStandaloneEnabledLanguages(new SetStandaloneEnabledLanguagesParams(null));
 
     await().atMost(20, SECONDS).untilAsserted(() -> assertLatestState(client, null, Language.PYTHON, PluginStateDto.ACTIVE));
     assertThat(client.getPluginStatusChanges()).extracting(DidChangePluginStatusesParams::getConfigScopeId).containsOnlyNulls();
@@ -92,7 +92,7 @@ class StandaloneLanguageSelectionMediumTests {
       .withUnboundConfigScope(UNBOUND_SCOPE)
       .start(client);
 
-    backend.getPluginService().setEnabledLanguages(new SetEnabledLanguagesParams(Set.of(Language.JAVA)));
+    backend.getPluginService().setStandaloneEnabledLanguages(new SetStandaloneEnabledLanguagesParams(Set.of(Language.JAVA)));
 
     await().atMost(20, SECONDS).untilAsserted(() -> {
       assertLatestState(client, null, Language.PYTHON, PluginStateDto.DISABLED);
@@ -117,7 +117,7 @@ class StandaloneLanguageSelectionMediumTests {
     await().atMost(20, SECONDS).untilAsserted(() -> assertThat(client.getPluginStatusChanges()).isNotEmpty());
     var boundNotificationsBefore = notificationsFor(client, BOUND_SCOPE).size();
 
-    backend.getPluginService().setEnabledLanguages(new SetEnabledLanguagesParams(Set.of()));
+    backend.getPluginService().setStandaloneEnabledLanguages(new SetStandaloneEnabledLanguagesParams(Set.of()));
 
     await().atMost(20, SECONDS).untilAsserted(() -> {
       assertLatestState(client, null, Language.PYTHON, PluginStateDto.DISABLED);
