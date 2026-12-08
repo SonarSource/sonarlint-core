@@ -39,6 +39,8 @@ public class StaticResourceStorage {
   private static final SonarLintLogger LOG = SonarLintLogger.get();
   static final String EXTRACTED_DIRECTORY = "extracted";
   public static final String EXTRACTION_COMPLETE = ".complete";
+  public static final String DOWNLOAD_TEMPORARY_PREFIX = ".download-";
+  public static final String DOWNLOAD_TEMPORARY_SUFFIX = ".tmp";
 
   private final Path root;
 
@@ -68,7 +70,7 @@ public class StaticResourceStorage {
   public Path store(String hash, String filename, byte[] bytes) throws IOException {
     var target = file(hash, filename);
     Files.createDirectories(target.getParent());
-    var temporary = Files.createTempFile(target.getParent(), ".download-", ".tmp");
+    var temporary = createDownloadTemporary(target.getParent());
     try {
       Files.write(temporary, bytes);
       moveIntoPlace(temporary, target);
@@ -76,6 +78,14 @@ public class StaticResourceStorage {
       Files.deleteIfExists(temporary);
     }
     return target;
+  }
+
+  /**
+   * Creates an empty download file in {@code directory}, named {@code .download-<digits>.tmp} so crash leftovers can be
+   * told apart from cached resources.
+   */
+  public static Path createDownloadTemporary(Path directory) throws IOException {
+    return Files.createTempFile(directory, DOWNLOAD_TEMPORARY_PREFIX, DOWNLOAD_TEMPORARY_SUFFIX);
   }
 
   private static void moveIntoPlace(Path temporary, Path target) throws IOException {

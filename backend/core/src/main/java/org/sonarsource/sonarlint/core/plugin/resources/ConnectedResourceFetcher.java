@@ -46,7 +46,7 @@ import org.sonarsource.sonarlint.core.serverconnection.storage.StaticResourceSto
 public class ConnectedResourceFetcher implements ResourceFetcher {
 
   private static final Duration STALE_EXTRACTING_AGE = Duration.ofHours(1);
-  private static final String EXTRACTING_PREFIX = ".extracting-";
+  static final String EXTRACTING_PREFIX = ".extracting-";
 
   private final String connectionId;
   private final Map<String, StoredPlugin> plugins;
@@ -252,19 +252,40 @@ public class ConnectedResourceFetcher implements ResourceFetcher {
     }
   }
 
-  private static void deleteStaleExtractingDirectories(Path destination) {
+  /**
+   * Deletes crash leftovers in the parent of {@code destination} once they are older than an hour.
+   * That covers {@code .extracting-} directories and {@code .download-*.tmp} files. A newer entry is left in place,
+   * and a failed sweep does not block extraction.
+   */
+  static void deleteStaleExtractingDirectories(Path destination) {
     var parent = destination.getParent();
     if (parent == null || !Files.isDirectory(parent)) {
       return;
     }
     var cutoff = Instant.now().minus(STALE_EXTRACTING_AGE);
     try (var children = Files.list(parent)) {
-      for (var child : children.filter(path -> path.getFileName().toString().startsWith(EXTRACTING_PREFIX)).toList()) {
+      for (var child : children.filter(path -> isStagingLeftover(path.getFileName().toString())).toList()) {
         deleteExtractingDirectoryIfStale(child, cutoff);
       }
     } catch (IOException | UncheckedIOException ignored) {
       // A failed sweep must not block the extraction.
     }
+  }
+
+  private static boolean isStagingLeftover(String name) {
+    return name.startsWith(EXTRACTING_PREFIX) || isDownloadTemporary(name);
+  }
+
+  /**
+   * {@code Files.createTempFile} names these {@code .download-} plus an unsigned long plus {@code .tmp}.
+   * Requiring the digits avoids deleting a real resource that merely starts with that prefix.
+   */
+  private static boolean isDownloadTemporary(String name) {
+    if (!name.startsWith(StaticResourceStorage.DOWNLOAD_TEMPORARY_PREFIX) || !name.endsWith(StaticResourceStorage.DOWNLOAD_TEMPORARY_SUFFIX)) {
+      return false;
+    }
+    var random = name.substring(StaticResourceStorage.DOWNLOAD_TEMPORARY_PREFIX.length(), name.length() - StaticResourceStorage.DOWNLOAD_TEMPORARY_SUFFIX.length());
+    return !random.isEmpty() && random.chars().allMatch(Character::isDigit);
   }
 
   private static void deleteExtractingDirectoryIfStale(Path child, Instant cutoff) {
@@ -273,7 +294,7 @@ public class ConnectedResourceFetcher implements ResourceFetcher {
         deleteRecursively(child);
       }
     } catch (IOException | UncheckedIOException ignored) {
-      // Another process may still be writing this extracting directory.
+      // Another process may still be writing this staging entry.
     }
   }
 

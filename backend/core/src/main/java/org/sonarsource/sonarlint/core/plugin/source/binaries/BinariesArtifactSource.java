@@ -86,7 +86,7 @@ public class BinariesArtifactSource implements ArtifactSource {
   BinariesArtifactSource(UserPaths userPaths, HttpClientProvider httpClientProvider,
     ApplicationEventPublisher eventPublisher, @Qualifier("pluginDownloadExecutor") ExecutorService downloadExecutor,
     BinariesSignatureVerifier signatureVerifier, BinariesLocalCacheManager binariesLocalCacheManager) {
-    this.cacheBaseDirectory = userPaths.getStorageRoot().resolve(CACHE_SUBDIR);
+    this.cacheBaseDirectory = cacheDirectory(userPaths.getStorageRoot());
     this.httpClientProvider = httpClientProvider;
     this.signatureVerifier = signatureVerifier;
     this.cacheManager = binariesLocalCacheManager;
@@ -287,6 +287,23 @@ public class BinariesArtifactSource implements ArtifactSource {
         FileUtils.copyInputStreamToFile(inputStream, destination.toFile());
       }
     }
+  }
+
+  /**
+   * Root of the on-demand plugin cache. Each plugin version lives in {@code <root>/<artifactKey>/<version>}. After a
+   * plugin is downloaded, {@link BinariesLocalCacheManager#cleanupOldVersions} deletes its other version directories
+   * once they have not been modified for 60 days, so an IDE still on an older version keeps its files meanwhile.
+   */
+  public static Path cacheDirectory(Path storageRoot) {
+    return storageRoot.resolve(CACHE_SUBDIR);
+  }
+
+  /**
+   * Directory that holds one version of an on-demand plugin, including the static resources fetched for it. It is
+   * deleted with that version, following the rules of {@link #cacheDirectory}.
+   */
+  public static Path versionDirectory(Path storageRoot, String artifactKey, String version) {
+    return cacheDirectory(storageRoot).resolve(artifactKey).resolve(version);
   }
 
   private Path buildArtifactLocalPath(BinariesArtifact artifact) {

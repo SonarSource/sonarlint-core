@@ -32,41 +32,42 @@ import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import javax.annotation.Nullable;
 import org.apache.commons.io.FileUtils;
 import org.sonar.api.scanner.ResourceFetcher;
 import org.sonarsource.sonarlint.core.UserPaths;
 import org.sonarsource.sonarlint.core.http.HttpClient;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
+import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifactSource;
+import org.sonarsource.sonarlint.core.serverconnection.storage.StaticResourceStorage;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * Downloads a standalone static resource from the {@code resources/} directory of the exploded ZIP
- * that contains the catalog JAR under {@code plugin/}.
- * Each call downloads the file again. Files are stored under the work directory, one directory per plugin version,
- * because an extraction is never replaced once it has been published.
+ * Returns a standalone static resource from
+ * {@code {storageRoot}/ondemand-plugins/{key}/{version}/resources/{resourcePath}}, downloading it on first use from the
+ * {@code resources/} directory of the exploded ZIP that contains the catalog JAR under {@code plugin/}.
+ * Resources sit in the plugin's version directory, so they follow its cleanup: a newer plugin download deletes the
+ * other versions once they are 60 days old (see {@link BinariesArtifactSource#cacheDirectory}). Until then, an older
+ * version keeps its resources for the IDEs that still use it.
  */
 public class StandaloneResourceFetcher implements ResourceFetcher {
 
-  private static final String STANDALONE_RESOURCES = "standalone-resources";
   private static final String PLUGIN_DIRECTORY = "plugin";
-  private static final String RESOURCES_DIRECTORY = "resources";
+  private static final String RESOURCES = "resources";
+  private static final String EXTRACTED_SUFFIX = ".extracted";
 
-  private final Path workDir;
+  private final Path storageRoot;
   private final Downloader downloader;
   private final Catalog catalog;
 
   @Autowired
   public StandaloneResourceFetcher(UserPaths userPaths, HttpClientProvider httpClientProvider) {
-    this(userPaths.getWorkDir(), (url, target) -> download(httpClientProvider, url, target), StandaloneResourceFetcher::findCatalogEntry);
+    this(userPaths.getStorageRoot(), (url, target) -> download(httpClientProvider, url, target), StandaloneResourceFetcher::findCatalogEntry);
   }
 
-  StandaloneResourceFetcher(Path workDir, HttpClientProvider httpClientProvider) {
-    this(workDir, (url, target) -> download(httpClientProvider, url, target), StandaloneResourceFetcher::findCatalogEntry);
-  }
-
-  StandaloneResourceFetcher(Path workDir, Downloader downloader, Catalog catalog) {
-    this.workDir = workDir;
+  StandaloneResourceFetcher(Path storageRoot, Downloader downloader, Catalog catalog) {
+    this.storageRoot = storageRoot;
     this.downloader = downloader;
     this.catalog = catalog;
   }
@@ -74,26 +75,62 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   @Override
   public Path fetch(String pluginKey, String resourcePath) {
     var entry = requireEntry(pluginKey, resourcePath);
-    var versionDirectory = versionDirectory(pluginKey, entry.version());
-    var stored = downloadTo(resourceFile(versionDirectory, resourcePath), resourceUrl(entry.downloadUrl(), resourcePath));
-    deleteOtherVersions(versionDirectory);
-    return stored;
+    var target = resourceFile(pluginKey, entry.version(), resourcePath);
+    if (Files.isRegularFile(target)) {
+      return target;
+    }
+    Path temporary = null;
+    try {
+      temporary = downloader.download(resourceUrl(entry.downloadUrl(), resourcePath), target);
+      moveAtomically(temporary, target);
+      temporary = null;
+      return target;
+    } catch (IOException e) {
+      throw new UncheckedIOException("Cannot store static resource '" + target.getFileName() + "'", e);
+    } finally {
+      deleteQuietly(temporary);
+    }
   }
 
+  /**
+   * Standalone downloads have no checksum, so a fresh download is extracted from its temporary file and only then moved
+   * into the cache. When extraction fails, an archive that cannot be read, such as a proxy error page, is deleted so the
+   * next call downloads it again. A readable archive is kept, because the failure came from writing the extraction, for
+   * example a full disk.
+   */
   @Override
   public Path fetchAndExtract(String pluginKey, String resourcePath) {
     ResourceArchives.requireExtractable(pluginKey, resourcePath);
-    var archive = fetch(pluginKey, resourcePath);
-    var destination = archive.resolveSibling(archive.getFileName() + ".extracted");
-    var extracting = destination.resolveSibling(".extracting-" + UUID.randomUUID());
+    var entry = requireEntry(pluginKey, resourcePath);
+    var archive = resourceFile(pluginKey, entry.version(), resourcePath);
+    var destination = archive.resolveSibling(archive.getFileName() + EXTRACTED_SUFFIX);
+    ConnectedResourceFetcher.deleteStaleExtractingDirectories(destination);
+    var complete = destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE);
+    if (Files.isRegularFile(complete)) {
+      return destination;
+    }
+    var extracting = destination.resolveSibling(ConnectedResourceFetcher.EXTRACTING_PREFIX + UUID.randomUUID());
+    Path downloaded = null;
     try {
       Files.createDirectories(extracting);
-      ResourceArchives.extract(resourcePath, archive, extracting);
-      ConnectedResourceFetcher.publishExtraction(extracting, destination);
+      if (!Files.isRegularFile(archive)) {
+        downloaded = downloader.download(resourceUrl(entry.downloadUrl(), resourcePath), archive);
+      }
+      extractKeepingReadableArchive(resourcePath, downloaded == null ? archive : downloaded, archive, extracting);
+      if (downloaded != null) {
+        moveAtomically(downloaded, archive);
+        downloaded = null;
+      }
+      Files.writeString(extracting.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), "");
+      publishExtraction(extracting, destination);
+      if (!ConnectedResourceFetcher.extractionRemainsComplete(complete)) {
+        throw new IOException("Extracted resource '" + resourcePath + "' for plugin '" + pluginKey + "' is incomplete");
+      }
       return destination;
     } catch (IOException e) {
       throw new UncheckedIOException("Cannot extract '" + resourcePath + "' for plugin '" + pluginKey + "'", e);
     } finally {
+      deleteQuietly(downloaded);
       FileUtils.deleteQuietly(extracting.toFile());
     }
   }
@@ -103,8 +140,48 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
    * {@code <aid>-<version>/resources/...}, so the resources live in the sibling of the JAR's directory.
    */
   static String resourceUrl(String jarDownloadUrl, String resourcePath) {
-    var resources = URI.create(jarDownloadUrl).resolve("../" + RESOURCES_DIRECTORY + "/");
+    var resources = URI.create(jarDownloadUrl).resolve("../" + RESOURCES + "/");
     return resources.resolve(encodeResourcePath(resourcePath)).toString();
+  }
+
+  /**
+   * Moves {@code extracting} into {@code destination} unless that directory is already complete, in which case the
+   * complete directory is kept and {@code extracting} is deleted. An incomplete destination is replaced. Races with
+   * another process publishing at the same time are handled by the {@link ConnectedResourceFetcher} helpers this
+   * delegates to, which are tested there.
+   */
+  static void publishExtraction(Path extracting, Path destination) throws IOException {
+    var complete = destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE);
+    if (Files.isRegularFile(complete) || ConnectedResourceFetcher.keepNewlyCompletedExtraction(destination)) {
+      FileUtils.deleteQuietly(extracting.toFile());
+      return;
+    }
+    ConnectedResourceFetcher.publishExtraction(extracting, destination);
+  }
+
+  /**
+   * Extracts {@code source}, which is either the cached {@code archive} or a fresh download. On failure, an unreadable
+   * source is deleted, and a readable fresh download is cached so the next call does not download it again.
+   */
+  private static void extractKeepingReadableArchive(String resourcePath, Path source, Path archive, Path destination) throws IOException {
+    try {
+      ResourceArchives.extract(resourcePath, source, destination);
+    } catch (IOException | RuntimeException e) {
+      if (!ResourceArchives.isReadable(resourcePath, source)) {
+        FileUtils.deleteQuietly(source.toFile());
+      } else if (!source.equals(archive)) {
+        cacheQuietly(source, archive, e);
+      }
+      throw e;
+    }
+  }
+
+  private static void cacheQuietly(Path download, Path archive, Exception extractionFailure) {
+    try {
+      moveAtomically(download, archive);
+    } catch (IOException moveFailure) {
+      extractionFailure.addSuppressed(moveFailure);
+    }
   }
 
   private CatalogEntry requireEntry(String pluginKey, String resourcePath) {
@@ -127,8 +204,17 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
       .map(artifact -> new CatalogEntry(artifact.version(), artifact.downloadUrl()));
   }
 
+  private Path resourceFile(String pluginKey, String version, String resourcePath) {
+    var resources = BinariesArtifactSource.versionDirectory(storageRoot, pluginKey, version).resolve(RESOURCES).normalize();
+    var file = resources.resolve(resourcePath).normalize();
+    if (!file.startsWith(resources)) {
+      throw new IllegalArgumentException("Invalid static resource path: " + resourcePath);
+    }
+    return file;
+  }
+
   /**
-   * Creates the temporary file only after the response succeeds, then streams the body into it.
+   * Creates the temporary file next to {@code target} only after the response succeeds, then streams the body into it.
    */
   static Path download(HttpClientProvider httpClientProvider, String url, Path target) {
     var httpClient = httpClientProvider.getHttpClientWithoutAuth();
@@ -144,7 +230,7 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     Path temporary;
     try {
       Files.createDirectories(target.getParent());
-      temporary = Files.createTempFile(target.getParent(), ".download-", ".tmp");
+      temporary = StaticResourceStorage.createDownloadTemporary(target.getParent());
     } catch (IOException e) {
       throw new UncheckedIOException("Failed to download static resource from " + url, e);
     }
@@ -157,58 +243,17 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     }
   }
 
-  private Path downloadTo(Path target, String url) {
-    Path temporary = null;
-    try {
-      temporary = downloader.download(url, target);
-      moveAtomically(temporary, target);
-      temporary = null;
-      return target;
-    } catch (IOException e) {
-      throw new UncheckedIOException("Cannot store static resource '" + target.getFileName() + "'", e);
-    } finally {
-      if (temporary != null) {
-        FileUtils.deleteQuietly(temporary.toFile());
-      }
-    }
-  }
-
-  private Path versionDirectory(String pluginKey, String version) {
-    return workDir.resolve(STANDALONE_RESOURCES).resolve(pluginKey).resolve(version).normalize();
-  }
-
-  private static Path resourceFile(Path versionDirectory, String resourcePath) {
-    var file = versionDirectory.resolve(resourcePath).normalize();
-    if (!file.startsWith(versionDirectory)) {
-      throw new IllegalArgumentException("Invalid static resource path: " + resourcePath);
-    }
-    return file;
-  }
-
-  /**
-   * A plugin upgrade leaves the previous version's downloads and extractions behind. Remove those sibling directories
-   * once the current version is stored. A failed cleanup must not fail the download.
-   */
-  private static void deleteOtherVersions(Path versionDirectory) {
-    var pluginDirectory = versionDirectory.getParent();
-    if (pluginDirectory == null) {
-      return;
-    }
-    var currentVersion = versionDirectory.getFileName();
-    try (var children = Files.list(pluginDirectory)) {
-      for (var child : children.filter(path -> !currentVersion.equals(path.getFileName())).toList()) {
-        FileUtils.deleteQuietly(child.toFile());
-      }
-    } catch (IOException | UncheckedIOException ignored) {
-      // The next fetch tries again.
-    }
-  }
-
   private static void moveAtomically(Path source, Path target) throws IOException {
     try {
       Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     } catch (AtomicMoveNotSupportedException e) {
       Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+    }
+  }
+
+  private static void deleteQuietly(@Nullable Path path) {
+    if (path != null) {
+      FileUtils.deleteQuietly(path.toFile());
     }
   }
 
@@ -237,6 +282,9 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   record CatalogEntry(String version, String downloadUrl) {
   }
 
+  /**
+   * Downloads {@code url} into a new temporary file next to {@code target} and returns that file.
+   */
   @FunctionalInterface
   interface Downloader {
     Path download(String url, Path target) throws IOException;

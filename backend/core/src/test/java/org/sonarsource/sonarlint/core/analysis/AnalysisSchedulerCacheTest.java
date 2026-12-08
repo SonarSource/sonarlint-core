@@ -143,6 +143,7 @@ class AnalysisSchedulerCacheTest {
   private static UserPaths mockUserPaths(Path tempDir) {
     var userPaths = mock(UserPaths.class);
     when(userPaths.getWorkDir()).thenReturn(tempDir.resolve("work"));
+    when(userPaths.getStorageRoot()).thenReturn(tempDir.resolve("storage"));
     return userPaths;
   }
 
