@@ -140,6 +140,11 @@ public class LanguageEnablementSuggestionService {
       .filter(alreadySuggested::add)
       .map(language -> Language.valueOf(language.name()))
       .collect(Collectors.toSet());
+    // The scope may have been removed after the check above, once its state was already cleared: forget what was just recorded
+    if (!isOpen(configurationScopeId)) {
+      alreadySuggestedByScope.remove(configurationScopeId, alreadySuggested);
+      return;
+    }
     if (!languages.isEmpty()) {
       client.suggestEnablingLanguages(new SuggestEnablingLanguagesParams(configurationScopeId, languages, trigger));
     }

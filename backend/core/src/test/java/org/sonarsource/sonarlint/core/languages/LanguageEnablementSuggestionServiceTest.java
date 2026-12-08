@@ -153,6 +153,21 @@ class LanguageEnablementSuggestionServiceTest {
   }
 
   @Test
+  void should_forget_a_scope_removed_while_its_languages_are_recorded() {
+    createService(Set.of());
+    var scope = new ConfigurationScope(SCOPE, null, true, SCOPE);
+    // Open for the two checks before recording the languages, removed right after, then added again
+    when(configurationRepository.getConfigurationScope(SCOPE)).thenReturn(scope, scope, null, scope);
+    var uri = URI.create("file:///src/Foo.java");
+
+    underTest.onFileOpened(new FileOpenedEvent(SCOPE, uri));
+    verify(client, never()).suggestEnablingLanguages(any());
+    underTest.onFileOpened(new FileOpenedEvent(SCOPE, uri));
+
+    verify(client, times(1)).suggestEnablingLanguages(any());
+  }
+
+  @Test
   void should_not_scan_a_scope_removed_before_its_scan_runs() {
     createService(Set.of());
     when(configurationRepository.getConfigurationScope(SCOPE)).thenReturn(new ConfigurationScope(SCOPE, null, true, SCOPE), (ConfigurationScope) null);
