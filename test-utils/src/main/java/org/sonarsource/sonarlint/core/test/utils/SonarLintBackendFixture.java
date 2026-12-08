@@ -80,6 +80,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.connection.ConnectionS
 import org.sonarsource.sonarlint.core.rpc.protocol.client.embeddedserver.EmbeddedServerStartedParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.event.DidReceiveServerHotspotEvent;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.fix.FixSuggestionDto;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.DidChangeHotspotsAvailabilityParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.HotspotDetailsDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.RaisedHotspotDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.http.GetProxyPasswordAuthenticationResponse;
@@ -698,6 +699,8 @@ public class SonarLintBackendFixture {
     private final List<DidChangeTaintVulnerabilitiesParams> taintVulnerabilityChanges = new CopyOnWriteArrayList<>();
     private final List<DidChangeDependencyRisksParams> dependencyRiskChanges = new CopyOnWriteArrayList<>();
     private final List<DidChangePluginStatusesParams> pluginStatusChanges = new CopyOnWriteArrayList<>();
+    private final List<DidChangeHotspotsAvailabilityParams> hotspotsAvailabilityChanges = new CopyOnWriteArrayList<>();
+    private final Map<String, Boolean> hotspotsAvailabilityByScopeId = new ConcurrentHashMap<>();
     private final Map<String, String> matchedBranchPerScopeId;
     private final Map<String, Path> baseDirsByConfigScope;
     private final Map<String, Set<String>> fileExclusionsByConfigScope;
@@ -983,6 +986,28 @@ public class SonarLintBackendFixture {
 
     public List<DidChangePluginStatusesParams> getPluginStatusChanges() {
       return pluginStatusChanges;
+    }
+
+    @Override
+    public void didChangeHotspotsAvailability(String configurationScopeId, boolean available) {
+      hotspotsAvailabilityChanges.add(new DidChangeHotspotsAvailabilityParams(configurationScopeId, available));
+      hotspotsAvailabilityByScopeId.put(configurationScopeId, available);
+    }
+
+    public List<DidChangeHotspotsAvailabilityParams> getHotspotsAvailabilityChanges() {
+      return hotspotsAvailabilityChanges;
+    }
+
+    @CheckForNull
+    public Boolean getHotspotsAvailabilityForScope(String configScopeId) {
+      return hotspotsAvailabilityByScopeId.get(configScopeId);
+    }
+
+    public List<Boolean> getHotspotsAvailabilityHistoryForScope(String configScopeId) {
+      return hotspotsAvailabilityChanges.stream()
+        .filter(change -> configScopeId.equals(change.getConfigurationScopeId()))
+        .map(DidChangeHotspotsAvailabilityParams::isAvailable)
+        .toList();
     }
 
     public Queue<LogParams> getLogs() {

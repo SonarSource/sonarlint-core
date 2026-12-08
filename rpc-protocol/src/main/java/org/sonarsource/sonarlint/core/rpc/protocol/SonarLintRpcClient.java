@@ -55,6 +55,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.GetBaseDirParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.GetBaseDirResponse;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.ListFilesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.ListFilesResponse;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.DidChangeHotspotsAvailabilityParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.RaiseHotspotsParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.ShowHotspotParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.http.CheckServerTrustedParams;
@@ -393,6 +394,16 @@ public interface SonarLintRpcClient {
    */
   @JsonNotification
   default void didChangePluginStatuses(DidChangePluginStatusesParams params) {
+  }
+
+  /**
+   * Called whenever hotspot availability changes for a configuration scope
+   * (for example when plugins are loaded/reloaded, binding changes, or the server lacks the hotspot API).
+   * Standalone configuration scopes are always {@code false}.
+   * Clients can use this notification to show or hide the Security Hotspots UI.
+   */
+  @JsonNotification
+  default void didChangeHotspotsAvailability(DidChangeHotspotsAvailabilityParams params) {
   }
 
 }

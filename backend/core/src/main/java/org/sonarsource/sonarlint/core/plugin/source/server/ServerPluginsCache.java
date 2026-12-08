@@ -29,8 +29,11 @@ import org.sonarsource.sonarlint.core.SonarQubeClientManager;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
 import org.sonarsource.sonarlint.core.event.ConnectionConfigurationRemovedEvent;
 import org.sonarsource.sonarlint.core.event.ConnectionConfigurationUpdatedEvent;
+import org.sonarsource.sonarlint.core.event.ConnectionCredentialsChangedEvent;
 import org.sonarsource.sonarlint.core.serverapi.plugins.ServerPlugin;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 
 public class ServerPluginsCache {
 
@@ -65,5 +68,11 @@ public class ServerPluginsCache {
   @EventListener
   public void connectionUpdated(ConnectionConfigurationUpdatedEvent event) {
     cache.invalidate(event.updatedConnectionId());
+  }
+
+  @EventListener
+  @Order(Ordered.HIGHEST_PRECEDENCE)
+  public void credentialsChanged(ConnectionCredentialsChangedEvent event) {
+    cache.invalidate(event.getConnectionId());
   }
 }

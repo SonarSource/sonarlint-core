@@ -38,15 +38,20 @@ import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.tracing.Trace;
 import org.sonarsource.sonarlint.core.event.BindingConfigChangedEvent;
 import org.sonarsource.sonarlint.core.event.ConnectionConfigurationRemovedEvent;
+import org.sonarsource.sonarlint.core.event.ConnectionCredentialsChangedEvent;
 import org.sonarsource.sonarlint.core.fs.ClientFileSystemService;
 import org.sonarsource.sonarlint.core.plugin.PluginLifecycleService;
 import org.sonarsource.sonarlint.core.plugin.PluginsConfiguration;
+import org.sonarsource.sonarlint.core.plugin.PluginsReloadedEvent;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.plugin.resources.ConnectedResourceFetcher;
 import org.sonarsource.sonarlint.core.plugin.resources.StandaloneResourceFetcher;
 import org.sonarsource.sonarlint.core.storage.StorageService;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 
 import static org.sonarsource.sonarlint.core.commons.tracing.Trace.startChild;
 
@@ -62,12 +67,14 @@ public class AnalysisSchedulerCache {
   private final StorageService storageService;
   private final SonarQubeClientManager sonarQubeClientManager;
   private final StandaloneResourceFetcher standaloneResourceFetcher;
+  private final ApplicationEventPublisher eventPublisher;
   private final AtomicReference<AnalysisScheduler> standaloneScheduler = new AtomicReference<>();
   private final ConcurrentHashMap<String, AnalysisScheduler> connectedSchedulerByConnectionId = new ConcurrentHashMap<>();
 
   public AnalysisSchedulerCache(UserPaths userPaths, ConfigurationRepository configurationRepository,
     NodeJsService nodeJsService, PluginsService pluginsService, PluginLifecycleService pluginLifecycleService, ClientFileSystemService clientFileSystemService,
-    StorageService storageService, SonarQubeClientManager sonarQubeClientManager, StandaloneResourceFetcher standaloneResourceFetcher) {
+    StorageService storageService, SonarQubeClientManager sonarQubeClientManager, StandaloneResourceFetcher standaloneResourceFetcher,
+    ApplicationEventPublisher eventPublisher) {
     this.configurationRepository = configurationRepository;
     this.pluginsService = pluginsService;
     this.pluginLifecycleService = pluginLifecycleService;
@@ -75,6 +82,7 @@ public class AnalysisSchedulerCache {
     this.storageService = storageService;
     this.sonarQubeClientManager = sonarQubeClientManager;
     this.standaloneResourceFetcher = standaloneResourceFetcher;
+    this.eventPublisher = eventPublisher;
     this.workDir = userPaths.getWorkDir();
     this.clientFileSystemService = clientFileSystemService;
   }
@@ -157,6 +165,17 @@ public class AnalysisSchedulerCache {
     stop(event.removedConnectionId());
   }
 
+  @EventListener
+  @Order(Ordered.HIGHEST_PRECEDENCE)
+  public synchronized void onCredentialsChanged(ConnectionCredentialsChangedEvent event) {
+    var connectionId = event.getConnectionId();
+    // If no scheduler was ever started (e.g. previous startup failed with 401/403), evict any empty cached plugins/rules
+    // so the subsequent synchronization after credential recovery reloads plugins cleanly.
+    if (!connectedSchedulerByConnectionId.containsKey(connectionId)) {
+      pluginLifecycleService.unloadPluginsAndEvictCaches(connectionId);
+    }
+  }
+
   public synchronized void reloadPlugins(String connectionId) {
     var scheduler = connectedSchedulerByConnectionId.get(connectionId);
     if (scheduler != null) {
@@ -168,6 +187,7 @@ public class AnalysisSchedulerCache {
       // and load() skipped its purge while that download was pending. Purge the stored inventory here; loading again would schedule downloads.
       pluginLifecycleService.unloadPluginsAndEvictCaches(connectionId);
       purgeStaticResources(connectionId);
+      eventPublisher.publishEvent(new PluginsReloadedEvent(connectionId));
     }
   }
 

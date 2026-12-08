@@ -122,6 +122,39 @@ class DownloadBatchTest {
     batch.start(callbackCount::incrementAndGet);
     assertThat(callbackCount).hasValue(0);
     assertThat(tasks).isEmpty();
+    assertThat(batch.hasPendingDownloads()).isFalse();
+    assertThat(batch.hasAnySucceededDownload()).isFalse();
+  }
+
+  @Test
+  void should_track_pending_and_succeeded_downloads() {
+    var successFuture = new CompletableFuture<Void>();
+    var failFuture = new CompletableFuture<Void>();
+    var batch = batchWithFutures(Map.of("java", successFuture, "js", failFuture));
+
+    assertThat(batch.hasPendingDownloads()).isTrue();
+    assertThat(batch.hasAnySucceededDownload()).isFalse();
+
+    batch.start(() -> {});
+    failFuture.completeExceptionally(new RuntimeException("fail"));
+    assertThat(batch.hasAnySucceededDownload()).isFalse();
+
+    successFuture.complete(null);
+    assertThat(batch.completion()).isDone();
+    assertThat(batch.hasAnySucceededDownload()).isTrue();
+  }
+
+  @Test
+  void should_report_no_succeeded_download_when_all_fail() {
+    var failFuture = new CompletableFuture<Void>();
+    var batch = batchWithFutures(Map.of("java", failFuture));
+
+    batch.start(() -> {});
+    failFuture.completeExceptionally(new RuntimeException("fail"));
+
+    assertThat(batch.completion()).isDone();
+    assertThat(batch.hasPendingDownloads()).isTrue();
+    assertThat(batch.hasAnySucceededDownload()).isFalse();
   }
 
   @Test

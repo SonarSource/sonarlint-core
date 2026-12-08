@@ -59,16 +59,20 @@ import org.sonarsource.sonarlint.core.event.ConnectionCredentialsChangedEvent;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
+import org.sonarsource.sonarlint.core.repository.rules.RulesRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.sync.DidSynchronizeConfigurationScopeParams;
 import org.sonarsource.sonarlint.core.serverapi.ServerApi;
 import org.sonarsource.sonarlint.core.serverapi.exception.ForbiddenException;
 import org.sonarsource.sonarlint.core.serverapi.exception.UnauthorizedException;
+import org.sonarsource.sonarlint.core.serverconnection.ConnectionStorage;
 import org.sonarsource.sonarlint.core.serverconnection.LocalStorageSynchronizer;
 import org.sonarsource.sonarlint.core.serverconnection.OrganizationSynchronizer;
 import org.sonarsource.sonarlint.core.serverconnection.ServerInfoSynchronizer;
+import org.sonarsource.sonarlint.core.serverconnection.ServerSettings;
 import org.sonarsource.sonarlint.core.serverconnection.SonarServerSettingsChangedEvent;
+import org.sonarsource.sonarlint.core.serverconnection.StoredServerInfo;
 import org.sonarsource.sonarlint.core.serverconnection.UserSynchronizer;
 import org.sonarsource.sonarlint.core.serverconnection.aicodefix.AiCodeFixRepository;
 import org.sonarsource.sonarlint.core.serverconnection.aicodefix.AiCodeFixSettingsSynchronizer;
@@ -112,13 +116,14 @@ public class SynchronizationService {
   private final boolean shouldSynchronizeHotspots;
   private final AiCodeFixRepository aiCodeFixRepository;
   private final PluginsService pluginsService;
+  private final RulesRepository rulesRepository;
 
   public SynchronizationService(SonarLintRpcClient client, ConfigurationRepository configurationRepository, LanguageSupportRepository languageSupportRepository,
     SonarQubeClientManager sonarQubeClientManager, TaskManager taskManager, StorageService storageService, InitializeParams params,
     TaintSynchronizationService taintSynchronizationService, ScaSynchronizationService scaSynchronizationService, IssueSynchronizationService issueSynchronizationService,
     HotspotSynchronizationService hotspotSynchronizationService, SonarProjectBranchesSynchronizationService sonarProjectBranchesSynchronizationService,
     SonarProjectBranchTrackingService sonarProjectBranchTrackingService, ApplicationEventPublisher applicationEventPublisher, AiCodeFixRepository aiCodeFixRepository,
-    PluginsService pluginsService) {
+    PluginsService pluginsService, RulesRepository rulesRepository) {
     this.client = client;
     this.configurationRepository = configurationRepository;
     this.languageSupportRepository = languageSupportRepository;
@@ -137,6 +142,7 @@ public class SynchronizationService {
     this.applicationEventPublisher = applicationEventPublisher;
     this.aiCodeFixRepository = aiCodeFixRepository;
     this.pluginsService = pluginsService;
+    this.rulesRepository = rulesRepository;
   }
 
   @PostConstruct
@@ -296,6 +302,9 @@ public class SynchronizationService {
     var connectionId = event.getConnectionId();
     LOG.debug("Synchronizing connection '{}' after credentials changed", connectionId);
     var bindingsForUpdatedConnection = configurationRepository.getBoundScopesToConnection(connectionId);
+    if (bindingsForUpdatedConnection.isEmpty()) {
+      return;
+    }
     // Clear the synchronization timestamp for all the scopes so that sync is not skipped
     bindingsForUpdatedConnection.forEach(boundScope -> {
       scopeSynchronizationTimestampRepository.clearLastSynchronizationTimestamp(boundScope.getConfigScopeId());
@@ -309,8 +318,8 @@ public class SynchronizationService {
   private void synchronizeConnectionAndProjectsIfNeededAsync(String connectionId, Collection<BoundScope> boundScopes) {
     var cancelMonitor = new SonarLintCancelMonitor();
     cancelMonitor.watchForShutdown(scheduledSynchronizer);
-    scheduledSynchronizer.execute(
-      () -> sonarQubeClientManager.withActiveClient(connectionId, serverApi -> synchronizeConnectionAndProjectsIfNeededSync(connectionId, serverApi, boundScopes, cancelMonitor)));
+    scheduledSynchronizer.execute(() -> sonarQubeClientManager.withActiveClient(connectionId,
+      serverApi -> synchronizeConnectionAndProjectsIfNeededSync(connectionId, serverApi, boundScopes, cancelMonitor)));
   }
 
   private void synchronizeConnectionAndProjectsIfNeededSync(String connectionId, ServerApi serverApi, Collection<BoundScope> boundScopes, SonarLintCancelMonitor cancelMonitor) {
@@ -326,13 +335,20 @@ public class SynchronizationService {
     var storage = storageService.connection(connectionId);
     var serverInfoSynchronizer = new ServerInfoSynchronizer(storage);
     var storageSynchronizer = new LocalStorageSynchronizer(enabledLanguagesToSync, serverInfoSynchronizer, storage);
-    synchronizePlugins(connectionId);
-    var aiCodeFixSynchronizer = new AiCodeFixSettingsSynchronizer(storage, new OrganizationSynchronizer(storage), aiCodeFixRepository);
-    var userSynchronizer = new UserSynchronizer(storage);
+    var serverSyncSucceeded = false;
     try {
+      synchronizePlugins(connectionId);
+      var aiCodeFixSynchronizer = new AiCodeFixSettingsSynchronizer(storage, new OrganizationSynchronizer(storage), aiCodeFixRepository);
+      var userSynchronizer = new UserSynchronizer(storage);
       LOG.debug("Synchronizing storage of connection '{}'", connectionId);
       userSynchronizer.synchronize(serverApi, cancelMonitor);
+      var previousGlobalSettings = readGlobalSettings(storage);
       var summary = storageSynchronizer.synchronizeServerInfosAndPlugins(serverApi, cancelMonitor);
+      var newGlobalSettings = readGlobalSettings(storage);
+      if (!previousGlobalSettings.equals(newGlobalSettings)) {
+        rulesRepository.evictFor(connectionId);
+      }
+      serverSyncSucceeded = true;
       scopesToSync = scopesToSync.stream()
         .filter(boundScope -> shouldSynchronizeBinding(new Binding(connectionId, boundScope.getSonarProjectKey()))).toList();
       var scopesPerProjectKey = scopesToSync.stream()
@@ -362,7 +378,14 @@ public class SynchronizationService {
       }
     } finally {
       ignoreBranchEventForScopes.removeAll(scopesToSync.stream().map(BoundScope::getConfigScopeId).collect(toSet()));
+      if (serverSyncSucceeded) {
+        applicationEventPublisher.publishEvent(new ConnectionSynchronizationFinishedEvent(connectionId));
+      }
     }
+  }
+
+  private static Map<String, String> readGlobalSettings(ConnectionStorage storage) {
+    return storage.serverInfo().read().map(StoredServerInfo::globalSettings).map(ServerSettings::globalSettings).orElse(Map.of());
   }
 
   private void synchronizePlugins(String connectionId) {

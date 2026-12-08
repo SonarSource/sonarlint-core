@@ -1,3 +1,11 @@
+# 12.6
+
+## New features
+
+* Add a new `didChangeHotspotsAvailability` notification to `org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient` (with `org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.DidChangeHotspotsAvailabilityParams`) and `org.sonarsource.sonarlint.core.rpc.client.SonarLintRpcClientDelegate`.
+  * Implement it to show or hide the Security Hotspots UI per configuration scope.
+  * Emits `false` for standalone configuration scopes, and reflects per-connection Security Hotspot rule and server hotspot API availability for bound scopes (updating on binding changes, plugin loads/reloads, and missing server hotspot API observations).
+
 # 12.4
 
 ## New features

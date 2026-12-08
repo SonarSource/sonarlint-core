@@ -24,6 +24,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
@@ -36,6 +37,7 @@ public class DownloadBatch {
   private final Executor callbackExecutor;
   private final CompletableFuture<Void> completion;
   private final Set<String> failedArtifactKeys = ConcurrentHashMap.newKeySet();
+  private final AtomicBoolean anyDownloadSucceeded = new AtomicBoolean(false);
   private boolean startedAnyDownload;
   private RuntimeException supplierFailure;
 
@@ -66,6 +68,14 @@ public class DownloadBatch {
 
   public boolean hasFailedArtifact() {
     return !failedArtifactKeys.isEmpty();
+  }
+
+  public boolean hasPendingDownloads() {
+    return !pending.isEmpty();
+  }
+
+  public boolean hasAnySucceededDownload() {
+    return anyDownloadSucceeded.get();
   }
 
   void start(Runnable onSomeDownloadSucceeded) {
@@ -110,7 +120,7 @@ public class DownloadBatch {
     try {
       var future = download.starter().get();
       startedAnyDownload = true;
-      return future.whenComplete((ignored, error) -> recordFailure(download.artifactKey(), error));
+      return future.whenComplete((ignored, error) -> recordDownloadResult(download.artifactKey(), error));
     } catch (Exception e) {
       LOG.error("Could not start download for '{}'", download.artifactKey(), e);
       rememberStartFailure(e);
@@ -130,9 +140,11 @@ public class DownloadBatch {
     }
   }
 
-  private void recordFailure(String artifactKey, @Nullable Throwable error) {
+  private void recordDownloadResult(String artifactKey, @Nullable Throwable error) {
     if (error != null) {
       failedArtifactKeys.add(artifactKey);
+    } else {
+      anyDownloadSucceeded.set(true);
     }
   }
 }

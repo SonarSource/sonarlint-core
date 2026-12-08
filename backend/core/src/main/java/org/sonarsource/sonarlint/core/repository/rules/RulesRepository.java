@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.rule.extractor.SonarLintRuleDefinition;
 import org.sonarsource.sonarlint.core.rules.RulesExtractionHelper;
@@ -39,6 +40,7 @@ public class RulesRepository {
   private Map<String, SonarLintRuleDefinition> embeddedRulesByKey;
   private final Map<String, Map<String, SonarLintRuleDefinition>> rulesByKeyByConnectionId = new HashMap<>();
   private final Map<String, Map<String, String>> ruleKeyReplacementsByConnectionId = new HashMap<>();
+  private final Map<String, Boolean> hasSecurityHotspotRulesByConnectionId = new HashMap<>();
   private final StorageService storageService;
 
   public RulesRepository(RulesExtractionHelper extractionHelper, StorageService storageService) {
@@ -69,6 +71,11 @@ public class RulesRepository {
       .or(() -> Optional.ofNullable(connectionRules.get(ruleKeyReplacementsByConnectionId.get(connectionId).get(ruleKey))));
   }
 
+  public synchronized boolean hasSecurityHotspotRules(String connectionId) {
+    lazyInit(connectionId);
+    return hasSecurityHotspotRulesByConnectionId.getOrDefault(connectionId, false);
+  }
+
   private synchronized void lazyInit(String connectionId) {
     var rulesByKey = rulesByKeyByConnectionId.get(connectionId);
     if (rulesByKey == null) {
@@ -81,8 +88,10 @@ public class RulesRepository {
     var rulesByKey = byKey(rules);
     var ruleKeyReplacements = new HashMap<String, String>();
     rules.forEach(rule -> rule.getDeprecatedKeys().forEach(deprecatedKey -> ruleKeyReplacements.put(deprecatedKey, rule.getKey())));
+    var hasHotspots = rules.stream().anyMatch(rule -> rule.getType() == RuleType.SECURITY_HOTSPOT);
     rulesByKeyByConnectionId.put(connectionId, rulesByKey);
     ruleKeyReplacementsByConnectionId.put(connectionId, ruleKeyReplacements);
+    hasSecurityHotspotRulesByConnectionId.put(connectionId, hasHotspots);
   }
 
   private static Map<String, SonarLintRuleDefinition> byKey(Collection<SonarLintRuleDefinition> rules) {
@@ -94,6 +103,7 @@ public class RulesRepository {
     logger.debug("Evict cached rules definitions for connection '{}'", connectionId);
     rulesByKeyByConnectionId.remove(connectionId);
     ruleKeyReplacementsByConnectionId.remove(connectionId);
+    hasSecurityHotspotRulesByConnectionId.remove(connectionId);
   }
 
   public synchronized void evictEmbedded() {

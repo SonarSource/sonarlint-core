@@ -256,4 +256,11 @@ public interface SonarLintRpcClientDelegate {
   default void didChangePluginStatuses(String configScopeId, List<PluginStatusDto> pluginStatuses) {
   }
 
+  /**
+   * Called whenever hotspot availability changes for a configuration scope.
+   * Standalone scopes are always {@code false}. Clients can use this to show or hide the Hotspots UI.
+   */
+  default void didChangeHotspotsAvailability(String configurationScopeId, boolean available) {
+  }
+
 }

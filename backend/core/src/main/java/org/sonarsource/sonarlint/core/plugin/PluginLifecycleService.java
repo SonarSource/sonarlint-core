@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core.plugin;
 import org.sonarsource.sonarlint.core.active.rules.ActiveRulesService;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.repository.rules.RulesRepository;
+import org.springframework.context.ApplicationEventPublisher;
 
 /**
  * Coordinates plugin lifecycle operations and cache eviction.
@@ -35,18 +36,23 @@ public class PluginLifecycleService {
   private final PluginsService pluginsService;
   private final RulesRepository rulesRepository;
   private final ActiveRulesService activeRulesService;
+  private final ApplicationEventPublisher eventPublisher;
 
-  public PluginLifecycleService(PluginsService pluginsService, RulesRepository rulesRepository, ActiveRulesService activeRulesService) {
+  public PluginLifecycleService(PluginsService pluginsService, RulesRepository rulesRepository, ActiveRulesService activeRulesService,
+    ApplicationEventPublisher eventPublisher) {
     this.pluginsService = pluginsService;
     this.rulesRepository = rulesRepository;
     this.activeRulesService = activeRulesService;
+    this.eventPublisher = eventPublisher;
   }
 
   public PluginsConfiguration reloadPluginsAndEvictCaches(String connectionId) {
     LOG.debug("Reloading plugins and evicting all related caches for connection '{}'", connectionId);
 
     unloadPluginsAndEvictCaches(connectionId);
-    return pluginsService.getPlugins(connectionId);
+    var reloaded = pluginsService.getPlugins(connectionId);
+    eventPublisher.publishEvent(new PluginsReloadedEvent(connectionId));
+    return reloaded;
   }
 
   public void unloadPluginsAndEvictCaches(String connectionId) {

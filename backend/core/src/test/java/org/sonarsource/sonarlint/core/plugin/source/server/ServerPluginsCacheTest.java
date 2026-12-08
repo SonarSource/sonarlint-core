@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.sonarsource.sonarlint.core.SonarQubeClientManager;
 import org.sonarsource.sonarlint.core.event.ConnectionConfigurationRemovedEvent;
 import org.sonarsource.sonarlint.core.event.ConnectionConfigurationUpdatedEvent;
+import org.sonarsource.sonarlint.core.event.ConnectionCredentialsChangedEvent;
 import org.sonarsource.sonarlint.core.serverapi.plugins.ServerPlugin;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -78,6 +79,18 @@ class ServerPluginsCacheTest {
 
     cache.getPlugins("conn");
     cache.connectionUpdated(new ConnectionConfigurationUpdatedEvent("conn"));
+    cache.getPlugins("conn");
+
+    verifyApiCalledTimes("conn", 2);
+  }
+
+  @Test
+  void should_invalidate_on_credentials_changed() {
+    var plugins = List.of(mockPlugin("java"));
+    mockApiResponse("conn", plugins);
+
+    cache.getPlugins("conn");
+    cache.credentialsChanged(new ConnectionCredentialsChangedEvent("conn"));
     cache.getPlugins("conn");
 
     verifyApiCalledTimes("conn", 2);

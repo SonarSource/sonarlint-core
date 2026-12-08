@@ -45,11 +45,15 @@ public class PluginsRepository {
 
   @CheckForNull
   public PluginsConfiguration getPlugins(String connectionId) {
-    return pluginsByConnectionId.get(connectionId);
+    synchronized (pluginsByConnectionId) {
+      return pluginsByConnectionId.get(connectionId);
+    }
   }
 
   public void setPlugins(String connectionId, PluginsConfiguration config) {
-    pluginsByConnectionId.put(connectionId, config);
+    synchronized (pluginsByConnectionId) {
+      pluginsByConnectionId.put(connectionId, config);
+    }
   }
 
   void unloadAllPlugins() throws IOException {
@@ -67,7 +71,10 @@ public class PluginsRepository {
   }
 
   public void unload(String connectionId) {
-    var config = pluginsByConnectionId.remove(connectionId);
+    PluginsConfiguration config;
+    synchronized (pluginsByConnectionId) {
+      config = pluginsByConnectionId.remove(connectionId);
+    }
     if (config != null) {
       try {
         config.plugins().close();

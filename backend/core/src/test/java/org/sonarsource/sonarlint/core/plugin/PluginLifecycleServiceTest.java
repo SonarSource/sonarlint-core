@@ -28,8 +28,10 @@ import org.sonarsource.sonarlint.core.active.rules.ActiveRulesService;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.plugin.commons.LoadedPlugins;
 import org.sonarsource.sonarlint.core.repository.rules.RulesRepository;
+import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -42,6 +44,7 @@ class PluginLifecycleServiceTest {
   private PluginsService pluginsService;
   private RulesRepository rulesRepository;
   private ActiveRulesService activeRulesService;
+  private ApplicationEventPublisher eventPublisher;
   private PluginLifecycleService underTest;
 
   @BeforeEach
@@ -49,7 +52,8 @@ class PluginLifecycleServiceTest {
     pluginsService = mock(PluginsService.class);
     rulesRepository = mock(RulesRepository.class);
     activeRulesService = mock(ActiveRulesService.class);
-    underTest = new PluginLifecycleService(pluginsService, rulesRepository, activeRulesService);
+    eventPublisher = mock(ApplicationEventPublisher.class);
+    underTest = new PluginLifecycleService(pluginsService, rulesRepository, activeRulesService, eventPublisher);
   }
 
   @Test
@@ -71,10 +75,12 @@ class PluginLifecycleServiceTest {
 
     var result = underTest.reloadPluginsAndEvictCaches(connectionId);
 
-    verify(pluginsService).unloadPlugins(connectionId);
-    verify(rulesRepository).evictFor(connectionId);
-    verify(activeRulesService).evictFor(connectionId);
-    verify(pluginsService).getPlugins(connectionId);
+    var order = inOrder(pluginsService, rulesRepository, activeRulesService, eventPublisher);
+    order.verify(pluginsService).unloadPlugins(connectionId);
+    order.verify(rulesRepository).evictFor(connectionId);
+    order.verify(activeRulesService).evictFor(connectionId);
+    order.verify(pluginsService).getPlugins(connectionId);
+    order.verify(eventPublisher).publishEvent(new PluginsReloadedEvent(connectionId));
     assertThat(result.plugins()).isSameAs(loadedPlugins);
   }
 
