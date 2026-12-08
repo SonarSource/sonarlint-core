@@ -22,7 +22,21 @@ package org.sonarsource.sonarlint.core.serverapi.exception;
 import org.sonarsource.sonarlint.core.commons.SonarLintException;
 
 public class UnexpectedServerResponseException extends SonarLintException {
+  private final int statusCode;
+
   public UnexpectedServerResponseException(String message) {
+    this(message, 0);
+  }
+
+  public UnexpectedServerResponseException(String message, int statusCode) {
     super(message);
+    this.statusCode = statusCode;
+  }
+
+  /**
+   * @return the HTTP status of the failed response, or 0 when unknown
+   */
+  public int getStatusCode() {
+    return statusCode;
   }
 }

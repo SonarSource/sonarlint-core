@@ -51,10 +51,13 @@ import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
 import utils.TestPlugin;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
@@ -241,8 +244,72 @@ class SecurityHotspotTrackingMediumTests {
     server.getMockServer().verify(0, getRequestedFor(urlPathEqualTo("/api/hotspots/pull")));
   }
 
+  @SonarLintTest
+  void it_should_complete_analysis_and_refresh_issues_when_the_hotspot_api_is_not_found_while_refreshing_project_findings(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var files = createHotspotFiles(baseDir);
+    var client = harness.newFakeClient().withInitialFs(CONFIG_SCOPE_ID, baseDir, files).build();
+    var server = harness.newFakeSonarQubeServer("2025.1")
+      .withProject("projectKey", project -> project.withQualityProfile("qp").withBranch("main"))
+      .withQualityProfile("qp", profile -> profile.withLanguage("java").withActiveRule("java:S4790", rule -> rule.withSeverity(IssueSeverity.MAJOR)))
+      .withPlugin(TestPlugin.JAVA)
+      .start();
+    server.getMockServer().stubFor(get(urlPathMatching("/api/hotspots/.*")).willReturn(aResponse().withStatus(404)));
+    var backend = harness.newBackend()
+      .withSonarQubeConnection("connectionId", server, storage -> storage.withProject("projectKey",
+        project -> project.withRuleSet("java", ruleSet -> ruleSet.withActiveRule("java:S4790", "MAJOR")).withMainBranch("main")))
+      .withBackendCapability(SECURITY_HOTSPOTS)
+      .withBoundConfigScope(CONFIG_SCOPE_ID, "connectionId", "projectKey")
+      .withConnectedEmbeddedPluginAndEnabledLanguage(TestPlugin.JAVA)
+      .start(client);
+
+    analyzeFilesAndVerifyFinalHotspots(backend, files, client);
+
+    server.getMockServer().verify(getRequestedFor(urlPathEqualTo("/api/issues/pull")));
+    server.getMockServer().verify(getRequestedFor(urlPathEqualTo("/api/hotspots/search.protobuf")).withoutQueryParam("files"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 11})
+  @ExtendWith(SonarLintTestHarness.class)
+  void it_should_complete_analysis_and_refresh_issues_when_the_cloud_hotspot_api_is_not_found(int filesCount, SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var files = createHotspotFiles(baseDir, filesCount);
+    var client = harness.newFakeClient().withInitialFs(CONFIG_SCOPE_ID, baseDir, files).build();
+    var server = harness.newFakeSonarCloudServer()
+      .withOrganization("organization", organization -> organization
+        .withProject("projectKey", project -> {
+          files.forEach(file -> project.withFile(file.getIdeRelativePath().toString()));
+          return project.withQualityProfile("qp").withBranch("main");
+        })
+        .withQualityProfile("qp", profile -> profile.withLanguage("java")
+          .withActiveRule("java:S4790", rule -> rule.withSeverity(IssueSeverity.MAJOR))))
+      .withPlugin(TestPlugin.JAVA)
+      .start();
+    server.getMockServer().stubFor(get(urlPathMatching("/api/hotspots/.*")).willReturn(aResponse().withStatus(404)));
+    var backend = harness.newBackend()
+      .withSonarCloudConnection("connectionId", "organization", true, storage -> storage.withGlobalSettings(Map.of())
+        .withProject("projectKey", project -> project
+          .withRuleSet("java", ruleSet -> ruleSet.withActiveRule("java:S4790", "MAJOR"))
+          .withMainBranch("main")))
+      .withSonarQubeCloudEuRegionUri(server.baseUrl())
+      .withSonarQubeCloudEuRegionApiUri(server.baseUrl())
+      .withBackendCapability(SECURITY_HOTSPOTS)
+      .withBoundConfigScope(CONFIG_SCOPE_ID, "connectionId", "projectKey")
+      .withConnectedEmbeddedPluginAndEnabledLanguage(TestPlugin.JAVA)
+      .start(client);
+
+    analyzeFilesAndVerifyFinalHotspots(backend, files, client);
+
+    server.getMockServer().verify(getRequestedFor(urlPathEqualTo("/batch/issues")));
+    var hotspotSearch = getRequestedFor(urlPathEqualTo("/api/hotspots/search.protobuf"));
+    server.getMockServer().verify(filesCount == 1 ? hotspotSearch.withQueryParam("files", matching(".+")) : hotspotSearch.withoutQueryParam("files"));
+  }
+
   private static List<ClientFileDto> createHotspotFiles(Path baseDir) {
-    return IntStream.range(0, 11)
+    return createHotspotFiles(baseDir, 11);
+  }
+
+  private static List<ClientFileDto> createHotspotFiles(Path baseDir, int count) {
+    return IntStream.range(0, count)
       .mapToObj(index -> createFile(baseDir, "Foo" + index + ".java", """
         public class Foo%d {
           void foo() throws Exception {

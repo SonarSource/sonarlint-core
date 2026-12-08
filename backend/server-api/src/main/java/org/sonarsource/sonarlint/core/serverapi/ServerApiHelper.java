@@ -254,7 +254,7 @@ public class ServerApiHelper {
       }
 
       var errorMsg = tryParseAsJsonError(failedResponse);
-      return new UnexpectedServerResponseException(formatHttpFailedResponse(failedResponse, errorMsg));
+      return new UnexpectedServerResponseException(formatHttpFailedResponse(failedResponse, errorMsg), failedResponse.code());
     }
   }
 
@@ -280,7 +280,7 @@ public class ServerApiHelper {
       }
       return String.join(", ", errorMessages);
     } catch (Exception e) {
-      LOG.error("Error parsing JSON error", e);
+      LOG.debug("Error parsing JSON error", e);
     }
     return null;
   }
