@@ -9,7 +9,7 @@
   </parent>
   <groupId>org.sonarsource.sonarlint.core</groupId>
   <artifactId>sonarlint-core-parent</artifactId>
-  <version>12.5-SNAPSHOT</version>
+  <version>12.6-SNAPSHOT</version>
   <packaging>pom</packaging>
   <name>SonarLint Core</name>
   <description>Library used by SonarLint flavors (Eclipse, IntelliJ, VSCode...)</description>
@@ -44,7 +44,7 @@
     -->
     <maven.compiler.release>21</maven.compiler.release>
 
-    <sonar-plugin-api.version>14.3.0.5639</sonar-plugin-api.version>
+    <sonar-plugin-api.version>14.4.0.5671</sonar-plugin-api.version>
     <sonar-markdown.version>26.11.0.134175</sonar-markdown.version>
     <protobuf.version>4.36.2</protobuf.version>
     <gitRepositoryName>sonarlint-core</gitRepositoryName>
@@ -53,7 +53,7 @@
     <artifactsToPublish>${project.groupId}:sonarlint-core:jar</artifactsToPublish>
     <jdk.min.version>11</jdk.min.version>
     <gson.version>2.15.0</gson.version>
-    <mockito.version>5.24.0</mockito.version>
+    <mockito.version>5.25.0</mockito.version>
     <lsp4j.version>1.0.0</lsp4j.version>
     <slf4j.version>2.0.20</slf4j.version>
     <logback.version>1.6.7</logback.version>
@@ -63,7 +63,7 @@
     <!-- JGit 7 rely on Java 17 and only used by the backend, JGit 6 relying on Java 11 for the Java clients -->
     <jgit6.version>6.10.1.202505221210-r</jgit6.version>
     <jgit7.version>7.8.1.202611041320-r</jgit7.version>
-    <sentry.version>8.65.1</sentry.version>
+    <sentry.version>8.66.0</sentry.version>
 
     <!-- Not only used as a plug-in but also as a dependency for 'maven-shade-ext-bnd-transformer' -->
     <version.shade.plugin>3.6.2</version.shade.plugin>
@@ -145,7 +145,7 @@
       <dependency>
         <groupId>org.awaitility</groupId>
         <artifactId>awaitility</artifactId>
-        <version>4.3.0</version>
+        <version>4.4.0</version>
       </dependency>
       <dependency>
         <groupId>org.apache.commons</groupId>
