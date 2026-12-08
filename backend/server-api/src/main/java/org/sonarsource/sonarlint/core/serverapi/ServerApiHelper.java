@@ -254,7 +254,7 @@ public class ServerApiHelper {
       }
 
       var errorMsg = tryParseAsJsonError(failedResponse);
-      return new UnexpectedServerResponseException(formatHttpFailedResponse(failedResponse, errorMsg));
+      return new UnexpectedServerResponseException(formatHttpFailedResponse(failedResponse, errorMsg), failedResponse.code());
     }
   }
 

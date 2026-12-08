@@ -256,6 +256,35 @@ class ServerApiHelperTests {
   }
 
   @Test
+  void handleError_should_retain_the_http_status_for_unexpected_responses() {
+    var response = mock(HttpClient.Response.class);
+    when(response.code()).thenReturn(HttpURLConnection.HTTP_GONE);
+    when(response.url()).thenReturn("http://localhost:9000/api/test");
+
+    var error = ServerApiHelper.handleError(response);
+
+    assertThat(error)
+      .isExactlyInstanceOf(UnexpectedServerResponseException.class)
+      .hasMessageContaining("Error 410 on http://localhost:9000/api/test")
+      .extracting(e -> ((UnexpectedServerResponseException) e).getStatusCode())
+      .isEqualTo(HttpURLConnection.HTTP_GONE);
+  }
+
+  @Test
+  void handleError_should_not_map_gone_to_not_found_exception() {
+    var response = mock(HttpClient.Response.class);
+    when(response.code()).thenReturn(HttpURLConnection.HTTP_GONE);
+    when(response.url()).thenReturn("http://localhost:9000/api/test");
+
+    assertThat(ServerApiHelper.handleError(response)).isNotInstanceOf(NotFoundException.class);
+  }
+
+  @Test
+  void unexpected_server_response_exception_should_have_unknown_status_when_not_provided() {
+    assertThat(new UnexpectedServerResponseException("msg").getStatusCode()).isZero();
+  }
+
+  @Test
   void handleError_should_throw_unexpected_response_body_exception_when_error_body_unexpected() {
     var response = mock(HttpClient.Response.class);
     when(response.code()).thenReturn(HttpURLConnection.HTTP_BAD_REQUEST);

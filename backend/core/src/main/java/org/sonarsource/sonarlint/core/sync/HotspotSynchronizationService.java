@@ -19,6 +19,7 @@
  */
 package org.sonarsource.sonarlint.core.sync;
 
+import java.net.HttpURLConnection;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.stream.Collectors;
@@ -29,6 +30,8 @@ import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.serverapi.ServerApi;
+import org.sonarsource.sonarlint.core.serverapi.exception.NotFoundException;
+import org.sonarsource.sonarlint.core.serverapi.exception.UnexpectedServerResponseException;
 import org.sonarsource.sonarlint.core.serverconnection.ConnectionStorage;
 import org.sonarsource.sonarlint.core.serverconnection.HotspotDownloader;
 import org.sonarsource.sonarlint.core.serverconnection.ServerHotspotUpdater;
@@ -53,15 +56,15 @@ public class HotspotSynchronizationService {
     var hotspotsUpdater = new ServerHotspotUpdater(storage, new HotspotDownloader(enabledLanguagesToSync));
     if (serverApi.hotspot().supportHotspotsPull()) {
       LOG.info("[SYNC] Synchronizing hotspots for project '{}' on branch '{}'", projectKey, branchName);
-      hotspotsUpdater.sync(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor);
+      skipIfHotspotApiGone(projectKey, branchName, () -> hotspotsUpdater.sync(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor));
     } else {
       LOG.debug("Incremental hotspot sync is not supported. Skipping.");
     }
   }
 
   public void fetchProjectHotspots(Binding binding, String activeBranch, SonarLintCancelMonitor cancelMonitor) {
-    sonarQubeClientManager.withActiveClient(binding.connectionId(), serverApi ->
-      downloadAllServerHotspots(binding.connectionId(), serverApi, binding.sonarProjectKey(), activeBranch, cancelMonitor));
+    skipIfHotspotApiGone(binding.sonarProjectKey(), activeBranch, () -> sonarQubeClientManager.withActiveClient(binding.connectionId(), serverApi ->
+      downloadAllServerHotspots(binding.connectionId(), serverApi, binding.sonarProjectKey(), activeBranch, cancelMonitor)));
   }
 
   private void downloadAllServerHotspots(String connectionId, ServerApi serverApi, String projectKey, String branchName, SonarLintCancelMonitor cancelMonitor) {
@@ -73,8 +76,26 @@ public class HotspotSynchronizationService {
   }
 
   public void fetchFileHotspots(Binding binding, String activeBranch, Path serverFilePath, SonarLintCancelMonitor cancelMonitor) {
-    sonarQubeClientManager.withActiveClient(binding.connectionId(), serverApi ->
-      downloadAllServerHotspotsForFile(binding.connectionId(), serverApi, binding.sonarProjectKey(), serverFilePath, activeBranch, cancelMonitor));
+    skipIfHotspotApiGone(binding.sonarProjectKey(), activeBranch, () -> sonarQubeClientManager.withActiveClient(binding.connectionId(), serverApi ->
+      downloadAllServerHotspotsForFile(binding.connectionId(), serverApi, binding.sonarProjectKey(), serverFilePath, activeBranch, cancelMonitor)));
+  }
+
+  // the server may not expose the hotspot API (404/410): keep syncing the other findings and keep the hotspots already stored
+  private static void skipIfHotspotApiGone(String projectKey, String branchName, Runnable hotspotCall) {
+    try {
+      hotspotCall.run();
+    } catch (NotFoundException e) {
+      logHotspotApiGone(projectKey, branchName, e);
+    } catch (UnexpectedServerResponseException e) {
+      if (e.getStatusCode() != HttpURLConnection.HTTP_GONE) {
+        throw e;
+      }
+      logHotspotApiGone(projectKey, branchName, e);
+    }
+  }
+
+  private static void logHotspotApiGone(String projectKey, String branchName, Exception e) {
+    LOG.info("[SYNC] Hotspot API not found for project '{}' on branch '{}', skipping hotspots: {}", projectKey, branchName, e.getMessage());
   }
 
   private void downloadAllServerHotspotsForFile(String connectionId, ServerApi serverApi, String projectKey, Path serverRelativeFilePath, String branchName,
