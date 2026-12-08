@@ -265,7 +265,7 @@ class SecurityHotspotTrackingMediumTests {
     analyzeFilesAndVerifyFinalHotspots(backend, files, client);
 
     server.getMockServer().verify(getRequestedFor(urlPathEqualTo("/api/issues/pull")));
-    server.getMockServer().verify(getRequestedFor(urlPathEqualTo("/api/hotspots/search.protobuf")));
+    server.getMockServer().verify(getRequestedFor(urlPathEqualTo("/api/hotspots/search.protobuf")).withoutQueryParam("files"));
   }
 
   @ParameterizedTest
@@ -300,7 +300,8 @@ class SecurityHotspotTrackingMediumTests {
     analyzeFilesAndVerifyFinalHotspots(backend, files, client);
 
     server.getMockServer().verify(getRequestedFor(urlPathEqualTo("/batch/issues")));
-    server.getMockServer().verify(getRequestedFor(urlPathEqualTo("/api/hotspots/search.protobuf")));
+    var hotspotSearch = getRequestedFor(urlPathEqualTo("/api/hotspots/search.protobuf"));
+    server.getMockServer().verify(filesCount == 1 ? hotspotSearch.withQueryParam("files", matching(".+")) : hotspotSearch.withoutQueryParam("files"));
   }
 
   private static List<ClientFileDto> createHotspotFiles(Path baseDir) {

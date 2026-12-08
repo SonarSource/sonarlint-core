@@ -33,6 +33,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
+import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
 import org.sonarsource.sonarlint.core.http.HttpClient;
@@ -298,4 +299,21 @@ class ServerApiHelperTests {
       .hasMessageContaining("Error 400 on http://localhost:9000/api/test");
   }
 
-} 
+  @Test
+  void handleError_should_keep_the_status_and_not_log_an_error_when_a_gone_response_has_a_non_json_body() {
+    var response = mock(HttpClient.Response.class);
+    when(response.code()).thenReturn(HttpURLConnection.HTTP_GONE);
+    when(response.url()).thenReturn("http://localhost:9000/api/test");
+    when(response.bodyAsString()).thenReturn("<html>Gone</html>");
+
+    var error = ServerApiHelper.handleError(response);
+
+    assertThat(error)
+      .isExactlyInstanceOf(UnexpectedServerResponseException.class)
+      .hasMessage("Error 410 on http://localhost:9000/api/test")
+      .extracting(e -> ((UnexpectedServerResponseException) e).getStatusCode())
+      .isEqualTo(HttpURLConnection.HTTP_GONE);
+    assertThat(logTester.logs(LogOutput.Level.ERROR)).isEmpty();
+  }
+
+}
