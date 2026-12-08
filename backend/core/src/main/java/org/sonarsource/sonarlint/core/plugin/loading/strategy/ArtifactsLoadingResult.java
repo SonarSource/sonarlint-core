@@ -21,17 +21,53 @@ package org.sonarsource.sonarlint.core.plugin.loading.strategy;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.UnaryOperator;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
 
+/**
+ * Artifacts resolved for one plugin configuration. A download that ends updates its entry while other threads read the
+ * statuses, so the map is concurrent and only {@link #updateArtifact} changes it.
+ */
 public record ArtifactsLoadingResult(Map<String, ResolvedArtifact> resolvedArtifactsByKey) {
 
+  public ArtifactsLoadingResult(Map<String, ResolvedArtifact> resolvedArtifactsByKey) {
+    this.resolvedArtifactsByKey = new ConcurrentHashMap<>(resolvedArtifactsByKey);
+  }
+
+  /**
+   * Read-only view. It reflects later updates.
+   */
+  @Override
+  public Map<String, ResolvedArtifact> resolvedArtifactsByKey() {
+    return Collections.unmodifiableMap(resolvedArtifactsByKey);
+  }
+
   public Optional<ResolvedArtifact> getResolvedArtifactByKey(String key) {
-    return Optional.ofNullable(resolvedArtifactsByKey().get(key));
+    return Optional.ofNullable(resolvedArtifactsByKey.get(key));
+  }
+
+  /**
+   * Atomically replaces the artifact cached for {@code key}. The updater receives the current artifact and returns the
+   * replacement, or the same instance to keep it. A missing key is left absent.
+   *
+   * @return whether the cached artifact changed
+   */
+  public boolean updateArtifact(String key, UnaryOperator<ResolvedArtifact> updater) {
+    var changed = new AtomicBoolean();
+    resolvedArtifactsByKey.computeIfPresent(key, (k, current) -> {
+      var next = updater.apply(current);
+      changed.set(!next.equals(current));
+      return next;
+    });
+    return changed.get();
   }
 
   /**

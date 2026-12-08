@@ -60,8 +60,6 @@ import org.sonarsource.sonarlint.core.sync.PluginsSynchronizedEvent;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
 
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.DATAFLOW_BUG_DETECTION;
 
@@ -107,59 +105,65 @@ public class PluginsService {
   }
 
   /**
-   * The cached artifact map keeps the {@code DOWNLOADING} placeholder until the plugins are reloaded.
-   * C and C++ share that one CFamily download, so a later status query would otherwise stay on Downloading
-   * after the jar is already on disk. This runs before the status notification reads the same cache.
+   * A download ends with a {@link PluginStatusUpdateEvent} that carries only the languages of that artifact. The cached
+   * artifacts keep the {@code DOWNLOADING} placeholder until the plugins are reloaded, so the end of the download is
+   * written into every cached configuration it belongs to, and the full statuses of each changed configuration are
+   * published from that cache. C and C++ share one CFamily download, and this keeps the second language from staying
+   * on Downloading after the jar is on disk.
+   * <p>
+   * An on-demand download publishes a null connection id, including when a connected configuration started it.
    */
   @EventListener
-  @Order(Ordered.HIGHEST_PRECEDENCE)
-  public void rememberCompletedDownload(PluginStatusUpdateEvent event) {
-    if (event.connectionId() == null) {
-      // On-demand downloads publish a null connection id, including when a connected config started them.
-      applyCompletedDownload(pluginsRepository.getEmbeddedPlugins(), event);
-      pluginsRepository.getLoadedConnectionConfigurations().forEach(config -> applyCompletedDownload(config, event));
-      return;
+  public void onPluginStatusUpdate(PluginStatusUpdateEvent event) {
+    var connectionId = event.connectionId();
+    if (connectionId == null) {
+      applyAndPublish(null, pluginsRepository.getEmbeddedPlugins(), event);
+      pluginsRepository.getLoadedConnectionPlugins().forEach((loadedConnectionId, config) -> applyAndPublish(loadedConnectionId, config, event));
+    } else {
+      applyAndPublish(connectionId, pluginsRepository.getPlugins(connectionId), event);
     }
-    applyCompletedDownload(pluginsRepository.getPlugins(event.connectionId()), event);
   }
 
-  private static void applyCompletedDownload(@Nullable PluginsConfiguration config, PluginStatusUpdateEvent event) {
-    if (config == null) {
-      return;
+  private void applyAndPublish(@Nullable String connectionId, @Nullable PluginsConfiguration config, PluginStatusUpdateEvent event) {
+    // A companion artifact, such as OmniSharp, has no language status of its own to report.
+    var reportsLanguage = event.newStatuses().stream().anyMatch(status -> status.language() != null);
+    if (config != null && applyCompletedDownload(config, event) && reportsLanguage) {
+      eventPublisher.publishEvent(new PluginStatusesChangedEvent(connectionId, getPluginStatuses(connectionId, config)));
     }
-    var artifacts = config.artifactsResult().resolvedArtifactsByKey();
+  }
+
+  private static boolean applyCompletedDownload(PluginsConfiguration config, PluginStatusUpdateEvent event) {
+    var artifacts = config.artifactsResult();
     var binariesDownload = event.connectionId() == null;
+    var changed = false;
     for (var status : event.newStatuses()) {
-      var current = status.pluginKey() == null ? null : artifacts.get(status.pluginKey());
-      if (current == null || keepsTheCachedDownload(status, current, binariesDownload)) {
+      if (status.state() == ArtifactState.DOWNLOADING) {
         continue;
       }
-      var source = status.source() != null ? status.source() : current.source();
-      artifacts.put(status.pluginKey(), new ResolvedArtifact(status.state(), status.path(), source, status.actualVersion()));
+      // A language status carries the base key. A connected configuration may cache the enterprise variant instead.
+      var pluginKey = status.language() == null ? status.pluginKey() : resolvePluginKey(status.language(), artifacts.resolvedArtifactsByKey());
+      changed |= artifacts.updateArtifact(pluginKey, current -> completedDownload(current, status, binariesDownload));
     }
+    return changed;
+  }
+
+  private static ResolvedArtifact completedDownload(ResolvedArtifact current, PluginStatus status, boolean binariesDownload) {
+    if (current.state() != ArtifactState.DOWNLOADING || !isSameDownload(current.source(), binariesDownload)) {
+      return current;
+    }
+    var source = status.source() != null ? status.source() : current.source();
+    return new ResolvedArtifact(status.state(), status.path(), source, status.actualVersion());
   }
 
   /**
-   * A binaries completion carries a null connection id. It may update an on-demand download, including one started
-   * for a connection, and must leave a server download of the same plugin key running.
+   * An on-demand completion only ends an on-demand download, and a server completion only ends a server download, even
+   * when both are pending for the same plugin key.
    */
-  private static boolean keepsTheCachedDownload(PluginStatus status, ResolvedArtifact current, boolean binariesDownload) {
-    if (status.state() == ArtifactState.DOWNLOADING || current.state() != ArtifactState.DOWNLOADING) {
-      return true;
+  static boolean isSameDownload(@Nullable ArtifactOrigin source, boolean binariesDownload) {
+    if (binariesDownload) {
+      return source == ArtifactOrigin.ON_DEMAND;
     }
-    return binariesDownload && current.source() != ArtifactOrigin.ON_DEMAND;
-  }
-
-  /**
-   * Statuses of plugins that are already loaded. Does not load them: a status notification must not start downloads.
-   */
-  @Nullable
-  public List<PluginStatus> getCachedPluginStatuses(@Nullable String connectionId) {
-    var plugins = connectionId == null ? pluginsRepository.getEmbeddedPlugins() : pluginsRepository.getPlugins(connectionId);
-    if (plugins == null) {
-      return null;
-    }
-    return getPluginStatuses(connectionId, plugins);
+    return source == ArtifactOrigin.SONARQUBE_SERVER || source == ArtifactOrigin.SONARQUBE_CLOUD;
   }
 
   public List<PluginStatus> getPluginStatuses(@Nullable String connectionId) {
@@ -168,25 +172,38 @@ public class PluginsService {
   }
 
   private List<PluginStatus> getPluginStatuses(@Nullable String connectionId, PluginsConfiguration plugins) {
+    // One snapshot per call: the standalone selection can change concurrently.
+    var enabledLanguages = getEnabledLanguages(connectionId);
     return Arrays.stream(SonarLanguage.values())
-      .map(language -> buildPluginStatus(connectionId, language, plugins.artifactsResult(), plugins.downloads()))
+      .map(language -> buildPluginStatus(connectionId, language, enabledLanguages, plugins.artifactsResult(), plugins.downloads()))
       .toList();
   }
 
-  private PluginStatus buildPluginStatus(@Nullable String connectionId, SonarLanguage language, ArtifactsLoadingResult result, DownloadBatch downloads) {
-    var supported = getSupportedLanguages(connectionId).contains(language);
-    var enabled = getEnabledLanguages(connectionId).contains(language);
-    var connectedOnly = connectionId == null && languageSupportRepository.isSupportedOnlyInConnectedMode(language);
-    if (!enabled) {
-      if (supported) {
-        return PluginStatus.disabled(language);
-      }
-      return connectedOnly ? PluginStatus.premium(language) : PluginStatus.unsupported(language);
+  private PluginStatus buildPluginStatus(@Nullable String connectionId, SonarLanguage language, Set<SonarLanguage> enabledLanguages, ArtifactsLoadingResult result,
+    DownloadBatch downloads) {
+    if (!enabledLanguages.contains(language)) {
+      return statusWhenNotEnabled(connectionId, language);
     }
     var pluginKey = resolvePluginKey(language, result.resolvedArtifactsByKey());
     return result.getResolvedArtifactByKey(pluginKey)
       .map(artifact -> toPluginStatus(language, artifact, downloads.hasFailed(pluginKey), isFailedSkip(connectionId, pluginKey)))
-      .orElseGet(() -> statusWithoutArtifact(language, connectedOnly));
+      .orElseGet(() -> PluginStatus.unsupported(language));
+  }
+
+  /**
+   * Connected mode enables its whole catalog, so a language it does not enable is unsupported. Standalone mode tells apart
+   * a language the user turned off from one that needs a bound scope.
+   */
+  private PluginStatus statusWhenNotEnabled(@Nullable String connectionId, SonarLanguage language) {
+    if (connectionId == null) {
+      if (languageSupportRepository.getSupportedLanguagesInStandaloneMode().contains(language)) {
+        return PluginStatus.disabled(language);
+      }
+      if (languageSupportRepository.isSupportedOnlyInConnectedMode(language)) {
+        return PluginStatus.premium(language);
+      }
+    }
+    return PluginStatus.unsupported(language);
   }
 
   private static PluginStatus toPluginStatus(SonarLanguage language, ResolvedArtifact artifact, boolean downloadFailed, boolean skippedAsFailure) {
@@ -214,15 +231,6 @@ public class PluginsService {
     return reason instanceof SkipReason.IncompatiblePluginApi
       || reason instanceof SkipReason.UnsatisfiedRuntimeRequirement
       || reason instanceof SkipReason.UnsatisfiedDependency;
-  }
-
-  private static PluginStatus statusWithoutArtifact(SonarLanguage language, boolean connectedOnly) {
-    return connectedOnly ? PluginStatus.premium(language) : PluginStatus.unsupported(language);
-  }
-
-  private Set<SonarLanguage> getSupportedLanguages(@Nullable String connectionId) {
-    return connectionId == null ? languageSupportRepository.getSupportedLanguagesInStandaloneMode()
-      : languageSupportRepository.getSupportedLanguagesInConnectedMode();
   }
 
   private Set<SonarLanguage> getEnabledLanguages(@Nullable String connectionId) {

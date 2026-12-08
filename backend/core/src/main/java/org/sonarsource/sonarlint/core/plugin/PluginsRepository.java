@@ -20,11 +20,10 @@
 package org.sonarsource.sonarlint.core.plugin;
 
 import java.io.IOException;
-import java.util.HashMap;
 import java.util.LinkedList;
-import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.CheckForNull;
 
@@ -33,7 +32,7 @@ import static org.sonarsource.sonarlint.core.commons.IOExceptionUtils.tryAndColl
 
 public class PluginsRepository {
   private final AtomicReference<PluginsConfiguration> embeddedPlugins = new AtomicReference<>();
-  private final Map<String, PluginsConfiguration> pluginsByConnectionId = new HashMap<>();
+  private final Map<String, PluginsConfiguration> pluginsByConnectionId = new ConcurrentHashMap<>();
 
   public void setEmbeddedPlugins(PluginsConfiguration config) {
     this.embeddedPlugins.set(config);
@@ -46,21 +45,18 @@ public class PluginsRepository {
 
   @CheckForNull
   public PluginsConfiguration getPlugins(String connectionId) {
-    synchronized (pluginsByConnectionId) {
-      return pluginsByConnectionId.get(connectionId);
-    }
+    return pluginsByConnectionId.get(connectionId);
   }
 
   public void setPlugins(String connectionId, PluginsConfiguration config) {
-    synchronized (pluginsByConnectionId) {
-      pluginsByConnectionId.put(connectionId, config);
-    }
+    pluginsByConnectionId.put(connectionId, config);
   }
 
-  public List<PluginsConfiguration> getLoadedConnectionConfigurations() {
-    synchronized (pluginsByConnectionId) {
-      return List.copyOf(pluginsByConnectionId.values());
-    }
+  /**
+   * Snapshot of the connections whose plugins are loaded, keyed by connection id.
+   */
+  public Map<String, PluginsConfiguration> getLoadedConnectionPlugins() {
+    return Map.copyOf(pluginsByConnectionId);
   }
 
   void unloadAllPlugins() throws IOException {
@@ -70,18 +66,17 @@ public class PluginsRepository {
       tryAndCollectIOException(embedded.plugins()::close, exceptions);
       embeddedPlugins.set(null);
     }
-    synchronized (pluginsByConnectionId) {
-      pluginsByConnectionId.values().forEach(config -> tryAndCollectIOException(config.plugins()::close, exceptions));
-      pluginsByConnectionId.clear();
+    for (var connectionId : pluginsByConnectionId.keySet()) {
+      var config = pluginsByConnectionId.remove(connectionId);
+      if (config != null) {
+        tryAndCollectIOException(config.plugins()::close, exceptions);
+      }
     }
     throwFirstWithOtherSuppressed(exceptions);
   }
 
   public void unload(String connectionId) {
-    PluginsConfiguration config;
-    synchronized (pluginsByConnectionId) {
-      config = pluginsByConnectionId.remove(connectionId);
-    }
+    var config = pluginsByConnectionId.remove(connectionId);
     if (config != null) {
       try {
         config.plugins().close();
