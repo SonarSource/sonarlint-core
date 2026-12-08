@@ -59,7 +59,7 @@ class AnalysisSchedulerCacheTest {
   private static final SonarLintLogTester logTester = new SonarLintLogTester();
 
   @Test
-  void reloadStandalonePlugins_reloads_plugins_when_no_scheduler_started(@TempDir Path tempDir) {
+  void reloadStandalonePlugins_evicts_caches_when_no_scheduler_started(@TempDir Path tempDir) {
     var userPaths = mockUserPaths(tempDir);
     var pluginLifecycleService = mock(PluginLifecycleService.class);
 
@@ -70,8 +70,7 @@ class AnalysisSchedulerCacheTest {
 
     cache.reloadStandalonePlugins();
 
-    verify(pluginLifecycleService).reloadEmbeddedPluginsAndEvictCaches();
-    verify(pluginLifecycleService, never()).unloadEmbeddedPluginsAndEvictCaches();
+    verify(pluginLifecycleService).unloadEmbeddedPluginsAndEvictCaches();
   }
 
   @Test

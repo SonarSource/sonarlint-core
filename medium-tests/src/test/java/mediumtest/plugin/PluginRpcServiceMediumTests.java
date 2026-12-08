@@ -108,7 +108,7 @@ class PluginRpcServiceMediumTests {
   @SonarLintTest
   void should_return_unsupported_status_for_languages_with_no_plugin(SonarLintTestHarness harness) {
     var backend = harness.newBackend()
-      .withEnabledLanguageInStandaloneMode(Language.RUST)
+      .withEnabledLanguageInStandaloneMode(Language.PYTHON)
       .start();
 
     var response = backend.getPluginService()
@@ -116,7 +116,7 @@ class PluginRpcServiceMediumTests {
       .join();
 
     assertThat(response.getPluginStatuses())
-      .filteredOn(s -> "Rust".equals(s.getPluginName()))
+      .filteredOn(s -> "Python".equals(s.getPluginName()))
       .singleElement()
       .satisfies(status -> {
         assertThat(status.getState()).isEqualTo(PluginStateDto.UNSUPPORTED);
@@ -140,7 +140,7 @@ class PluginRpcServiceMediumTests {
   @SonarLintTest
   void should_return_premium_for_languages_only_available_in_connected_mode(SonarLintTestHarness harness) {
     var backend = harness.newBackend()
-      .withEnabledLanguageInStandaloneMode(Language.RUST)
+      .withEnabledLanguageInStandaloneMode(Language.JAVA)
       .withExtraEnabledLanguagesInConnectedMode(Language.ABAP)
       .start();
 
