@@ -48,9 +48,11 @@ public interface PluginRpcService {
   CompletableFuture<GetPluginStatusesResponse> getPluginStatuses(GetPluginStatusesParams params);
 
   /**
-   * Replaces the languages the user wants analyzed. Languages outside the IDE catalog are ignored.
-   * A {@code null} selection enables every supported language. An empty selection disables every language.
-   * Plugins are reloaded so the new selection applies without restarting the backend.
+   * Replaces the languages the user wants analyzed in standalone mode. Bound configuration scopes ignore this selection:
+   * they keep downloading and analyzing every language the IDE supports in connected mode.
+   * Languages outside the IDE standalone catalog are ignored. A {@code null} selection enables every language of that
+   * catalog. An empty selection disables every standalone language.
+   * Standalone plugins are reloaded so the new selection applies without restarting the backend.
    */
   @JsonNotification
   void setEnabledLanguages(SetEnabledLanguagesParams params);

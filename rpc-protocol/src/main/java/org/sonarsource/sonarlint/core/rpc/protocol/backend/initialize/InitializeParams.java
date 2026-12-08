@@ -55,8 +55,8 @@ public class InitializeParams {
   @SerializedName(value = "extraSupportedLanguagesInConnectedMode", alternate = "extraEnabledLanguagesInConnectedMode")
   private final Set<Language> extraSupportedLanguagesInConnectedMode;
   /**
-   * Languages the user asked to analyze. {@code null} means every supported language is enabled.
-   * Values outside the IDE catalog are ignored.
+   * Languages the user asked to analyze in standalone mode. Bound scopes ignore this selection.
+   * {@code null} means every language of the standalone catalog is enabled. Values outside that catalog are ignored.
    */
   private final Set<Language> enabledLanguages;
   private final Set<String> disabledPluginKeysForAnalysis;
@@ -146,7 +146,8 @@ public class InitializeParams {
   /**
    * @param supportedLanguagesInStandaloneMode languages the IDE can analyze in standalone mode
    * @param extraSupportedLanguagesInConnectedMode languages the IDE can analyze only when a scope is bound
-   * @param enabledLanguages languages the user wants analyzed. {@code null} enables every supported language
+   * @param enabledLanguages languages the user wants analyzed in standalone mode. Bound scopes ignore this selection.
+   *        {@code null} enables every language of the standalone catalog
    */
   public InitializeParams(
     ClientConstantInfoDto clientConstantInfo,
@@ -242,7 +243,8 @@ public class InitializeParams {
   }
 
   /**
-   * Languages the user asked to analyze. {@code null} means the client did not send a selection, and every supported language stays enabled.
+   * Languages the user asked to analyze in standalone mode. Bound scopes ignore this selection.
+   * {@code null} means the client did not send a selection, and every language of the standalone catalog stays enabled.
    */
   @CheckForNull
   public Set<Language> getEnabledLanguages() {

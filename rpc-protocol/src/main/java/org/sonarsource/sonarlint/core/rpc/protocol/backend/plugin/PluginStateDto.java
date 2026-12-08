@@ -42,7 +42,7 @@ public enum PluginStateDto {
   /** The plugin is not supported in the current IDE or platform. */
   UNSUPPORTED("Unsupported"),
 
-  /** The IDE supports this language, and the user has not enabled it. */
+  /** The IDE supports this language, and the user has not enabled it in standalone mode. Bound scopes never report it. */
   DISABLED("Disabled");
 
   private final String label;

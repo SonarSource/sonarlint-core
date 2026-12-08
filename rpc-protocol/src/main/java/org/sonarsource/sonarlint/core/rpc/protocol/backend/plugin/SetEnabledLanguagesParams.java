@@ -24,6 +24,9 @@ import javax.annotation.CheckForNull;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
 
+/**
+ * The languages the user wants analyzed in standalone mode. Bound configuration scopes ignore this selection.
+ */
 public class SetEnabledLanguagesParams {
 
   private final Set<Language> enabledLanguages;
@@ -33,7 +36,8 @@ public class SetEnabledLanguagesParams {
   }
 
   /**
-   * @return {@code null} when the client wants every supported language enabled. An empty set disables every language.
+   * @return {@code null} when the client wants every language of the standalone catalog enabled. An empty set disables
+   *         every standalone language. Bound scopes are not affected.
    */
   @CheckForNull
   public Set<Language> getEnabledLanguages() {
