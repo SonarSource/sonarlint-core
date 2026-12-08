@@ -26,6 +26,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.Initialize
 import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -51,6 +52,31 @@ class LanguageSupportRepositoryTest {
     assertThat(repository.setEnabledLanguages(Set.of(SonarLanguage.PYTHON, SonarLanguage.C))).isFalse();
     assertThat(repository.getEnabledLanguagesInStandaloneMode()).containsExactly(SonarLanguage.PYTHON);
     assertThat(repository.getEnabledLanguagesInConnectedMode()).containsExactly(SonarLanguage.C, SonarLanguage.JAVA, SonarLanguage.PYTHON);
+  }
+
+  @Test
+  void null_selection_enables_the_whole_standalone_catalog_again() {
+    var repository = repository(Set.of());
+
+    assertThat(repository.getEnabledLanguagesInStandaloneMode()).isEmpty();
+    assertThat(repository.setEnabledLanguages(null)).isTrue();
+    assertThat(repository.getEnabledLanguagesInStandaloneMode()).containsExactly(SonarLanguage.JAVA, SonarLanguage.PYTHON);
+    assertThat(repository.setEnabledLanguages(null)).isFalse();
+  }
+
+  @Test
+  void returned_sets_are_read_only_and_ordered() {
+    var repository = repository(null);
+
+    assertThat(repository.getSupportedLanguagesInStandaloneMode()).containsExactly(SonarLanguage.JAVA, SonarLanguage.PYTHON);
+    assertThatThrownBy(() -> repository.getSupportedLanguagesInStandaloneMode().add(SonarLanguage.GO)).isInstanceOf(UnsupportedOperationException.class);
+    assertThatThrownBy(() -> repository.getEnabledLanguagesInStandaloneMode().clear()).isInstanceOf(UnsupportedOperationException.class);
+    assertThatThrownBy(() -> repository.getEnabledLanguagesInConnectedMode().clear()).isInstanceOf(UnsupportedOperationException.class);
+  }
+
+  @Test
+  void taint_vulnerabilities_follow_the_connected_catalog() {
+    assertThat(repository(Set.of()).areTaintVulnerabilitiesSupported()).isTrue();
   }
 
   private static LanguageSupportRepository repository(Set<Language> enabled) {

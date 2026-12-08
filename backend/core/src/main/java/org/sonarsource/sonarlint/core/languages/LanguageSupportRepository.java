@@ -20,9 +20,10 @@
 package org.sonarsource.sonarlint.core.languages;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.EnumSet;
-import java.util.List;
 import java.util.Set;
+import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
@@ -33,94 +34,87 @@ import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
  * Supported languages are what the IDE can analyze. Enabled languages are the subset the user asked for in standalone
  * mode. Connected mode ignores that selection and keeps the whole catalog, so every supported analyzer is downloaded
  * from the server. A missing user selection enables every standalone language.
+ * <p>
+ * Every returned set is unmodifiable and iterates in language declaration order. Reads do not lock: the supported sets
+ * never change, and the enabled set is replaced as a whole.
  */
 public class LanguageSupportRepository {
-  private static final EnumSet<SonarLanguage> LANGUAGES_RAISING_TAINT_VULNERABILITIES = EnumSet.of(SonarLanguage.CS, SonarLanguage.JAVA, SonarLanguage.JS, SonarLanguage.TS,
+  private static final Set<SonarLanguage> LANGUAGES_RAISING_TAINT_VULNERABILITIES = EnumSet.of(SonarLanguage.CS, SonarLanguage.JAVA, SonarLanguage.JS, SonarLanguage.TS,
     SonarLanguage.PHP, SonarLanguage.PYTHON);
-  private final EnumSet<SonarLanguage> supportedLanguagesInStandaloneMode;
-  private final EnumSet<SonarLanguage> extraSupportedLanguagesInConnectedMode;
-  private final EnumSet<SonarLanguage> supportedLanguagesInConnectedMode;
-  private final EnumSet<SonarLanguage> enabledLanguages;
+  private final Set<SonarLanguage> supportedLanguagesInStandaloneMode;
+  private final Set<SonarLanguage> extraSupportedLanguagesInConnectedMode;
+  private final Set<SonarLanguage> supportedLanguagesInConnectedMode;
+  private volatile Set<SonarLanguage> enabledLanguages;
 
   public LanguageSupportRepository(InitializeParams params) {
-    this.supportedLanguagesInStandaloneMode = toEnumSet(adaptLanguage(params.getSupportedLanguagesInStandaloneMode()), SonarLanguage.class);
-    this.extraSupportedLanguagesInConnectedMode = toEnumSet(adaptLanguage(params.getExtraSupportedLanguagesInConnectedMode()), SonarLanguage.class);
-    this.supportedLanguagesInConnectedMode = EnumSet.noneOf(SonarLanguage.class);
-    this.supportedLanguagesInConnectedMode.addAll(supportedLanguagesInStandaloneMode);
-    this.supportedLanguagesInConnectedMode.addAll(extraSupportedLanguagesInConnectedMode);
-    this.enabledLanguages = EnumSet.noneOf(SonarLanguage.class);
+    this.supportedLanguagesInStandaloneMode = Collections.unmodifiableSet(toSonarLanguages(params.getSupportedLanguagesInStandaloneMode()));
+    this.extraSupportedLanguagesInConnectedMode = Collections.unmodifiableSet(toSonarLanguages(params.getExtraSupportedLanguagesInConnectedMode()));
+    var connected = EnumSet.noneOf(SonarLanguage.class);
+    connected.addAll(supportedLanguagesInStandaloneMode);
+    connected.addAll(extraSupportedLanguagesInConnectedMode);
+    this.supportedLanguagesInConnectedMode = Collections.unmodifiableSet(connected);
     var requested = params.getEnabledLanguages();
-    if (requested == null) {
-      this.enabledLanguages.addAll(supportedLanguagesInStandaloneMode);
-    } else {
-      this.enabledLanguages.addAll(adaptLanguage(requested));
-      this.enabledLanguages.retainAll(supportedLanguagesInStandaloneMode);
-    }
+    this.enabledLanguages = restrictToStandaloneCatalog(requested == null ? null : toSonarLanguages(requested));
   }
 
-  private static List<SonarLanguage> adaptLanguage(Set<Language> languagesDto) {
-    return languagesDto.stream().map(e -> SonarLanguage.valueOf(e.name())).toList();
+  private static EnumSet<SonarLanguage> toSonarLanguages(Collection<Language> languagesDto) {
+    var languages = EnumSet.noneOf(SonarLanguage.class);
+    languagesDto.forEach(language -> languages.add(SonarLanguage.valueOf(language.name())));
+    return languages;
   }
 
-  private static <T extends Enum<T>> EnumSet<T> toEnumSet(Collection<T> collection, Class<T> clazz) {
-    return collection.isEmpty() ? EnumSet.noneOf(clazz) : EnumSet.copyOf(collection);
-  }
-
-  public synchronized Set<SonarLanguage> getSupportedLanguagesInStandaloneMode() {
-    return Set.copyOf(supportedLanguagesInStandaloneMode);
-  }
-
-  public synchronized Set<SonarLanguage> getSupportedLanguagesInConnectedMode() {
-    return Set.copyOf(supportedLanguagesInConnectedMode);
+  public Set<SonarLanguage> getSupportedLanguagesInStandaloneMode() {
+    return supportedLanguagesInStandaloneMode;
   }
 
   /**
    * Languages the user enabled that this IDE can analyze in standalone mode.
    */
-  public synchronized Set<SonarLanguage> getEnabledLanguagesInStandaloneMode() {
-    return intersect(supportedLanguagesInStandaloneMode, enabledLanguages);
+  public Set<SonarLanguage> getEnabledLanguagesInStandaloneMode() {
+    return enabledLanguages;
   }
 
   /**
    * Languages this IDE can analyze when a scope is bound. The user selection does not apply: connected mode downloads
    * every supported analyzer from the server.
    */
-  public synchronized Set<SonarLanguage> getEnabledLanguagesInConnectedMode() {
-    // EnumSet iteration order is the language declaration order. Server query strings are built from that order.
-    var copy = EnumSet.noneOf(SonarLanguage.class);
-    copy.addAll(supportedLanguagesInConnectedMode);
-    return copy;
+  public Set<SonarLanguage> getEnabledLanguagesInConnectedMode() {
+    return supportedLanguagesInConnectedMode;
   }
 
-  public synchronized boolean setEnabledLanguages(Set<SonarLanguage> requested) {
-    var next = EnumSet.noneOf(SonarLanguage.class);
-    next.addAll(requested);
-    next.retainAll(supportedLanguagesInStandaloneMode);
+  /**
+   * Replaces the standalone selection. {@code null} enables every language of the standalone catalog. Languages outside
+   * that catalog are ignored.
+   *
+   * @return whether the effective selection changed
+   */
+  public synchronized boolean setEnabledLanguages(@Nullable Set<SonarLanguage> requested) {
+    var next = restrictToStandaloneCatalog(requested);
     if (next.equals(enabledLanguages)) {
       return false;
     }
-    enabledLanguages.clear();
-    enabledLanguages.addAll(next);
+    enabledLanguages = next;
     return true;
   }
 
-  public synchronized boolean areTaintVulnerabilitiesSupported() {
-    var intersection = EnumSet.copyOf(LANGUAGES_RAISING_TAINT_VULNERABILITIES);
-    intersection.retainAll(supportedLanguagesInConnectedMode);
-    return !intersection.isEmpty();
+  private Set<SonarLanguage> restrictToStandaloneCatalog(@Nullable Collection<SonarLanguage> requested) {
+    if (requested == null) {
+      return supportedLanguagesInStandaloneMode;
+    }
+    var effective = EnumSet.noneOf(SonarLanguage.class);
+    effective.addAll(requested);
+    effective.retainAll(supportedLanguagesInStandaloneMode);
+    return Collections.unmodifiableSet(effective);
+  }
+
+  public boolean areTaintVulnerabilitiesSupported() {
+    return !Collections.disjoint(LANGUAGES_RAISING_TAINT_VULNERABILITIES, supportedLanguagesInConnectedMode);
   }
 
   /**
    * The IDE can analyze this language only after a scope is bound.
    */
-  public synchronized boolean isSupportedOnlyInConnectedMode(SonarLanguage language) {
+  public boolean isSupportedOnlyInConnectedMode(SonarLanguage language) {
     return extraSupportedLanguagesInConnectedMode.contains(language) && !supportedLanguagesInStandaloneMode.contains(language);
-  }
-
-  private static Set<SonarLanguage> intersect(Set<SonarLanguage> supported, Set<SonarLanguage> enabled) {
-    var effective = EnumSet.noneOf(SonarLanguage.class);
-    effective.addAll(supported);
-    effective.retainAll(enabled);
-    return effective;
   }
 }
