@@ -85,6 +85,15 @@ class BinariesArtifactTest {
   }
 
   @Test
+  void should_disable_downloads_only_for_an_empty_base_url() {
+    assertThat(BinariesArtifact.areDownloadsDisabled()).isFalse();
+    systemProperties.set(BinariesArtifact.PROPERTY_URL_PATTERN, "http://mock-server");
+    assertThat(BinariesArtifact.areDownloadsDisabled()).isFalse();
+    systemProperties.set(BinariesArtifact.PROPERTY_URL_PATTERN, "");
+    assertThat(BinariesArtifact.areDownloadsDisabled()).isTrue();
+  }
+
+  @Test
   void should_return_artifact_key() {
     assertThat(BinariesArtifact.CFAMILY_PLUGIN.artifactKey()).isEqualTo("cpp");
   }

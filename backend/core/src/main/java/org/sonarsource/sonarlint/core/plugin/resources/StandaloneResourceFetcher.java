@@ -200,6 +200,9 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   }
 
   private static Optional<CatalogEntry> findCatalogEntry(String pluginKey) {
+    if (BinariesArtifact.areDownloadsDisabled()) {
+      return Optional.empty();
+    }
     return BinariesArtifact.findByKey(pluginKey)
       .map(artifact -> new CatalogEntry(artifact.version(), artifact.downloadUrl()));
   }

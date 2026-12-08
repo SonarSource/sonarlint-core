@@ -95,13 +95,15 @@ public class BinariesServerFixture {
     }
   }
 
+  /**
+   * Serves the stubbed artifacts. The base URL is applied by whoever starts the server, see
+   * {@code SonarLintTestHarness#fakeBinariesServerBuilder()}.
+   */
   public static class BinariesServer {
     private static final AtomicBoolean ACTIVE = new AtomicBoolean();
 
     private final WireMockServer mockServer = new WireMockServer(options().dynamicPort().usingFilesUnderClasspath(FILES_CLASSPATH_ROOT));
     private final Map<BinariesArtifact, ResponseDefinitionBuilder> responsesByArtifact;
-    @Nullable
-    private String previousUrlProperty;
 
     private BinariesServer(Map<BinariesArtifact, ResponseDefinitionBuilder> responsesByArtifact) {
       this.responsesByArtifact = Map.copyOf(responsesByArtifact);
@@ -109,14 +111,12 @@ public class BinariesServerFixture {
 
     public void start() {
       if (!ACTIVE.compareAndSet(false, true)) {
-        throw new IllegalStateException("A fake binaries server is already running. " + BinariesArtifact.PROPERTY_URL_PATTERN
-          + " is a JVM-wide property, so only one can be active at a time");
+        throw new IllegalStateException("A fake binaries server is already running. Its base URL goes into the JVM-wide "
+          + BinariesArtifact.PROPERTY_URL_PATTERN + ", so only one can be active at a time");
       }
       try {
         mockServer.start();
         responsesByArtifact.forEach(this::registerArtifact);
-        previousUrlProperty = System.getProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
-        System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, mockServer.baseUrl());
       } catch (RuntimeException e) {
         ACTIVE.set(false);
         throw e;
@@ -127,7 +127,6 @@ public class BinariesServerFixture {
       try {
         mockServer.stop();
       } finally {
-        restoreUrlProperty();
         ACTIVE.set(false);
       }
     }
@@ -142,14 +141,6 @@ public class BinariesServerFixture {
 
     private void registerArtifact(BinariesArtifact artifact, ResponseDefinitionBuilder response) {
       mockServer.stubFor(get(urlEqualTo(pathOf(artifact))).willReturn(response));
-    }
-
-    private void restoreUrlProperty() {
-      if (previousUrlProperty == null) {
-        System.clearProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
-      } else {
-        System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, previousUrlProperty);
-      }
     }
 
     private static String pathOf(BinariesArtifact artifact) {

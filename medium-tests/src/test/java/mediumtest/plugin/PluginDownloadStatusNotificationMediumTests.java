@@ -116,6 +116,8 @@ class PluginDownloadStatusNotificationMediumTests {
   void should_notify_every_scope_with_its_effective_connection_statuses_when_a_binaries_download_finishes(SonarLintTestHarness harness) {
     harness.fakeBinariesServerBuilder()
       .withArtifactFromResource(BinariesArtifact.CFAMILY_PLUGIN, "fake-cpp-plugin.jar")
+      // The connection has no Python plugin, so it falls back to binaries, where that download fails
+      .withArtifact(BinariesArtifact.PYTHON, 404)
       .start();
     var server = harness.newFakeSonarQubeServer().withPlugin(TestPlugin.JAVA).start();
     var client = harness.newFakeClient().withToken(CONNECTION_ID, "token").build();

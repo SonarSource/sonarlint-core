@@ -67,7 +67,7 @@ import static org.sonarsource.sonarlint.core.serverconnection.storage.TarGzUtils
  * non-null {@code jarPath} only for those already cached and verified on disk. {@link #load(Set)}
  * plans a background download when the artifact is not yet cached, returning
  * {@link ArtifactState#DOWNLOADING} immediately. A {@link PluginStatusUpdateEvent} is published
- * when the download completes.</p>
+ * when the download completes. When {@link BinariesArtifact#areDownloadsDisabled()}, this source offers nothing.</p>
  */
 public class BinariesArtifactSource implements ArtifactSource {
 
@@ -100,6 +100,9 @@ public class BinariesArtifactSource implements ArtifactSource {
    */
   @Override
   public List<AvailableArtifact> listAvailableArtifacts(Set<SonarLanguage> enabledLanguages) {
+    if (BinariesArtifact.areDownloadsDisabled()) {
+      return List.of();
+    }
     return Arrays.stream(BinariesArtifact.values())
       .filter(artifact -> artifact.getLanguages().stream().anyMatch(enabledLanguages::contains))
       .map(artifact -> new AvailableArtifact(artifact.artifactKey(), Version.create(artifact.version()), false,
@@ -111,6 +114,9 @@ public class BinariesArtifactSource implements ArtifactSource {
   public LoadResult load(Set<String> artifactKeys) {
     var resolved = new HashMap<String, ResolvedArtifact>();
     var pendingDownloads = new ArrayList<PendingDownload>();
+    if (BinariesArtifact.areDownloadsDisabled()) {
+      return new LoadResult(resolved, pendingDownloads);
+    }
     for (var key : artifactKeys) {
       var artifact = BinariesArtifact.findByKey(key).orElse(null);
       if (artifact == null) {
@@ -136,6 +142,9 @@ public class BinariesArtifactSource implements ArtifactSource {
    * already in progress for the same artifact.
    */
   public Optional<PendingDownload> planDownload(String artifactKey) {
+    if (BinariesArtifact.areDownloadsDisabled()) {
+      return Optional.empty();
+    }
     return BinariesArtifact.findByKey(artifactKey).map(artifact -> new PendingDownload(artifactKey, () -> startDownload(artifact)));
   }
 

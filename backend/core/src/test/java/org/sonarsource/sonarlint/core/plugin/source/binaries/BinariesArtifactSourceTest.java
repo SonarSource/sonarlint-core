@@ -291,6 +291,22 @@ class BinariesArtifactSourceTest {
     verify(executor).execute(any(Runnable.class));
   }
 
+  @Test
+  void offers_nothing_when_downloads_are_disabled() {
+    var executor = mock(ExecutorService.class);
+    var source = buildSource(executor);
+    System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, "");
+    try {
+      assertThat(source.listAvailableArtifacts(Set.of(SonarLanguage.CPP))).isEmpty();
+      assertThat(source.load(Set.of("cpp")).resolvedArtifactsByKey()).isEmpty();
+      assertThat(source.load(Set.of("cpp")).pendingDownloads()).isEmpty();
+      assertThat(source.planDownload("cpp")).isEmpty();
+    } finally {
+      System.clearProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
+    }
+    verify(executor, never()).execute(any(Runnable.class));
+  }
+
   private static void startDownload(PendingDownload download) {
     download.starter().get();
   }

@@ -23,6 +23,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.sonarsource.sonarlint.core.plugin.PluginStatusesChangedEvent;
+import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.GetPluginStatusesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
@@ -41,6 +42,10 @@ class PluginDownloadStartFailureMediumTests {
 
   @SonarLintTest
   void should_not_keep_downloading_status_when_publication_and_download_start_fail(SonarLintTestHarness harness) {
+    // The harness disables on-demand downloads unless a fake binaries server runs
+    harness.fakeBinariesServerBuilder()
+      .withArtifactFromResource(BinariesArtifact.CFAMILY_PLUGIN, "fake-cpp-plugin.jar")
+      .start();
     var backend = harness.newBackend()
       .withEnabledLanguageInStandaloneMode(Language.CPP)
       .start();

@@ -60,7 +60,10 @@ public enum BinariesArtifact {
   OMNISHARP_NET6(SonarPluginDependency.OMNISHARP_NET6, "omnisharp.version", "/OmniSharp-Roslyn/%s/omnisharp-net6.0.tar.gz",
     "ondemand/omnisharp-net6.0.tar.gz.asc");
 
-  /** System property to override the download URL pattern for all artifacts, e.g. for testing with a mock server. */
+  /**
+   * System property to override the base URL of every artifact, e.g. for testing with a mock server. An empty value
+   * disables on-demand downloads: binaries then offers no artifact.
+   */
   public static final String PROPERTY_URL_PATTERN = "sonarlint.ondemand.url";
 
   private static final String PROPERTIES_FILE = "ondemand/plugins.properties";
@@ -99,6 +102,11 @@ public enum BinariesArtifact {
 
   public static Optional<BinariesArtifact> findByKey(@Nullable String key) {
     return Arrays.stream(values()).filter(a -> a.artifactKey().equals(key)).findFirst();
+  }
+
+  public static boolean areDownloadsDisabled() {
+    var baseUrl = System.getProperty(PROPERTY_URL_PATTERN);
+    return baseUrl != null && baseUrl.isBlank();
   }
 
   public String version() {

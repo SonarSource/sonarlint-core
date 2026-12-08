@@ -46,10 +46,11 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
   private static final Logger LOG = Logger.getLogger(SonarLintTestHarness.class.getName());
   private static final long SHUTDOWN_TIMEOUT_SECONDS = 10;
   /**
-   * Closed port. Medium tests that enable an on-demand language must not download it from binaries.sonarsource.com.
-   * A test that needs downloads starts {@link #fakeBinariesServerBuilder()}, which replaces this value.
+   * Medium tests must not download analyzers from binaries.sonarsource.com. This empty base URL disables on-demand
+   * downloads, see {@link BinariesArtifact#PROPERTY_URL_PATTERN}. A test that needs downloads starts
+   * {@link #fakeBinariesServerBuilder()}, and the harness points the property at that server until it shuts down.
    */
-  private static final String BLOCKED_ONDEMAND_URL = "http://127.0.0.1:9";
+  private static final String DOWNLOADS_DISABLED = "";
 
   private final List<SonarLintTestRpcServer> backends = new ArrayList<>();
   private final List<ServerFixture.Server> servers = new ArrayList<>();
@@ -57,8 +58,8 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
   private BinariesServerFixture.BinariesServer binariesServer;
   private boolean isStatic;
   @Nullable
-  private String previousOndemandUrl;
-  private boolean blockedOndemandUrl;
+  private String ondemandUrlBeforeHarness;
+  private boolean ownsOndemandUrl;
 
   @Override
   public SonarLintTestHarness resolveParameter(ParameterContext parameterContext, ExtensionContext extensionContext) {
@@ -68,14 +69,14 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
   @Override
   public void beforeAll(ExtensionContext context) {
     isStatic = true;
-    installOndemandGuard();
+    disableOndemandDownloads();
   }
 
   @Override
   public void afterAll(ExtensionContext context) {
     if (isStatic) {
       shutdownAll();
-      restoreOndemandGuard();
+      restoreOndemandUrl();
     }
   }
 
@@ -108,7 +109,7 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
   @Override
   public void beforeEach(ExtensionContext context) {
     if (!isStatic) {
-      installOndemandGuard();
+      disableOndemandDownloads();
     }
   }
 
@@ -116,35 +117,33 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
   public void afterEach(ExtensionContext context) {
     if (!isStatic) {
       shutdownAll();
-      restoreOndemandGuard();
+      restoreOndemandUrl();
     }
   }
 
   /**
-   * A static harness lives for the whole class, and a fake binaries server keeps its URL until that harness shuts down.
-   * Restoring the guard after every test clears that URL and lets the next test hit the public binaries host.
+   * The harness owns the JVM-wide {@link BinariesArtifact#PROPERTY_URL_PATTERN} from its start until its shutdown, and
+   * puts the value it found back at the end. A static harness keeps it for the whole class.
    */
-  private void installOndemandGuard() {
-    if (blockedOndemandUrl) {
+  private void disableOndemandDownloads() {
+    if (ownsOndemandUrl) {
       return;
     }
-    previousOndemandUrl = System.getProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
-    if (previousOndemandUrl == null) {
-      System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, BLOCKED_ONDEMAND_URL);
-      blockedOndemandUrl = true;
-    }
+    ondemandUrlBeforeHarness = System.getProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
+    ownsOndemandUrl = true;
+    System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, DOWNLOADS_DISABLED);
   }
 
-  private void restoreOndemandGuard() {
-    if (!blockedOndemandUrl) {
+  private void restoreOndemandUrl() {
+    if (!ownsOndemandUrl) {
       return;
     }
-    if (previousOndemandUrl == null) {
+    if (ondemandUrlBeforeHarness == null) {
       System.clearProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
     } else {
-      System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, previousOndemandUrl);
+      System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, ondemandUrlBeforeHarness);
     }
-    blockedOndemandUrl = false;
+    ownsOndemandUrl = false;
   }
 
   private void shutdownAll() {
@@ -176,6 +175,9 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
       LOG.log(Level.WARNING, "Failed to shutdown binaries server", e);
     }
     binariesServer = null;
+    if (ownsOndemandUrl) {
+      System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, DOWNLOADS_DISABLED);
+    }
   }
 
   private static void doShutdown(SonarLintTestRpcServer backend) {
@@ -219,6 +221,8 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
 
   private void setBinariesServer(BinariesServerFixture.BinariesServer server) {
     binariesServer = server;
+    disableOndemandDownloads();
+    System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, server.baseUrl());
   }
 
   public void addBackend(SonarLintTestRpcServer backend) {
