@@ -19,6 +19,7 @@
  */
 package org.sonarsource.sonarlint.core.telemetry.gessie;
 
+import com.google.gson.annotations.SerializedName;
 import java.util.UUID;
 import javax.annotation.Nullable;
 
@@ -30,10 +31,15 @@ public record IssueStatusChange(
 ) {
 
   public enum Resolution {
+    @SerializedName("raised")
     RAISED,
+    @SerializedName("fixed")
     FIXED,
+    @SerializedName("reintroduced")
     REINTRODUCED,
+    @SerializedName("accepted")
     ACCEPTED,
+    @SerializedName("false-positive")
     FALSE_POSITIVE
   }
 }

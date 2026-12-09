@@ -40,9 +40,9 @@ import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.telemetry.MachineIdProvider;
 import org.sonarsource.sonarlint.core.telemetry.TelemetryLocalStorageManager;
+import org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange.Resolution;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieEvent;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetadata;
-import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.IssueStatusChangedPayload;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.MessagePayload;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -103,11 +103,11 @@ class GessieHttpClientTests {
   @Test
   void should_upload_one_request_with_a_complete_event_per_issue_change() {
     mockGessie.stubFor(post(IDE_ENDPOINT).willReturn(aResponse().withStatus(202)));
-    var raised = new IssueStatusChangedPayload(UUID.randomUUID(), "server-issue", "java:S1234", "raised", "4.19.0");
-    var fixed = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S5678", "fixed", "4.19.0");
-    var reintroduced = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", "reintroduced", "4.19.0");
-    var accepted = new IssueStatusChangedPayload(UUID.randomUUID(), "another-server-issue", "java:S5678", "accepted", "4.19.0");
-    var falsePositive = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", "false-positive", "4.19.0");
+    var raised = new IssueStatusChangedPayload(UUID.randomUUID(), "server-issue", "java:S1234", Resolution.RAISED, "4.19.0");
+    var fixed = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S5678", Resolution.FIXED, "4.19.0");
+    var reintroduced = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", Resolution.REINTRODUCED, "4.19.0");
+    var accepted = new IssueStatusChangedPayload(UUID.randomUUID(), "another-server-issue", "java:S5678", Resolution.ACCEPTED, "4.19.0");
+    var falsePositive = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", Resolution.FALSE_POSITIVE, "4.19.0");
     var events = Stream.of(raised, fixed, reintroduced, accepted, falsePositive)
       .map(issue -> new GessieEvent(issueEventMetadata(), issue))
       .toList();
@@ -116,8 +116,12 @@ class GessieHttpClientTests {
 
     var body = singlePostedEvent();
     assertThat(body.keySet()).containsExactly("events");
-    assertThat(body.getAsJsonArray("events")).zipSatisfy(events,
-      (posted, expected) -> assertThat(posted).isEqualTo(expectedIssueEvent(expected, MACHINE_ID, INSTALLATION_ID)));
+    assertThat(body.getAsJsonArray("events")).containsExactly(
+      expectedIssueEvent(events.get(0), "raised", MACHINE_ID, INSTALLATION_ID),
+      expectedIssueEvent(events.get(1), "fixed", MACHINE_ID, INSTALLATION_ID),
+      expectedIssueEvent(events.get(2), "reintroduced", MACHINE_ID, INSTALLATION_ID),
+      expectedIssueEvent(events.get(3), "accepted", MACHINE_ID, INSTALLATION_ID),
+      expectedIssueEvent(events.get(4), "false-positive", MACHINE_ID, INSTALLATION_ID));
     verify(machineIdProvider).getMachineId();
     verify(telemetryLocalStorageManager).ideInstallationId();
   }
@@ -127,14 +131,14 @@ class GessieHttpClientTests {
     when(machineIdProvider.getMachineId()).thenReturn(null);
     when(telemetryLocalStorageManager.ideInstallationId()).thenReturn(null);
     mockGessie.stubFor(post(IDE_ENDPOINT).willReturn(aResponse().withStatus(202)));
-    var issue = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", "raised", "4.19.0");
+    var issue = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED, "4.19.0");
     var event = new GessieEvent(issueEventMetadata(), issue);
 
     tested.postEvents(List.of(event));
 
     var body = singlePostedEvent();
     assertThat(body.keySet()).containsExactly("events");
-    assertThat(body.getAsJsonArray("events")).containsExactly(expectedIssueEvent(event, null, null));
+    assertThat(body.getAsJsonArray("events")).containsExactly(expectedIssueEvent(event, "raised", null, null));
   }
 
   @Test
@@ -156,6 +160,7 @@ class GessieHttpClientTests {
     await().untilAsserted(() -> mockGessie.verify(postRequestedFor(urlEqualTo(IDE_ENDPOINT))
       .withHeader("x-api-key", new EqualToPattern("value"))
       .withRequestBody(equalToJson(invalidRequest))));
+    verifyNoInteractions(machineIdProvider, telemetryLocalStorageManager);
   }
 
   @Test
@@ -204,7 +209,7 @@ class GessieHttpClientTests {
     return JsonParser.parseString(mockGessie.findAll(request).get(0).getBodyAsString()).getAsJsonObject();
   }
 
-  private static JsonObject expectedIssueEvent(GessieEvent event, @Nullable String machineId, @Nullable String installationId) {
+  private static JsonObject expectedIssueEvent(GessieEvent event, String resolution, @Nullable String machineId, @Nullable String installationId) {
     var metadata = new JsonObject();
     metadata.addProperty("event_id", event.metadata().eventId().toString());
     metadata.addProperty("event_type", "Analytics.Editor.IdeIssueStatusChanged");
@@ -219,7 +224,7 @@ class GessieHttpClientTests {
     row.addProperty("issue_key_from_ide", issue.issueKeyFromIde().toString());
     row.addProperty("issue_key_from_server", issue.issueKeyFromServer());
     row.addProperty("rule_key", issue.ruleKey());
-    row.addProperty("resolution", issue.resolution());
+    row.addProperty("resolution", resolution);
     row.addProperty("sonarlint_version", issue.sonarlintVersion());
     row.addProperty("machine_id", machineId);
     row.addProperty("ide_installation_id", installationId);

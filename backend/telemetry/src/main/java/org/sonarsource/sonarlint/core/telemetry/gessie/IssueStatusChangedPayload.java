@@ -17,28 +17,16 @@
  * along with this program; if not, write to the Free Software Foundation,
  * Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
  */
-package org.sonarsource.sonarlint.core.telemetry.gessie.event.payload;
+package org.sonarsource.sonarlint.core.telemetry.gessie;
 
 import java.util.UUID;
 import javax.annotation.Nullable;
-import org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange;
 
-public record IssueStatusChangedPayload(
+record IssueStatusChangedPayload(
   UUID issueKeyFromIde,
   @Nullable String issueKeyFromServer,
   String ruleKey,
-  String resolution,
+  IssueStatusChange.Resolution resolution,
   String sonarlintVersion
 ) {
-
-  public static IssueStatusChangedPayload from(IssueStatusChange change, String sonarlintVersion) {
-    var resolution = switch (change.resolution()) {
-      case RAISED -> "raised";
-      case FIXED -> "fixed";
-      case REINTRODUCED -> "reintroduced";
-      case ACCEPTED -> "accepted";
-      case FALSE_POSITIVE -> "false-positive";
-    };
-    return new IssueStatusChangedPayload(change.issueKeyFromIde(), change.issueKeyFromServer(), change.ruleKey(), resolution, sonarlintVersion);
-  }
 }

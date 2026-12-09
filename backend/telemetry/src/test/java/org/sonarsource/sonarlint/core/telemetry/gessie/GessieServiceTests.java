@@ -19,7 +19,6 @@
  */
 package org.sonarsource.sonarlint.core.telemetry.gessie;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -46,7 +45,6 @@ import org.sonarsource.sonarlint.core.telemetry.common.TelemetryUserSetting;
 import org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange.Resolution;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieEvent;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload;
-import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.IssueStatusChangedPayload;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -54,8 +52,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -125,8 +122,8 @@ class GessieServiceTests {
 
   @Test
   void should_gate_issue_change_batches_on_capability_and_current_consent() {
-    var change = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED);
-    var changes = spy(new ArrayList<>(List.of(change)));
+    List<IssueStatusChange> changes = mock();
+    when(changes.isEmpty()).thenReturn(false);
 
     newService(false).issueStatusChanged(changes);
     verifyNoInteractions(setting, client);
@@ -134,7 +131,8 @@ class GessieServiceTests {
     when(setting.isTelemetryEnabledByUser()).thenReturn(false);
     service.issueStatusChanged(changes);
 
-    verify(changes, never()).stream();
+    verify(changes, times(2)).isEmpty();
+    verifyNoMoreInteractions(changes);
     verifyNoInteractions(client);
   }
 
@@ -153,11 +151,11 @@ class GessieServiceTests {
     verifyNoMoreInteractions(client);
     var events = captor.getValue();
     assertThat(events).extracting(GessieEvent::eventPayload).containsExactly(
-      new IssueStatusChangedPayload(raised.issueKeyFromIde(), "server-issue", "java:S1234", "raised", "version"),
-      new IssueStatusChangedPayload(fixed.issueKeyFromIde(), null, "java:S5678", "fixed", "version"),
-      new IssueStatusChangedPayload(reintroduced.issueKeyFromIde(), null, "java:S1234", "reintroduced", "version"),
-      new IssueStatusChangedPayload(accepted.issueKeyFromIde(), "another-server-issue", "java:S5678", "accepted", "version"),
-      new IssueStatusChangedPayload(falsePositive.issueKeyFromIde(), null, "java:S1234", "false-positive", "version"));
+      new IssueStatusChangedPayload(raised.issueKeyFromIde(), "server-issue", "java:S1234", Resolution.RAISED, "version"),
+      new IssueStatusChangedPayload(fixed.issueKeyFromIde(), null, "java:S5678", Resolution.FIXED, "version"),
+      new IssueStatusChangedPayload(reintroduced.issueKeyFromIde(), null, "java:S1234", Resolution.REINTRODUCED, "version"),
+      new IssueStatusChangedPayload(accepted.issueKeyFromIde(), "another-server-issue", "java:S5678", Resolution.ACCEPTED, "version"),
+      new IssueStatusChangedPayload(falsePositive.issueKeyFromIde(), null, "java:S1234", Resolution.FALSE_POSITIVE, "version"));
     assertThat(events).extracting(event -> event.metadata().eventType()).containsOnly("Analytics.Editor.IdeIssueStatusChanged");
     assertThat(events).extracting(event -> event.metadata().eventId()).doesNotContainNull().doesNotHaveDuplicates();
     var timestamp = events.getFirst().metadata().eventTimestamp();

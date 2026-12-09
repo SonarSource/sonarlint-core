@@ -19,10 +19,8 @@
  */
 package org.sonarsource.sonarlint.core.telemetry.gessie.event;
 
-import javax.annotation.Nullable;
-
 public record GessieEvent(
-  @Nullable GessieMetadata metadata,
-  @Nullable Object eventPayload
+  GessieMetadata metadata,
+  Object eventPayload
 ) {
 }
