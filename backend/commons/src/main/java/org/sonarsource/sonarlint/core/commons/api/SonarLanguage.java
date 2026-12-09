@@ -22,10 +22,12 @@ package org.sonarsource.sonarlint.core.commons.api;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.apache.commons.io.FilenameUtils;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
 
 public enum SonarLanguage {
@@ -85,6 +87,7 @@ public enum SonarLanguage {
   private final String fileSuffixesPropKey;
 
   private static final Map<String, SonarLanguage> mMap = Collections.unmodifiableMap(initializeMapping());
+  private static final Map<String, SonarLanguage> LANGUAGES_BY_EXTENSION = Collections.unmodifiableMap(initializeExtensionMapping());
 
   private static Map<String, SonarLanguage> initializeMapping() {
     Map<String, SonarLanguage> mMap = new HashMap<>();
@@ -92,6 +95,24 @@ public enum SonarLanguage {
       mMap.put(l.sonarLanguageKey, l);
     }
     return mMap;
+  }
+
+  /**
+   * Each default suffix is a plain extension, written with or without a leading dot, and belongs to one language only.
+   */
+  private static Map<String, SonarLanguage> initializeExtensionMapping() {
+    Map<String, SonarLanguage> byExtension = new HashMap<>();
+    for (SonarLanguage l : SonarLanguage.values()) {
+      for (String suffix : l.defaultFileSuffixes) {
+        byExtension.put(normalizeExtension(suffix), l);
+      }
+    }
+    return byExtension;
+  }
+
+  private static String normalizeExtension(String extension) {
+    var withoutDot = extension.startsWith(".") ? extension.substring(1) : extension;
+    return withoutDot.toLowerCase(Locale.ROOT);
   }
 
   SonarLanguage(String sonarLanguageKey, SonarPlugin plugin, String name, String[] defaultFileSuffixes, String fileSuffixesPropKey) {
@@ -133,6 +154,18 @@ public enum SonarLanguage {
 
   public static Optional<SonarLanguage> forKey(String languageKey) {
     return Optional.ofNullable(mMap.get(languageKey));
+  }
+
+  /**
+   * Language whose default suffixes contain the extension of {@code fileName}, ignoring case. The name may include
+   * directories. Analyzer settings that change the suffixes are not taken into account.
+   */
+  public static Optional<SonarLanguage> forFileName(String fileName) {
+    var extension = FilenameUtils.getExtension(fileName);
+    if (extension.isEmpty()) {
+      return Optional.empty();
+    }
+    return Optional.ofNullable(LANGUAGES_BY_EXTENSION.get(normalizeExtension(extension)));
   }
 
   public static class Constants {

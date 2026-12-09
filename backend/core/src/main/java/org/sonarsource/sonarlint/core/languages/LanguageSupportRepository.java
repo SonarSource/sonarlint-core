@@ -36,8 +36,9 @@ import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
  * mode. Connected mode ignores that selection and keeps the whole catalog, so every supported analyzer is downloaded
  * from the server. A missing user selection enables every standalone language.
  * <p>
- * Every returned set is unmodifiable and iterates in language declaration order. Reads do not lock: the supported sets
- * never change, and the enabled set is replaced as a whole.
+ * Returned sets iterate in language declaration order. They are unmodifiable, except the new set built by
+ * {@link #getStandaloneLanguagesNotEnabled()}. Reads do not lock: the supported sets never change, and the enabled set is
+ * replaced as a whole.
  */
 public class LanguageSupportRepository {
   private static final Set<SonarLanguage> LANGUAGES_RAISING_TAINT_VULNERABILITIES = EnumSet.of(SonarLanguage.CS, SonarLanguage.JAVA, SonarLanguage.JS, SonarLanguage.TS,
@@ -81,6 +82,16 @@ public class LanguageSupportRepository {
    */
   public Set<SonarLanguage> getEnabledLanguagesInConnectedMode() {
     return supportedLanguagesInConnectedMode;
+  }
+
+  /**
+   * Standalone languages the user has not enabled yet, in a new set that the caller may change.
+   */
+  public Set<SonarLanguage> getStandaloneLanguagesNotEnabled() {
+    var notEnabled = EnumSet.noneOf(SonarLanguage.class);
+    notEnabled.addAll(supportedLanguagesInStandaloneMode);
+    notEnabled.removeAll(enabledLanguages.get());
+    return notEnabled;
   }
 
   /**
