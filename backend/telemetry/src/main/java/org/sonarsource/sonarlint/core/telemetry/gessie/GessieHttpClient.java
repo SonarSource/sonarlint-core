@@ -23,9 +23,12 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.gson.FieldNamingPolicy;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import java.util.Map.Entry;
+import com.google.gson.stream.JsonWriter;
+import java.io.IOException;
+import java.io.StringWriter;
+import java.io.UncheckedIOException;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.http.HttpClient;
@@ -35,12 +38,12 @@ import org.sonarsource.sonarlint.core.telemetry.MachineIdProvider;
 import org.sonarsource.sonarlint.core.telemetry.TelemetryLocalStorageManager;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieEvent;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieIdentity;
+import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetadata;
 import org.springframework.beans.factory.annotation.Qualifier;
 
 public class GessieHttpClient {
 
   private static final SonarLintLogger LOG = SonarLintLogger.get();
-  private static final String EVENT_PAYLOAD_KEY = "event_payload";
 
   private final Gson gson = configureGson();
   private final HttpClient client;
@@ -60,43 +63,62 @@ public class GessieHttpClient {
   }
 
   public void postEvent(GessieEvent event) {
-    var json = gson.toJson(mergeIdentity(event));
+    var json = serialize(event);
     logGessiePayload(json);
     var futureResponse = client.postAsync(endpoint + "/ide", HttpClient.JSON_CONTENT_TYPE, json);
     handleGessieResponse(futureResponse);
   }
 
-  private JsonObject mergeIdentity(GessieEvent event) {
-    var eventJson = gson.toJsonTree(event).getAsJsonObject();
-    var eventPayloadElement = eventJson.get(EVENT_PAYLOAD_KEY);
-    if (eventPayloadElement == null || (!eventPayloadElement.isJsonObject() && !eventPayloadElement.isJsonArray())) {
-      return eventJson;
-    }
-
-    var identity = new GessieIdentity(machineIdProvider.getMachineId(), telemetryLocalStorageManager.ideInstallationId());
-    var identityJson = gson.toJsonTree(identity).getAsJsonObject();
-    if (eventPayloadElement.isJsonObject()) {
-      mergeObjects(identityJson, eventPayloadElement.getAsJsonObject());
-    } else {
-      for (var row : eventPayloadElement.getAsJsonArray()) {
-        if (row.isJsonObject()) {
-          mergeObjects(identityJson, row.getAsJsonObject());
-        }
+  private String serialize(GessieEvent event) {
+    var output = new StringWriter();
+    try (var writer = gson.newJsonWriter(output)) {
+      writer.beginObject().name("metadata");
+      gson.toJson(event.metadata(), GessieMetadata.class, writer);
+      writer.name("event_payload");
+      switch (event.eventPayload()) {
+        case null -> writer.nullValue();
+        case GessieEvent.Single(var value) -> writeSingle(writer, value);
+        case GessieEvent.Batch(var values) -> writeBatch(writer, values);
       }
+      writer.endObject();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
     }
-    return eventJson;
+    return output.toString();
   }
 
-  private static JsonObject mergeObjects(JsonObject source, JsonObject target) {
-    for (Entry<String, JsonElement> entry : source.entrySet()) {
-      var value = entry.getValue();
-      if (!target.has(entry.getKey())) {
-        target.add(entry.getKey(), value);
-      } else if (value.isJsonObject()) {
-        mergeObjects((JsonObject) value, target.getAsJsonObject(entry.getKey()));
+  private void writeSingle(JsonWriter writer, Object value) {
+    var payload = gson.toJsonTree(value);
+    if (payload.isJsonObject()) {
+      addIdentity(payload.getAsJsonObject(), resolveIdentity());
+    }
+    gson.toJson(payload, writer);
+  }
+
+  private void writeBatch(JsonWriter writer, List<? extends Record> values) throws IOException {
+    writer.beginArray();
+    if (!values.isEmpty()) {
+      var identity = resolveIdentity();
+      for (var value : values) {
+        var row = gson.toJsonTree(value).getAsJsonObject();
+        addIdentity(row, identity);
+        gson.toJson(row, writer);
       }
     }
-    return target;
+    writer.endArray();
+  }
+
+  private JsonObject resolveIdentity() {
+    var identity = new GessieIdentity(machineIdProvider.getMachineId(), telemetryLocalStorageManager.ideInstallationId());
+    return gson.toJsonTree(identity).getAsJsonObject();
+  }
+
+  private static void addIdentity(JsonObject payload, JsonObject identity) {
+    for (var entry : identity.entrySet()) {
+      if (!payload.has(entry.getKey())) {
+        payload.add(entry.getKey(), entry.getValue());
+      }
+    }
   }
 
   private void logGessiePayload(String json) {

@@ -19,8 +19,19 @@
  */
 package org.sonarsource.sonarlint.core.telemetry.gessie.event;
 
+import java.util.List;
+import javax.annotation.Nullable;
+
 public record GessieEvent(
-  GessieMetadata metadata,
-  Object eventPayload
+  @Nullable GessieMetadata metadata,
+  @Nullable Payload eventPayload
 ) {
+  public sealed interface Payload permits Single, Batch {
+  }
+
+  public record Single(Object value) implements Payload {
+  }
+
+  public record Batch(List<? extends Record> values) implements Payload {
+  }
 }

@@ -17,9 +17,8 @@
  * along with this program; if not, write to the Free Software Foundation,
  * Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
  */
-package org.sonarsource.sonarlint.core.telemetry.gessie.event.payload;
+package org.sonarsource.sonarlint.core.telemetry.gessie;
 
-import com.google.gson.annotations.SerializedName;
 import java.util.UUID;
 import javax.annotation.Nullable;
 
@@ -31,15 +30,10 @@ public record IssueStatusChange(
 ) {
 
   public enum Resolution {
-    @SerializedName("raised")
     RAISED,
-    @SerializedName("fixed")
     FIXED,
-    @SerializedName("reintroduced")
     REINTRODUCED,
-    @SerializedName("accepted")
     ACCEPTED,
-    @SerializedName("false-positive")
     FALSE_POSITIVE
   }
 }

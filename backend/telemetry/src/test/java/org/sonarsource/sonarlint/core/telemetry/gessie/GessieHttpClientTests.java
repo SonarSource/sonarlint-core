@@ -29,7 +29,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,15 +36,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
-import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
-import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.TelemetryClientConstantAttributesDto;
 import org.sonarsource.sonarlint.core.telemetry.MachineIdProvider;
 import org.sonarsource.sonarlint.core.telemetry.TelemetryLocalStorageManager;
-import org.sonarsource.sonarlint.core.telemetry.common.TelemetryUserSetting;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieEvent;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetadata;
-import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.IssueStatusChange;
-import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.IssueStatusChange.Resolution;
+import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.IssueStatusChangedPayload;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.MessagePayload;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -59,8 +54,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.GESSIE_TELEMETRY;
 import static org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetadata.GessieSource;
 import static org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetadata.SonarLintDomain;
 
@@ -106,26 +101,27 @@ class GessieHttpClientTests {
   @Test
   void should_upload_issue_changes_in_one_ordered_array() {
     mockGessie.stubFor(post(IDE_ENDPOINT).willReturn(aResponse().withStatus(202)));
-    var raised = new IssueStatusChange(UUID.randomUUID(), "server-issue", "java:S1234", Resolution.RAISED);
-    var fixed = new IssueStatusChange(UUID.randomUUID(), null, "java:S5678", Resolution.FIXED);
-    var reintroduced = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.REINTRODUCED);
-    var accepted = new IssueStatusChange(UUID.randomUUID(), "another-server-issue", "java:S5678", Resolution.ACCEPTED);
-    var falsePositive = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.FALSE_POSITIVE);
+    var raised = new IssueStatusChangedPayload(UUID.randomUUID(), "server-issue", "java:S1234", "raised", "4.19.0");
+    var fixed = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S5678", "fixed", "4.19.0");
+    var reintroduced = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", "reintroduced", "4.19.0");
+    var accepted = new IssueStatusChangedPayload(UUID.randomUUID(), "another-server-issue", "java:S5678", "accepted", "4.19.0");
+    var falsePositive = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", "false-positive", "4.19.0");
+    var metadata = issueEventMetadata();
 
-    gessieService().issueStatusChanged(List.of(raised, fixed, reintroduced, accepted, falsePositive));
+    tested.postEvent(new GessieEvent(metadata, new GessieEvent.Batch(List.of(raised, fixed, reintroduced, accepted, falsePositive))));
 
     var event = singlePostedEvent();
     assertThat(event.keySet()).containsExactlyInAnyOrder("metadata", "event_payload");
-    var metadata = event.getAsJsonObject("metadata");
-    assertThat(metadata.get("event_type").getAsString()).isEqualTo("Analytics.Editor.IdeIssueStatusChanged");
-    assertThat(UUID.fromString(metadata.get("event_id").getAsString())).isNotNull();
-    assertThat(metadata.get("event_timestamp").getAsLong()).isPositive();
+    var postedMetadata = event.getAsJsonObject("metadata");
+    assertThat(postedMetadata.get("event_type").getAsString()).isEqualTo("Analytics.Editor.IdeIssueStatusChanged");
+    assertThat(postedMetadata.get("event_id").getAsString()).isEqualTo(metadata.eventId().toString());
+    assertThat(postedMetadata.get("event_timestamp").getAsString()).isEqualTo(metadata.eventTimestamp());
     assertThat(event.getAsJsonArray("event_payload")).containsExactly(
-      expectedIssue(raised, "raised", MACHINE_ID, INSTALLATION_ID),
-      expectedIssue(fixed, "fixed", MACHINE_ID, INSTALLATION_ID),
-      expectedIssue(reintroduced, "reintroduced", MACHINE_ID, INSTALLATION_ID),
-      expectedIssue(accepted, "accepted", MACHINE_ID, INSTALLATION_ID),
-      expectedIssue(falsePositive, "false-positive", MACHINE_ID, INSTALLATION_ID));
+      expectedIssue(raised, MACHINE_ID, INSTALLATION_ID),
+      expectedIssue(fixed, MACHINE_ID, INSTALLATION_ID),
+      expectedIssue(reintroduced, MACHINE_ID, INSTALLATION_ID),
+      expectedIssue(accepted, MACHINE_ID, INSTALLATION_ID),
+      expectedIssue(falsePositive, MACHINE_ID, INSTALLATION_ID));
     verify(machineIdProvider).getMachineId();
     verify(telemetryLocalStorageManager).ideInstallationId();
   }
@@ -135,12 +131,22 @@ class GessieHttpClientTests {
     when(machineIdProvider.getMachineId()).thenReturn(null);
     when(telemetryLocalStorageManager.ideInstallationId()).thenReturn(null);
     mockGessie.stubFor(post(IDE_ENDPOINT).willReturn(aResponse().withStatus(202)));
-    var issue = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED);
+    var issue = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", "raised", "4.19.0");
 
-    gessieService().issueStatusChanged(List.of(issue));
+    tested.postEvent(new GessieEvent(issueEventMetadata(), new GessieEvent.Batch(List.of(issue))));
 
     assertThat(singlePostedEvent().getAsJsonArray("event_payload"))
-      .containsExactly(expectedIssue(issue, "raised", null, null));
+      .containsExactly(expectedIssue(issue, null, null));
+  }
+
+  @Test
+  void should_serialize_an_empty_batch_without_resolving_identity() {
+    mockGessie.stubFor(post(IDE_ENDPOINT).willReturn(aResponse().withStatus(202)));
+
+    tested.postEvent(new GessieEvent(issueEventMetadata(), new GessieEvent.Batch(List.of())));
+
+    assertThat(singlePostedEvent().getAsJsonArray("event_payload")).isEmpty();
+    verifyNoInteractions(machineIdProvider, telemetryLocalStorageManager);
   }
 
   @Test
@@ -180,13 +186,20 @@ class GessieHttpClientTests {
       .withRequestBody(containing("\"machine_id\":null"))));
   }
 
-  private GessieService gessieService() {
-    var params = mock(InitializeParams.class);
-    when(params.getBackendCapabilities()).thenReturn(Set.of(GESSIE_TELEMETRY));
-    when(params.getTelemetryConstantAttributes()).thenReturn(new TelemetryClientConstantAttributesDto("vscode", "VS Code", "4.19.0", "1.95.0", null));
-    var setting = mock(TelemetryUserSetting.class);
-    when(setting.isTelemetryEnabledByUser()).thenReturn(true);
-    return new GessieService(params, tested, setting);
+  @Test
+  void should_keep_identity_fields_already_in_a_single_payload() {
+    mockGessie.stubFor(post(IDE_ENDPOINT).willReturn(aResponse().withStatus(202)));
+    var payload = JsonParser.parseString("""
+      {"machine_id":"payload-machine","ide_installation_id":null}
+      """).getAsJsonObject();
+    tested.postEvent(new GessieEvent(getPayload().metadata(), new GessieEvent.Single(payload)));
+
+    assertThat(singlePostedEvent().getAsJsonObject("event_payload")).isEqualTo(payload);
+  }
+
+  private static GessieMetadata issueEventMetadata() {
+    return new GessieMetadata(UUID.randomUUID(), new GessieSource(SonarLintDomain.VS_CODE),
+      "Analytics.Editor.IdeIssueStatusChanged", "1761821877867", "1");
   }
 
   private static JsonObject singlePostedEvent() {
@@ -195,13 +208,13 @@ class GessieHttpClientTests {
     return JsonParser.parseString(mockGessie.findAll(request).get(0).getBodyAsString()).getAsJsonObject();
   }
 
-  private static JsonObject expectedIssue(IssueStatusChange issue, String resolution, @Nullable String machineId, @Nullable String installationId) {
+  private static JsonObject expectedIssue(IssueStatusChangedPayload issue, @Nullable String machineId, @Nullable String installationId) {
     var row = new JsonObject();
     row.addProperty("issue_key_from_ide", issue.issueKeyFromIde().toString());
     row.addProperty("issue_key_from_server", issue.issueKeyFromServer());
     row.addProperty("rule_key", issue.ruleKey());
-    row.addProperty("resolution", resolution);
-    row.addProperty("sonarlint_version", "4.19.0");
+    row.addProperty("resolution", issue.resolution());
+    row.addProperty("sonarlint_version", issue.sonarlintVersion());
     row.addProperty("machine_id", machineId);
     row.addProperty("ide_installation_id", installationId);
     return row;
@@ -220,7 +233,7 @@ class GessieHttpClientTests {
         "Analytics.Test.TestEvent",
         "1761821877867",
         "0"),
-      new MessagePayload("Test event", "test")
+      new GessieEvent.Single(new MessagePayload("Test event", "test"))
     );
   }
 }

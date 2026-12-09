@@ -19,6 +19,8 @@
  */
 package org.sonarsource.sonarlint.core.telemetry.gessie;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -41,23 +43,24 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.telemetry.AiIntegratio
 import org.sonarsource.sonarlint.core.rpc.protocol.client.telemetry.AiIntegrationActionStatus;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.telemetry.AiIntegrationCliStateObservedParams;
 import org.sonarsource.sonarlint.core.telemetry.common.TelemetryUserSetting;
+import org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange.Resolution;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieEvent;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload;
-import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.IssueStatusChange;
-import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.IssueStatusChange.Resolution;
+import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.IssueStatusChangedPayload;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload.BindingSource.IDE_SETTINGS;
-import static org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload.BindingSource.SONAR_CONFIG;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload.BindingSource.IDE_SETTINGS;
+import static org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload.BindingSource.SONAR_CONFIG;
 
 class GessieServiceTests {
   @RegisterExtension
@@ -80,7 +83,7 @@ class GessieServiceTests {
 
     var event = sentEvent();
     assertThat(event.metadata().eventType()).isEqualTo("Analytics.Editor.IdeAiIntegrationActionObserved");
-    var payload = (AiIntegrationActionParams) event.eventPayload();
+    var payload = (AiIntegrationActionParams) ((GessieEvent.Single) event.eventPayload()).value();
     assertThat(payload.getAction()).isEqualTo(AiIntegrationAction.INSTALL_CLI);
     assertThat(payload.getStatus()).isEqualTo(AiIntegrationActionStatus.STARTED);
     assertThat(payload.getAgent()).isEqualTo(AiAgent.CODEX);
@@ -95,7 +98,7 @@ class GessieServiceTests {
 
     var event = sentEvent();
     assertThat(event.metadata().eventType()).isEqualTo("Analytics.Editor.IdeAiAgentIntegrationStateObserved");
-    var payload = (AiAgentIntegrationStateObservedParams) event.eventPayload();
+    var payload = (AiAgentIntegrationStateObservedParams) ((GessieEvent.Single) event.eventPayload()).value();
     assertThat(payload.getDetectionSources()).containsExactly(AiAgentDetectionSource.IDE, AiAgentDetectionSource.CLI);
   }
 
@@ -109,7 +112,7 @@ class GessieServiceTests {
 
     var events = sentEvents();
     assertThat(events).extracting(event -> event.metadata().eventType()).containsOnly("Analytics.Editor.IdeBindingSourceObserved");
-    assertThat(events).extracting(GessieEvent::eventPayload).containsExactlyElementsOf(payloads);
+    assertThat(events).extracting(GessieEvent::eventPayload).containsExactlyElementsOf(payloads.stream().map(GessieEvent.Single::new).toList());
   }
 
   @Test
@@ -121,19 +124,45 @@ class GessieServiceTests {
 
   @Test
   void should_gate_issue_change_batches_on_capability_and_current_consent() {
-    var change = spy(new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED));
-    var changes = List.of(change);
+    var change = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED);
+    var changes = spy(new ArrayList<>(List.of(change)));
 
     newService(false).issueStatusChanged(changes);
-    verifyNoInteractions(change, client);
+    verifyNoInteractions(setting, client);
 
     when(setting.isTelemetryEnabledByUser()).thenReturn(false);
     service.issueStatusChanged(changes);
-    verifyNoInteractions(change, client);
 
-    when(setting.isTelemetryEnabledByUser()).thenReturn(true);
-    service.issueStatusChanged(changes);
-    verify(client).postEvent(any(GessieEvent.class));
+    verify(changes, never()).stream();
+    verifyNoInteractions(client);
+  }
+
+  @Test
+  void should_emit_one_ordered_issue_change_batch_with_the_plugin_version() {
+    var raised = new IssueStatusChange(UUID.randomUUID(), "server-issue", "java:S1234", Resolution.RAISED);
+    var fixed = new IssueStatusChange(UUID.randomUUID(), null, "java:S5678", Resolution.FIXED);
+    var reintroduced = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.REINTRODUCED);
+    var accepted = new IssueStatusChange(UUID.randomUUID(), "another-server-issue", "java:S5678", Resolution.ACCEPTED);
+    var falsePositive = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.FALSE_POSITIVE);
+
+    service.issueStatusChanged(List.of(raised, fixed, reintroduced, accepted, falsePositive));
+
+    var event = sentEvent();
+    assertThat(event.metadata().eventType()).isEqualTo("Analytics.Editor.IdeIssueStatusChanged");
+    assertThat(event.eventPayload()).isEqualTo(new GessieEvent.Batch(List.of(
+      new IssueStatusChangedPayload(raised.issueKeyFromIde(), "server-issue", "java:S1234", "raised", "version"),
+      new IssueStatusChangedPayload(fixed.issueKeyFromIde(), null, "java:S5678", "fixed", "version"),
+      new IssueStatusChangedPayload(reintroduced.issueKeyFromIde(), null, "java:S1234", "reintroduced", "version"),
+      new IssueStatusChangedPayload(accepted.issueKeyFromIde(), "another-server-issue", "java:S5678", "accepted", "version"),
+      new IssueStatusChangedPayload(falsePositive.issueKeyFromIde(), null, "java:S1234", "false-positive", "version"))));
+    verify(setting).isTelemetryEnabledByUser();
+  }
+
+  @Test
+  void should_isolate_issue_change_payload_construction_failure() {
+    assertThatCode(() -> service.issueStatusChanged(Collections.singletonList(null))).doesNotThrowAnyException();
+
+    verifyNoInteractions(client);
   }
 
   @Test

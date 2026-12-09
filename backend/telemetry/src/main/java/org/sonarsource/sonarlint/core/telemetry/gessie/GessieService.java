@@ -25,6 +25,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
@@ -36,7 +37,7 @@ import org.sonarsource.sonarlint.core.telemetry.common.TelemetryUserSetting;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieEvent;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetadata;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload;
-import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.IssueStatusChange;
+import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.IssueStatusChangedPayload;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.MessagePayload;
 
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.GESSIE_TELEMETRY;
@@ -60,14 +61,14 @@ public class GessieService {
 
   @PostConstruct
   public void onStartup() {
-    emit("Analytics.Editor.PluginActivated", new MessagePayload("Gessie integration test event", "slcore_start"));
+    emit("Analytics.Editor.PluginActivated", () -> new GessieEvent.Single(new MessagePayload("Gessie integration test event", "slcore_start")));
   }
 
   public void aiIntegrationAction(@Nullable AiIntegrationActionParams params) {
     if (params == null || params.getAction() == null || params.getStatus() == null || params.getHost() == null) {
       return;
     }
-    emit("Analytics.Editor.IdeAiIntegrationActionObserved", params);
+    emit("Analytics.Editor.IdeAiIntegrationActionObserved", () -> new GessieEvent.Single(params));
   }
 
   public void aiIntegrationCliStateObserved(@Nullable AiIntegrationCliStateObservedParams params) {
@@ -75,7 +76,7 @@ public class GessieService {
       || params.getHost() == null) {
       return;
     }
-    emit("Analytics.Editor.IdeAiIntegrationCliStateObserved", params);
+    emit("Analytics.Editor.IdeAiIntegrationCliStateObserved", () -> new GessieEvent.Single(params));
   }
 
   public void aiAgentIntegrationStateObserved(@Nullable AiAgentIntegrationStateObservedParams params) {
@@ -84,37 +85,40 @@ public class GessieService {
       || params.getDetectionSources().stream().anyMatch(Objects::isNull)) {
       return;
     }
-    // EnumSet iterates in AiAgentDetectionSource declaration order, not the order reported by the client.
-    var sources = List.copyOf(EnumSet.copyOf(params.getDetectionSources()));
-    emit("Analytics.Editor.IdeAiAgentIntegrationStateObserved", new AiAgentIntegrationStateObservedParams(params.getAgent(), sources,
-      params.getStandaloneMcpState(), params.getHost()));
+    emit("Analytics.Editor.IdeAiAgentIntegrationStateObserved", () -> {
+      // EnumSet iterates in AiAgentDetectionSource declaration order, not the order reported by the client.
+      var sources = List.copyOf(EnumSet.copyOf(params.getDetectionSources()));
+      return new GessieEvent.Single(new AiAgentIntegrationStateObservedParams(params.getAgent(), sources,
+        params.getStandaloneMcpState(), params.getHost()));
+    });
   }
 
   public void bindingSourcesObserved(List<BindingSourceObservedPayload> payloads) {
-    payloads.forEach(payload -> emit("Analytics.Editor.IdeBindingSourceObserved", payload));
+    payloads.forEach(payload -> emit("Analytics.Editor.IdeBindingSourceObserved", () -> new GessieEvent.Single(payload)));
   }
 
   public void issueStatusChanged(List<IssueStatusChange> changes) {
-    if (changes.isEmpty() || !isEnabled()) {
+    if (changes.isEmpty()) {
       return;
     }
-    var productVersion = telemetryConstantAttributes.getProductVersion();
-    var payload = changes.stream()
-      .map(change -> new IssueStatusChangedPayload(change.issueKeyFromIde(), change.issueKeyFromServer(),
-        change.ruleKey(), change.resolution(), productVersion))
-      .toList();
-    emit("Analytics.Editor.IdeIssueStatusChanged", payload);
+    emit("Analytics.Editor.IdeIssueStatusChanged", () -> {
+      var productVersion = telemetryConstantAttributes.getProductVersion();
+      return new GessieEvent.Batch(changes.stream()
+        .map(change -> IssueStatusChangedPayload.from(change, productVersion))
+        .toList());
+    });
   }
 
   public boolean isEnabled() {
     return isGessieFeatureEnabled && userSetting.isTelemetryEnabledByUser();
   }
 
-  private void emit(String eventType, Object payload) {
+  private void emit(String eventType, Supplier<GessieEvent.Payload> payloadSupplier) {
     if (!isEnabled()) {
       return;
     }
     try {
+      var payload = payloadSupplier.get();
       client.postEvent(new GessieEvent(
         new GessieMetadata(UUID.randomUUID(),
           new GessieMetadata.GessieSource(SonarLintDomain.fromProductKey(telemetryConstantAttributes.getProductKey())),
@@ -126,14 +130,5 @@ public class GessieService {
       // Do not log input or exception details, which may contain sensitive client data.
       LOG.debug("Failed to submit Gessie telemetry event");
     }
-  }
-
-  private record IssueStatusChangedPayload(
-    UUID issueKeyFromIde,
-    @Nullable String issueKeyFromServer,
-    String ruleKey,
-    IssueStatusChange.Resolution resolution,
-    String sonarlintVersion
-  ) {
   }
 }
