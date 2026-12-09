@@ -224,40 +224,51 @@ class ApacheHttpClientAdapter implements HttpClient {
     private final Future<SimpleHttpResponse> wrapped;
 
     private CompletableFutureWrappingFuture(SimpleHttpRequest httpRequest) {
-      var callingThreadLogOutput = SonarLintLogger.get().getTargetForCopy();
+      var callingThreadLogOutput = LOG.getTargetForCopy();
       var context = new HttpClientContext();
       context.setAttribute(ContextAttributes.RETRIES_ENABLED, withRetries);
       this.wrapped = apacheClient.execute(httpRequest, context, new FutureCallback<>() {
         @Override
         public void completed(SimpleHttpResponse result) {
-          SonarLintLogger.get().setTarget(callingThreadLogOutput);
-          // getRequestUri may be relative, so we prefer getUri
-          try {
-            var uri = httpRequest.getUri().toString();
-            CompletableFutureWrappingFuture.this.completeAsync(() -> {
-              SonarLintLogger.get().setTarget(callingThreadLogOutput);
-              return new ApacheHttpResponse(uri, result);
-            });
-          } catch (URISyntaxException e) {
-            CompletableFutureWrappingFuture.this.completeAsync(() -> {
-              SonarLintLogger.get().setTarget(callingThreadLogOutput);
+          completeAsync(() -> {
+            try {
+              // getRequestUri may be relative, so we prefer getUri
+              return new ApacheHttpResponse(httpRequest.getUri().toString(), result);
+            } catch (URISyntaxException e) {
               return new ApacheHttpResponse(httpRequest.getRequestUri(), result);
-            });
-          }
+            }
+          }, completion -> defaultExecutor().execute(() -> withCallingLogOutput(completion)));
         }
 
         @Override
         public void failed(Exception ex) {
-          SonarLintLogger.get().setTarget(callingThreadLogOutput);
-          LOG.debug("Request failed", ex);
-          CompletableFutureWrappingFuture.this.completeExceptionally(ex);
+          finish(() -> LOG.debug("Request failed", ex), () -> completeExceptionally(ex));
         }
 
         @Override
         public void cancelled() {
-          SonarLintLogger.get().setTarget(callingThreadLogOutput);
-          LOG.debug("Request cancelled");
-          CompletableFutureWrappingFuture.this.cancel();
+          finish(() -> LOG.debug("Request cancelled"), CompletableFutureWrappingFuture.this::cancel);
+        }
+
+        private void finish(Runnable diagnostic, Runnable completion) {
+          withCallingLogOutput(() -> {
+            try {
+              diagnostic.run();
+            } catch (RuntimeException ignored) {
+              // A closed log destination must not prevent request completion.
+            }
+            completion.run();
+          });
+        }
+
+        private void withCallingLogOutput(Runnable completion) {
+          var previous = LOG.getTargetForCopy();
+          LOG.setTarget(callingThreadLogOutput);
+          try {
+            completion.run();
+          } finally {
+            LOG.setTarget(previous);
+          }
         }
       });
     }

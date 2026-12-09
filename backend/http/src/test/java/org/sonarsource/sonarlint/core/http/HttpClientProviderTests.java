@@ -20,14 +20,24 @@
 package org.sonarsource.sonarlint.core.http;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+import java.io.IOException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+import org.apache.hc.client5.http.async.methods.SimpleHttpRequest;
+import org.apache.hc.client5.http.async.methods.SimpleHttpResponse;
+import org.apache.hc.client5.http.impl.async.CloseableHttpAsyncClient;
+import org.apache.hc.core5.concurrent.FutureCallback;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.HttpStatus;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.mockito.ArgumentCaptor;
+import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
+import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.absent;
@@ -40,8 +50,11 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 class HttpClientProviderTests {
   @RegisterExtension
@@ -76,6 +89,42 @@ class HttpClientProviderTests {
     assertThat(future).isCancelled();
 
     assertThat(logTester.logs()).containsExactly("Request cancelled");
+  }
+
+  @Test
+  void should_scope_the_log_target_to_request_completion_on_a_reused_callback_thread() throws Exception {
+    var success = checkCallbackLogTarget(callback -> callback.completed(SimpleHttpResponse.create(202)));
+    try (var response = success.resultNow()) {
+      assertThat(response.code()).isEqualTo(202);
+    }
+    var failure = new IOException("request failed");
+    assertThat(checkCallbackLogTarget(callback -> callback.failed(failure)).exceptionNow()).isSameAs(failure);
+    assertThat(checkCallbackLogTarget(FutureCallback::cancelled)).isCancelled();
+  }
+
+  private static CompletableFuture<HttpClient.Response> checkCallbackLogTarget(Consumer<FutureCallback<SimpleHttpResponse>> complete) throws Exception {
+    var apache = mock(CloseableHttpAsyncClient.class);
+    var client = ApacheHttpClientAdapter.builder().withInnerClient(apache).build();
+    var logger = SonarLintLogger.get();
+    var previous = logger.getTargetForCopy();
+    var submittingOutput = mock(LogOutput.class);
+    doThrow(new IllegalStateException("log destination closed")).when(submittingOutput).log(any(), any(), any());
+    try {
+      logger.setTarget(submittingOutput);
+      var request = client.postAsync("https://gessie.test/ide", HttpClient.JSON_CONTENT_TYPE, "{}");
+      var dependent = request.handle((response, failure) -> logger.getTargetForCopy());
+      var callback = ArgumentCaptor.<FutureCallback<SimpleHttpResponse>>captor();
+      verify(apache).execute(any(SimpleHttpRequest.class), any(), callback.capture());
+
+      logger.setTarget(previous);
+      complete.accept(callback.getValue());
+
+      assertThat(dependent.get(5, TimeUnit.SECONDS)).isSameAs(submittingOutput);
+      assertThat(logger.getTargetForCopy()).isSameAs(previous);
+      return request;
+    } finally {
+      logger.setTarget(previous);
+    }
   }
 
   @Test
