@@ -125,11 +125,11 @@ public class StorageSnapshotGenerator {
     // Known findings are only stored by the backend itself, after an analysis
     var knownFindingsRepository = new KnownFindingsRepository(database);
     knownFindingsRepository.storeKnownIssues(CONFIG_SCOPE_ID, Path.of(KNOWN_FINDINGS_FILE),
-      List.of(new KnownFinding(UUID.fromString("a3bb189e-8bf9-3888-9912-ace4e6543002"), "issueKey1", TEXT_RANGE, new LineWithHash(1, "lineHash"), "java:S1481",
-        "Remove this unused variable", CREATION_DATE)));
+      List.of(KnownFinding.forStorage(UUID.fromString("a3bb189e-8bf9-3888-9912-ace4e6543002"), "issueKey1", TEXT_RANGE, new LineWithHash(1, "lineHash"), "java:S1481",
+        "Remove this unused variable", CREATION_DATE, null)));
     knownFindingsRepository.storeKnownSecurityHotspots(CONFIG_SCOPE_ID, Path.of(KNOWN_FINDINGS_FILE),
-      List.of(new KnownFinding(UUID.fromString("b4cc290f-9cf0-4999-aa23-bdf5f7654113"), "hotspotKey", TEXT_RANGE, new LineWithHash(1, "lineHash"), "java:S2068",
-        "Review this hard-coded password", CREATION_DATE)));
+      List.of(KnownFinding.forStorage(UUID.fromString("b4cc290f-9cf0-4999-aa23-bdf5f7654113"), "hotspotKey", TEXT_RANGE, new LineWithHash(1, "lineHash"), "java:S2068",
+        "Review this hard-coded password", CREATION_DATE, null)));
   }
 
   private static Path buildAndCheckSnapshot(Path storageRoot, StorageSnapshot.Metadata metadata, String schema) throws Exception {

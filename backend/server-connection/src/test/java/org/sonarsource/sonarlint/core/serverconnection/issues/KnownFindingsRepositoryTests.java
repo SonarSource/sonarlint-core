@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,8 +41,16 @@ class KnownFindingsRepositoryTests {
 
   @RegisterExtension
   static SonarLintLogTester logTester = new SonarLintLogTester();
+  private static final Instant INTRODUCTION_DATE = Instant.parse("2026-01-01T10:00:00Z");
   private static final Instant FIXED_AT = Instant.parse("2026-02-03T04:05:06Z");
   private SonarLintDatabase db;
+  private KnownFindingsRepository repo;
+
+  @BeforeEach
+  void prepare(@TempDir Path temp) {
+    db = new SonarLintDatabase(temp.resolve("storage"));
+    repo = new KnownFindingsRepository(db);
+  }
 
   @AfterEach
   void shutdown() {
@@ -49,35 +58,30 @@ class KnownFindingsRepositoryTests {
   }
 
   @Test
-  void testKnownFindingsRepository(@TempDir Path temp) {
-    var storageRoot = temp.resolve("storage");
-
-    db = new SonarLintDatabase(storageRoot);
-    var repo = new KnownFindingsRepository(db);
-
+  void testKnownFindingsRepository() {
     var filePath = Path.of("/file/path");
     var configScopeId = "configScopeId";
     var issues = new ArrayList<KnownFinding>();
     var issueUuid1 = UUID.randomUUID();
     var issueIntroDate1 = Instant.now();
-    var issue1 = new KnownFinding(issueUuid1, "test-message", new TextRangeWithHash(1, 2, 3, 4, "hash1"),
-      new LineWithHash(1, "hash"), "test-issue-rule-1", "Test issue message 1", issueIntroDate1);
+    var issue1 = KnownFinding.forStorage(issueUuid1, "test-message", new TextRangeWithHash(1, 2, 3, 4, "hash1"),
+      new LineWithHash(1, "hash"), "test-issue-rule-1", "Test issue message 1", issueIntroDate1, null);
     issues.add(issue1);
     var issueUuid2 = UUID.randomUUID();
     var issueIntroDate2 = Instant.now();
-    var issue2 = new KnownFinding(issueUuid2, "test-message", new TextRangeWithHash(5, 6, 7, 8, "hash2"),
-      new LineWithHash(1, "hash"), "test-issue-rule-2", "Test issue message 2", issueIntroDate2);
+    var issue2 = KnownFinding.forStorage(issueUuid2, "test-message", new TextRangeWithHash(5, 6, 7, 8, "hash2"),
+      new LineWithHash(1, "hash"), "test-issue-rule-2", "Test issue message 2", issueIntroDate2, null);
     issues.add(issue2);
     var hotspots = new ArrayList<KnownFinding>();
     var hotspotUuid1 = UUID.randomUUID();
     var hotspotIntroDate1 = Instant.now();
-    var hotspot1 = new KnownFinding(hotspotUuid1, "test-message", new TextRangeWithHash(1, 2, 3, 4, "hash1"),
-      new LineWithHash(1, "hash"), "test-hotspot-rule-1", "Test hotspot message 1", hotspotIntroDate1);
+    var hotspot1 = KnownFinding.forStorage(hotspotUuid1, "test-message", new TextRangeWithHash(1, 2, 3, 4, "hash1"),
+      new LineWithHash(1, "hash"), "test-hotspot-rule-1", "Test hotspot message 1", hotspotIntroDate1, null);
     hotspots.add(hotspot1);
     var hotspotUuid2 = UUID.randomUUID();
     var hotspotIntroDate2 = Instant.now();
-    var hotspot2 = new KnownFinding(hotspotUuid2, "test-message", new TextRangeWithHash(5, 6, 7, 8, "hash2"),
-      new LineWithHash(1, "hash"), "test-hotspot-rule-2", "Test hotspot message 2", hotspotIntroDate2);
+    var hotspot2 = KnownFinding.forStorage(hotspotUuid2, "test-message", new TextRangeWithHash(5, 6, 7, 8, "hash2"),
+      new LineWithHash(1, "hash"), "test-hotspot-rule-2", "Test hotspot message 2", hotspotIntroDate2, null);
     hotspots.add(hotspot2);
 
     repo.storeKnownIssues(configScopeId, filePath, issues);
@@ -105,14 +109,10 @@ class KnownFindingsRepositoryTests {
   }
 
   @Test
-  void should_allow_for_a_long_message(@TempDir Path temp) {
-    var storageRoot = temp.resolve("storage");
-
-    db = new SonarLintDatabase(storageRoot);
-    var repo = new KnownFindingsRepository(db);
+  void should_allow_for_a_long_message() {
     var longMessage = "m".repeat(10000);
     var path = Path.of("path");
-    repo.storeKnownIssues("configScope", path, List.of(new KnownFinding(UUID.randomUUID(), "serverKey", null, null, "rule:key", longMessage, Instant.now())));
+    repo.storeKnownIssues("configScope", path, List.of(KnownFinding.forStorage(UUID.randomUUID(), "serverKey", null, null, "rule:key", longMessage, Instant.now(), null)));
 
     var issues = repo.loadIssuesForFile("configScope", path);
 
@@ -121,58 +121,52 @@ class KnownFindingsRepositoryTests {
   }
 
   @Test
-  void should_store_and_load_lifecycle_values(@TempDir Path temp) {
-    db = new SonarLintDatabase(temp.resolve("storage"));
-    var repo = new KnownFindingsRepository(db);
+  void should_store_and_load_lifecycle_values() {
     var path = Path.of("path");
-    var finding = new KnownFinding(UUID.randomUUID(), "serverKey", null, null, "rule:key", "message", Instant.parse("2026-01-01T10:00:00Z"),
-      Instant.parse("2026-02-03T04:05:06Z"), "blobId", true);
-
-    repo.storeKnownIssues("configScope", path, List.of(finding));
+    var id = UUID.randomUUID();
+    var expected = KnownFinding.fromStorage(id, "serverKey", null, null, "rule:key", "message", INTRODUCTION_DATE, FIXED_AT, "blobId", true);
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(id, "blobId")));
+    repo.markAsFixed(List.of(id), FIXED_AT);
+    repo.markRaisedEventSent(List.of(id));
 
     var loaded = repo.loadIssuesForFile("configScope", path);
-    assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(finding));
+
+    assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(expected));
   }
 
   @Test
-  void should_load_default_lifecycle_values_for_a_finding_built_without_them(@TempDir Path temp) {
-    db = new SonarLintDatabase(temp.resolve("storage"));
-    var repo = new KnownFindingsRepository(db);
+  void should_load_default_lifecycle_values_for_a_newly_stored_finding() {
     var path = Path.of("path");
-    var finding = new KnownFinding(UUID.randomUUID(), "serverKey", null, null, "rule:key", "message", Instant.parse("2026-01-01T10:00:00Z"));
-    var expected = new KnownFinding(finding.getId(), "serverKey", null, null, "rule:key", "message", Instant.parse("2026-01-01T10:00:00Z"), null, null, false);
+    var id = UUID.randomUUID();
+    var expected = KnownFinding.fromStorage(id, "serverKey", null, null, "rule:key", "message", INTRODUCTION_DATE, null, null, false);
 
-    repo.storeKnownIssues("configScope", path, List.of(finding));
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(id)));
 
     var loaded = repo.loadIssuesForFile("configScope", path);
     assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(expected));
   }
 
   @Test
-  void should_overwrite_lifecycle_values_when_a_stored_finding_is_stored_again(@TempDir Path temp) {
-    db = new SonarLintDatabase(temp.resolve("storage"));
-    var repo = new KnownFindingsRepository(db);
+  void should_clear_fixed_at_and_overwrite_blob_id_but_keep_raised_event_sent_when_a_stored_finding_is_stored_again() {
     var path = Path.of("path");
     var id = UUID.randomUUID();
-    var introductionDate = Instant.parse("2026-01-01T10:00:00Z");
-    var fixed = new KnownFinding(id, "serverKey", null, null, "rule:key", "message", introductionDate, Instant.parse("2026-02-03T04:05:06Z"), "blobId", true);
-    var active = new KnownFinding(id, "serverKey", null, null, "rule:key", "message", introductionDate, null, "otherBlobId", false);
-    repo.storeKnownIssues("configScope", path, List.of(fixed));
+    var expected = KnownFinding.fromStorage(id, "serverKey", null, null, "rule:key", "message", INTRODUCTION_DATE, null, "otherBlobId", true);
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(id, "blobId")));
+    repo.markAsFixed(List.of(id), FIXED_AT);
+    repo.markRaisedEventSent(List.of(id));
 
-    repo.storeKnownIssues("configScope", path, List.of(active));
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(id, "otherBlobId")));
 
     var loaded = repo.loadIssuesForFile("configScope", path);
-    assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(active));
+    assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(expected));
   }
 
   @Test
-  void should_mark_only_the_given_findings_as_fixed(@TempDir Path temp) {
-    db = new SonarLintDatabase(temp.resolve("storage"));
-    var repo = new KnownFindingsRepository(db);
+  void should_mark_only_the_given_findings_as_fixed() {
     var path = Path.of("path");
     var markedId = UUID.randomUUID();
     var otherId = UUID.randomUUID();
-    repo.storeKnownIssues("configScope", path, List.of(findingWith(markedId, null, false), findingWith(otherId, null, false)));
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(markedId), newFinding(otherId)));
 
     repo.markAsFixed(List.of(markedId), FIXED_AT);
 
@@ -182,12 +176,23 @@ class KnownFindingsRepositoryTests {
   }
 
   @Test
-  void should_not_change_anything_when_marking_an_empty_list_as_fixed(@TempDir Path temp) {
-    db = new SonarLintDatabase(temp.resolve("storage"));
-    var repo = new KnownFindingsRepository(db);
+  void should_keep_the_original_fixed_at_when_marking_an_already_fixed_finding_as_fixed() {
     var path = Path.of("path");
     var id = UUID.randomUUID();
-    repo.storeKnownIssues("configScope", path, List.of(findingWith(id, null, false)));
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(id)));
+    repo.markAsFixed(List.of(id), FIXED_AT);
+
+    repo.markAsFixed(List.of(id), FIXED_AT.plusSeconds(3600));
+
+    var loaded = repo.loadIssuesForFile("configScope", path);
+    assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(findingWith(id, FIXED_AT, false)));
+  }
+
+  @Test
+  void should_not_change_anything_when_marking_an_empty_list_as_fixed() {
+    var path = Path.of("path");
+    var id = UUID.randomUUID();
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(id)));
 
     repo.markAsFixed(List.of(), FIXED_AT);
 
@@ -196,12 +201,10 @@ class KnownFindingsRepositoryTests {
   }
 
   @Test
-  void should_ignore_unknown_ids_and_still_mark_the_known_ones_as_fixed(@TempDir Path temp) {
-    db = new SonarLintDatabase(temp.resolve("storage"));
-    var repo = new KnownFindingsRepository(db);
+  void should_ignore_unknown_ids_and_still_mark_the_known_ones_as_fixed() {
     var path = Path.of("path");
     var knownId = UUID.randomUUID();
-    repo.storeKnownIssues("configScope", path, List.of(findingWith(knownId, null, false)));
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(knownId)));
 
     repo.markAsFixed(List.of(UUID.randomUUID(), knownId), FIXED_AT);
 
@@ -210,13 +213,11 @@ class KnownFindingsRepositoryTests {
   }
 
   @Test
-  void should_mark_raised_event_sent_only_for_the_given_findings(@TempDir Path temp) {
-    db = new SonarLintDatabase(temp.resolve("storage"));
-    var repo = new KnownFindingsRepository(db);
+  void should_mark_raised_event_sent_only_for_the_given_findings() {
     var path = Path.of("path");
     var markedId = UUID.randomUUID();
     var otherId = UUID.randomUUID();
-    repo.storeKnownIssues("configScope", path, List.of(findingWith(markedId, null, false), findingWith(otherId, null, false)));
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(markedId), newFinding(otherId)));
 
     repo.markRaisedEventSent(List.of(markedId));
 
@@ -226,12 +227,10 @@ class KnownFindingsRepositoryTests {
   }
 
   @Test
-  void should_not_change_anything_when_marking_raised_event_sent_for_an_empty_list(@TempDir Path temp) {
-    db = new SonarLintDatabase(temp.resolve("storage"));
-    var repo = new KnownFindingsRepository(db);
+  void should_not_change_anything_when_marking_raised_event_sent_for_an_empty_list() {
     var path = Path.of("path");
     var id = UUID.randomUUID();
-    repo.storeKnownIssues("configScope", path, List.of(findingWith(id, null, false)));
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(id)));
 
     repo.markRaisedEventSent(List.of());
 
@@ -240,12 +239,10 @@ class KnownFindingsRepositoryTests {
   }
 
   @Test
-  void should_ignore_unknown_ids_and_still_mark_raised_event_sent_for_the_known_ones(@TempDir Path temp) {
-    db = new SonarLintDatabase(temp.resolve("storage"));
-    var repo = new KnownFindingsRepository(db);
+  void should_ignore_unknown_ids_and_still_mark_raised_event_sent_for_the_known_ones() {
     var path = Path.of("path");
     var knownId = UUID.randomUUID();
-    repo.storeKnownIssues("configScope", path, List.of(findingWith(knownId, null, false)));
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(knownId)));
 
     repo.markRaisedEventSent(List.of(UUID.randomUUID(), knownId));
 
@@ -253,8 +250,16 @@ class KnownFindingsRepositoryTests {
     assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(findingWith(knownId, null, true)));
   }
 
+  private static KnownFinding newFinding(UUID id) {
+    return newFinding(id, null);
+  }
+
+  private static KnownFinding newFinding(UUID id, String lastSeenBlobId) {
+    return KnownFinding.forStorage(id, "serverKey", null, null, "rule:key", "message", INTRODUCTION_DATE, lastSeenBlobId);
+  }
+
   private static KnownFinding findingWith(UUID id, Instant fixedAt, boolean raisedEventSent) {
-    return new KnownFinding(id, "serverKey", null, null, "rule:key", "message", Instant.parse("2026-01-01T10:00:00Z"), fixedAt, null, raisedEventSent);
+    return KnownFinding.fromStorage(id, "serverKey", null, null, "rule:key", "message", INTRODUCTION_DATE, fixedAt, null, raisedEventSent);
   }
 
 }

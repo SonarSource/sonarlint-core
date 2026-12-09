@@ -170,6 +170,16 @@
             <database>
               <name>org.jooq.meta.h2.H2Database</name>
               <inputSchema>PUBLIC</inputSchema>
+              <forcedTypes>
+                <forcedType>
+                  <userType>java.time.Instant</userType>
+                  <lambdaConverter>
+                    <from>ldt -&gt; ldt.toInstant(java.time.ZoneOffset.UTC)</from>
+                    <to>instant -&gt; java.time.LocalDateTime.ofInstant(instant, java.time.ZoneOffset.UTC)</to>
+                  </lambdaConverter>
+                  <includeTypes>(?i:TIMESTAMP(\(\d+\))?)</includeTypes>
+                </forcedType>
+              </forcedTypes>
             </database>
             <target>
               <packageName>org.sonarsource.sonarlint.core.commons.storage.model</packageName>

@@ -37,12 +37,17 @@ public class KnownFinding {
   private final String lastSeenBlobId;
   private final boolean raisedEventSent;
 
-  public KnownFinding(UUID id, @Nullable String serverKey, @Nullable TextRangeWithHash textRangeWithHash, @Nullable LineWithHash lineWithHash, String ruleKey, String message,
-    Instant introductionDate) {
-    this(id, serverKey, textRangeWithHash, lineWithHash, ruleKey, message, introductionDate, null, null, false);
+  public static KnownFinding forStorage(UUID id, @Nullable String serverKey, @Nullable TextRangeWithHash textRangeWithHash, @Nullable LineWithHash lineWithHash, String ruleKey,
+    String message, Instant introductionDate, @Nullable String lastSeenBlobId) {
+    return new KnownFinding(id, serverKey, textRangeWithHash, lineWithHash, ruleKey, message, introductionDate, null, lastSeenBlobId, false);
   }
 
-  public KnownFinding(UUID id, @Nullable String serverKey, @Nullable TextRangeWithHash textRangeWithHash, @Nullable LineWithHash lineWithHash, String ruleKey, String message,
+  public static KnownFinding fromStorage(UUID id, @Nullable String serverKey, @Nullable TextRangeWithHash textRangeWithHash, @Nullable LineWithHash lineWithHash, String ruleKey,
+    String message, Instant introductionDate, @Nullable Instant fixedAt, @Nullable String lastSeenBlobId, boolean raisedEventSent) {
+    return new KnownFinding(id, serverKey, textRangeWithHash, lineWithHash, ruleKey, message, introductionDate, fixedAt, lastSeenBlobId, raisedEventSent);
+  }
+
+  private KnownFinding(UUID id, @Nullable String serverKey, @Nullable TextRangeWithHash textRangeWithHash, @Nullable LineWithHash lineWithHash, String ruleKey, String message,
     Instant introductionDate, @Nullable Instant fixedAt, @Nullable String lastSeenBlobId, boolean raisedEventSent) {
     this.id = id;
     this.serverKey = serverKey;
