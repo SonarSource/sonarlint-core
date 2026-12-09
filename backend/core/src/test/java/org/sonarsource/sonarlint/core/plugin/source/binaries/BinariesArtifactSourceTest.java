@@ -37,6 +37,7 @@ import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.UserPaths;
@@ -53,6 +54,9 @@ import org.sonarsource.sonarlint.core.plugin.source.AvailableArtifact;
 import org.sonarsource.sonarlint.core.plugin.source.PendingDownload;
 import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
 import org.springframework.context.ApplicationEventPublisher;
+import uk.org.webcompere.systemstubs.jupiter.SystemStub;
+import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
+import uk.org.webcompere.systemstubs.properties.SystemProperties;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -65,7 +69,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+@ExtendWith(SystemStubsExtension.class)
 class BinariesArtifactSourceTest {
+
+  @SystemStub
+  private SystemProperties systemProperties;
 
   @RegisterExtension
   private static final SonarLintLogTester logTester = new SonarLintLogTester();
@@ -295,15 +303,12 @@ class BinariesArtifactSourceTest {
   void offers_nothing_when_downloads_are_disabled() {
     var executor = mock(ExecutorService.class);
     var source = buildSource(executor);
-    System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, "");
-    try {
-      assertThat(source.listAvailableArtifacts(Set.of(SonarLanguage.CPP))).isEmpty();
-      assertThat(source.load(Set.of("cpp")).resolvedArtifactsByKey()).isEmpty();
-      assertThat(source.load(Set.of("cpp")).pendingDownloads()).isEmpty();
-      assertThat(source.planDownload("cpp")).isEmpty();
-    } finally {
-      System.clearProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
-    }
+    systemProperties.set(BinariesArtifact.PROPERTY_URL_PATTERN, "");
+
+    assertThat(source.listAvailableArtifacts(Set.of(SonarLanguage.CPP))).isEmpty();
+    assertThat(source.load(Set.of("cpp")).resolvedArtifactsByKey()).isEmpty();
+    assertThat(source.load(Set.of("cpp")).pendingDownloads()).isEmpty();
+    assertThat(source.planDownload("cpp")).isEmpty();
     verify(executor, never()).execute(any(Runnable.class));
   }
 
