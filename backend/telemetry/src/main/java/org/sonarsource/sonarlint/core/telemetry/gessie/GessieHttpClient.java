@@ -69,10 +69,20 @@ public class GessieHttpClient {
   private JsonObject mergeIdentity(GessieEvent event) {
     var eventJson = gson.toJsonTree(event).getAsJsonObject();
     var eventPayloadElement = eventJson.get(EVENT_PAYLOAD_KEY);
-    if (eventPayloadElement != null && eventPayloadElement.isJsonObject()) {
-      var identity = new GessieIdentity(machineIdProvider.getMachineId(), telemetryLocalStorageManager.ideInstallationId());
-      var identityJson = gson.toJsonTree(identity).getAsJsonObject();
+    if (eventPayloadElement == null || (!eventPayloadElement.isJsonObject() && !eventPayloadElement.isJsonArray())) {
+      return eventJson;
+    }
+
+    var identity = new GessieIdentity(machineIdProvider.getMachineId(), telemetryLocalStorageManager.ideInstallationId());
+    var identityJson = gson.toJsonTree(identity).getAsJsonObject();
+    if (eventPayloadElement.isJsonObject()) {
       mergeObjects(identityJson, eventPayloadElement.getAsJsonObject());
+    } else {
+      for (var row : eventPayloadElement.getAsJsonArray()) {
+        if (row.isJsonObject()) {
+          mergeObjects(identityJson, row.getAsJsonObject());
+        }
+      }
     }
     return eventJson;
   }

@@ -21,6 +21,7 @@ package org.sonarsource.sonarlint.core.telemetry.gessie;
 
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -42,6 +43,8 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.telemetry.AiIntegratio
 import org.sonarsource.sonarlint.core.telemetry.common.TelemetryUserSetting;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieEvent;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload;
+import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.IssueStatusChange;
+import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.IssueStatusChange.Resolution;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload.BindingSource.IDE_SETTINGS;
@@ -106,6 +109,29 @@ class GessieServiceTests {
     var events = sentEvents();
     assertThat(events).extracting(event -> event.metadata().eventType()).containsOnly("Analytics.Editor.IdeBindingSourceObserved");
     assertThat(events).extracting(GessieEvent::eventPayload).containsExactlyElementsOf(payloads);
+  }
+
+  @Test
+  void should_skip_empty_issue_change_batches() {
+    service.issueStatusChanged(List.of());
+
+    verifyNoInteractions(client);
+  }
+
+  @Test
+  void should_gate_issue_change_batches_on_capability_and_current_consent() {
+    var changes = List.of(new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED));
+
+    newService(false).issueStatusChanged(changes);
+    verifyNoInteractions(client);
+
+    when(setting.isTelemetryEnabledByUser()).thenReturn(false);
+    service.issueStatusChanged(changes);
+    verifyNoInteractions(client);
+
+    when(setting.isTelemetryEnabledByUser()).thenReturn(true);
+    service.issueStatusChanged(changes);
+    verify(client).postEvent(any(GessieEvent.class));
   }
 
   @Test

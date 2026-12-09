@@ -36,6 +36,7 @@ import org.sonarsource.sonarlint.core.telemetry.common.TelemetryUserSetting;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieEvent;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetadata;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload;
+import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.IssueStatusChange;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.MessagePayload;
 
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.GESSIE_TELEMETRY;
@@ -93,6 +94,18 @@ public class GessieService {
     payloads.forEach(payload -> emit("Analytics.Editor.IdeBindingSourceObserved", payload));
   }
 
+  public void issueStatusChanged(List<IssueStatusChange> changes) {
+    if (changes.isEmpty()) {
+      return;
+    }
+    var productVersion = telemetryConstantAttributes.getProductVersion();
+    var payload = changes.stream()
+      .map(change -> new IssueStatusChangedPayload(change.issueKeyFromIde(), change.issueKeyFromServer(),
+        change.ruleKey(), change.resolution(), productVersion))
+      .toList();
+    emit("Analytics.Editor.IdeIssueStatusChanged", payload);
+  }
+
   public boolean isEnabled() {
     return isGessieFeatureEnabled && userSetting.isTelemetryEnabledByUser();
   }
@@ -113,5 +126,14 @@ public class GessieService {
       // Do not log input or exception details, which may contain sensitive client data.
       LOG.debug("Failed to submit Gessie telemetry event");
     }
+  }
+
+  private record IssueStatusChangedPayload(
+    UUID issueKeyFromIde,
+    @Nullable String issueKeyFromServer,
+    String ruleKey,
+    IssueStatusChange.Resolution resolution,
+    String sonarlintVersion
+  ) {
   }
 }
