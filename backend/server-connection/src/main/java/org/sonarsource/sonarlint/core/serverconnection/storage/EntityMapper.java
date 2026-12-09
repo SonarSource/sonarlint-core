@@ -22,9 +22,6 @@ package org.sonarsource.sonarlint.core.serverconnection.storage;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Path;
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +50,9 @@ import org.sonarsource.sonarlint.core.serverconnection.issues.RangeLevelServerIs
 import org.sonarsource.sonarlint.core.serverconnection.issues.ServerDependencyRisk;
 import org.sonarsource.sonarlint.core.serverconnection.issues.ServerIssue;
 import org.sonarsource.sonarlint.core.serverconnection.issues.ServerTaintIssue;
+
+import static org.sonarsource.sonarlint.core.serverconnection.TimestampUtils.toInstant;
+import static org.sonarsource.sonarlint.core.serverconnection.TimestampUtils.toLocalDateTime;
 
 public class EntityMapper {
   private static final SonarLintLogger LOG = SonarLintLogger.get();
@@ -373,14 +373,6 @@ public class EntityMapper {
     var flows = deserializeTaintFlows(rec.getFlows());
     return new ServerTaintIssue(id, key, resolved, resolutionStatus, ruleKey, message, filePath, creationDate,
       severity, type, textRangeWithHash, ruleDescCtx, cleanCodeAttr, impacts, flows);
-  }
-
-  private static Instant toInstant(LocalDateTime ldt) {
-    return ldt.toInstant(ZoneOffset.UTC);
-  }
-
-  static LocalDateTime toLocalDateTime(Instant instant) {
-    return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
 }

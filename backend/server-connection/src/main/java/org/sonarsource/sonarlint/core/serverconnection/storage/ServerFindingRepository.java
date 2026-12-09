@@ -22,7 +22,6 @@ package org.sonarsource.sonarlint.core.serverconnection.storage;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -42,6 +41,7 @@ import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.storage.model.Tables;
 import org.sonarsource.sonarlint.core.commons.storage.model.tables.records.ServerBranchesRecord;
 import org.sonarsource.sonarlint.core.serverapi.hotspot.ServerHotspot;
+import org.sonarsource.sonarlint.core.serverconnection.TimestampUtils;
 import org.sonarsource.sonarlint.core.serverconnection.issues.ServerDependencyRisk;
 import org.sonarsource.sonarlint.core.serverconnection.issues.ServerFinding;
 import org.sonarsource.sonarlint.core.serverconnection.issues.ServerIssue;
@@ -235,7 +235,7 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
         .and(SERVER_BRANCHES.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
       .fetchOptional()
       .map(Record1::value1)
-      .map(ServerFindingRepository::toInstant);
+      .map(TimestampUtils::toInstant);
   }
 
   @Override
@@ -262,7 +262,7 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
         .and(SERVER_BRANCHES.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
       .fetchOptional()
       .map(Record1::value1)
-      .map(ServerFindingRepository::toInstant);
+      .map(TimestampUtils::toInstant);
   }
 
   @Override
@@ -274,16 +274,12 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
         .and(SERVER_BRANCHES.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
       .fetchOptional()
       .map(Record1::value1)
-      .map(ServerFindingRepository::toInstant);
-  }
-
-  private static Instant toInstant(LocalDateTime ldt) {
-    return ldt.toInstant(ZoneOffset.UTC);
+      .map(TimestampUtils::toInstant);
   }
 
   private void upsertBranchMetadata(DSLContext dsl, String branchName, TableField<ServerBranchesRecord, LocalDateTime> lastSyncField,
     TableField<ServerBranchesRecord, String[]> enabledLanguagesField, Instant syncTimestamp, Set<SonarLanguage> enabledLanguages) {
-    var lastSyncTime = LocalDateTime.ofInstant(syncTimestamp, ZoneOffset.UTC);
+    var lastSyncTime = TimestampUtils.toLocalDateTime(syncTimestamp);
     var enabledLanguagesAsJson = mapper.serializeLanguages(enabledLanguages);
 
     dsl.insertInto(SERVER_BRANCHES, SERVER_BRANCHES.BRANCH_NAME, SERVER_BRANCHES.CONNECTION_ID, SERVER_BRANCHES.SONAR_PROJECT_KEY, lastSyncField, enabledLanguagesField)

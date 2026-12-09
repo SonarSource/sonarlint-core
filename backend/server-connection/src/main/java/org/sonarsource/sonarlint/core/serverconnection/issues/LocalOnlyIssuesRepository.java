@@ -21,8 +21,6 @@ package org.sonarsource.sonarlint.core.serverconnection.issues;
 
 import java.nio.file.Path;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -36,6 +34,8 @@ import org.sonarsource.sonarlint.core.commons.LocalOnlyIssueResolution;
 import org.sonarsource.sonarlint.core.commons.api.TextRangeWithHash;
 
 import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.LOCAL_ONLY_ISSUES;
+import static org.sonarsource.sonarlint.core.serverconnection.TimestampUtils.toInstant;
+import static org.sonarsource.sonarlint.core.serverconnection.TimestampUtils.toLocalDateTime;
 
 public class LocalOnlyIssuesRepository {
 
@@ -81,7 +81,7 @@ public class LocalOnlyIssuesRepository {
 
       var resolution = issue.getResolution();
       var resolutionStatus = resolution == null ? null : resolution.getStatus().name();
-      var resolutionDate = resolution == null ? null : LocalDateTime.ofInstant(resolution.getResolutionDate(), ZoneOffset.UTC);
+      var resolutionDate = resolution == null ? null : toLocalDateTime(resolution.getResolutionDate());
       var comment = resolution == null ? null : resolution.getComment();
 
       trx.dsl().mergeInto(LOCAL_ONLY_ISSUES)
@@ -164,7 +164,7 @@ public class LocalOnlyIssuesRepository {
   }
 
   public void purgeIssuesOlderThan(Instant limit) {
-    var limitDateTime = LocalDateTime.ofInstant(limit, ZoneOffset.UTC);
+    var limitDateTime = toLocalDateTime(limit);
     database
       .deleteFrom(LOCAL_ONLY_ISSUES)
       .where(LOCAL_ONLY_ISSUES.RESOLUTION_DATE.isNotNull()
@@ -186,7 +186,7 @@ public class LocalOnlyIssuesRepository {
     var resolutionDate = rec.get(LOCAL_ONLY_ISSUES.RESOLUTION_DATE);
     if (resolutionStatus != null && resolutionDate != null) {
       var status = IssueStatus.valueOf(resolutionStatus);
-      var instant = resolutionDate.toInstant(ZoneOffset.UTC);
+      var instant = toInstant(resolutionDate);
       var comment = rec.get(LOCAL_ONLY_ISSUES.COMMENT);
       resolution = new LocalOnlyIssueResolution(status, instant, comment);
     }
