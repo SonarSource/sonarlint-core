@@ -23,6 +23,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -73,6 +74,11 @@ class GessieServiceTests {
   void setUp() {
     when(setting.isTelemetryEnabledByUser()).thenReturn(true);
     service = newService(true);
+  }
+
+  @AfterEach
+  void tearDown() {
+    service.shutdown();
   }
 
   @Test
@@ -145,6 +151,7 @@ class GessieServiceTests {
     var falsePositive = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.FALSE_POSITIVE);
 
     service.issueStatusChanged(List.of(raised, fixed, reintroduced, accepted, falsePositive));
+    service.shutdown();
 
     var captor = ArgumentCaptor.<List<GessieEvent>>captor();
     verify(client).postEvents(captor.capture());
@@ -161,11 +168,11 @@ class GessieServiceTests {
     var timestamp = events.getFirst().metadata().eventTimestamp();
     assertThat(Long.parseLong(timestamp)).isPositive();
     assertThat(events).extracting(event -> event.metadata().eventTimestamp()).containsOnly(timestamp);
-    verify(setting).isTelemetryEnabledByUser();
+    verify(setting, times(2)).isTelemetryEnabledByUser();
   }
 
   @Test
-  void should_isolate_issue_change_payload_construction_failure() {
+  void should_isolate_issue_change_snapshot_failure() {
     assertThatCode(() -> service.issueStatusChanged(Collections.singletonList(null))).doesNotThrowAnyException();
 
     verifyNoInteractions(client);

@@ -28,6 +28,11 @@ import javax.annotation.Nullable;
  */
 public interface LogOutput {
 
+  /** Capture the calling thread's logging context for use on another thread. */
+  default LogOutput snapshot() {
+    return this;
+  }
+
   /**
    * @deprecated please implement {@link #log(String, Level, String)} instead
    */

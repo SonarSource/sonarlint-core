@@ -38,7 +38,22 @@ class RpcClientLogOutput implements LogOutput {
 
   @Override
   public void log(@Nullable String msg, Level level, @Nullable String stacktrace) {
-    client.log(new LogParams(LogLevel.valueOf(level.name()), msg, configScopeId.get(), stacktrace, Instant.now()));
+    logToScope(configScopeId.get(), msg, level, stacktrace);
+  }
+
+  @Override
+  public LogOutput snapshot() {
+    var scopeId = configScopeId.get();
+    return new LogOutput() {
+      @Override
+      public void log(@Nullable String msg, Level level, @Nullable String stacktrace) {
+        logToScope(scopeId, msg, level, stacktrace);
+      }
+    };
+  }
+
+  private void logToScope(@Nullable String scopeId, @Nullable String msg, Level level, @Nullable String stacktrace) {
+    client.log(new LogParams(LogLevel.valueOf(level.name()), msg, scopeId, stacktrace, Instant.now()));
   }
 
   public void setConfigScopeId(@Nullable String configScopeId) {

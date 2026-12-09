@@ -150,6 +150,19 @@ class GessieHttpClientTests {
   }
 
   @Test
+  void should_send_a_failed_issue_batch_only_once() {
+    mockGessie.stubFor(post(IDE_ENDPOINT).willReturn(aResponse().withStatus(503)));
+    var issue = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED, "4.19.0");
+    var event = new GessieEvent(issueEventMetadata(), issue);
+
+    tested.postEvents(List.of(event));
+
+    mockGessie.verify(1, postRequestedFor(urlEqualTo(IDE_ENDPOINT))
+      .withHeader("x-api-key", new EqualToPattern("value")));
+    assertThat(singlePostedEvent().getAsJsonArray("events")).containsExactly(expectedIssueEvent(event, "raised", MACHINE_ID, INSTALLATION_ID));
+  }
+
+  @Test
   void should_handle_400_error_gracefully() throws URISyntaxException, IOException {
     mockGessie.stubFor(post(IDE_ENDPOINT)
       .willReturn(aResponse().withStatus(400)));

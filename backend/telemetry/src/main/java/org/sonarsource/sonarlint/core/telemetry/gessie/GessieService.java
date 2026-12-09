@@ -19,14 +19,20 @@
  */
 package org.sonarsource.sonarlint.core.telemetry.gessie;
 
+import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import javax.annotation.Nullable;
+import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
+import org.sonarsource.sonarlint.core.commons.util.FailSafeExecutors;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.TelemetryClientConstantAttributesDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.telemetry.AiAgentIntegrationStateObservedParams;
@@ -45,11 +51,18 @@ import static org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetada
 public class GessieService {
 
   private static final SonarLintLogger LOG = SonarLintLogger.get();
+  private static final LogOutput NO_LOG_OUTPUT = new LogOutput() {
+    @Override
+    public void log(@Nullable String message, Level level, @Nullable String stacktrace) {
+      // This caller has no destination for worker or HTTP callback logs.
+    }
+  };
 
   private final boolean isGessieFeatureEnabled;
   private final TelemetryClientConstantAttributesDto telemetryConstantAttributes;
   private final GessieHttpClient client;
   private final TelemetryUserSetting userSetting;
+  private final ExecutorService issueEventExecutor = FailSafeExecutors.newSingleThreadExecutor("SonarLint Gessie issue events");
 
   public GessieService(InitializeParams initializeParams, GessieHttpClient client, TelemetryUserSetting userSetting) {
     this.isGessieFeatureEnabled = initializeParams.getBackendCapabilities().contains(GESSIE_TELEMETRY);
@@ -95,22 +108,43 @@ public class GessieService {
   }
 
   public void issueStatusChanged(List<IssueStatusChange> changes) {
+    var timestamp = currentTimestamp();
     if (changes.isEmpty()) {
       return;
     }
     sendIfEnabled(() -> {
-      var productVersion = telemetryConstantAttributes.getProductVersion();
-      var source = eventSource();
-      var timestamp = currentTimestamp();
-      var events = changes.stream()
-        .map(change -> {
-          var payload = new IssueStatusChangedPayload(change.issueKeyFromIde(), change.issueKeyFromServer(),
-            change.ruleKey(), change.resolution(), productVersion);
-          return newEvent("Analytics.Editor.IdeIssueStatusChanged", payload, source, timestamp);
-        })
-        .toList();
-      client.postEvents(events);
+      var snapshot = List.copyOf(changes);
+      var target = LOG.getTargetForCopy();
+      var output = target == null ? NO_LOG_OUTPUT : target.snapshot();
+      issueEventExecutor.execute(() -> sendIssueEvents(snapshot, timestamp, output));
     });
+  }
+
+  private void sendIssueEvents(List<IssueStatusChange> changes, String timestamp, LogOutput output) {
+    LOG.setTarget(output);
+    try {
+      sendIfEnabled(() -> postIssueEvents(changes, timestamp));
+    } finally {
+      LOG.setTarget(null);
+    }
+  }
+
+  private void postIssueEvents(List<IssueStatusChange> changes, String timestamp) {
+    var productVersion = telemetryConstantAttributes.getProductVersion();
+    var source = eventSource();
+    var events = changes.stream()
+      .map(change -> {
+        var payload = new IssueStatusChangedPayload(change.issueKeyFromIde(), change.issueKeyFromServer(),
+          change.ruleKey(), change.resolution(), productVersion);
+        return newEvent("Analytics.Editor.IdeIssueStatusChanged", payload, source, timestamp);
+      })
+      .toList();
+    client.postEvents(events);
+  }
+
+  @PreDestroy
+  public void shutdown() {
+    MoreExecutors.shutdownAndAwaitTermination(issueEventExecutor, 1, TimeUnit.SECONDS);
   }
 
   public boolean isEnabled() {
@@ -134,14 +168,15 @@ public class GessieService {
   }
 
   private void sendIfEnabled(Runnable send) {
-    if (!isEnabled()) {
-      return;
-    }
     try {
-      send.run();
+      if (isEnabled()) {
+        send.run();
+      }
     } catch (RuntimeException e) {
       // Do not log input or exception details, which may contain sensitive client data.
-      LOG.debug("Failed to submit Gessie telemetry event");
+      if (LOG.getTargetForCopy() != null) {
+        LOG.debug("Failed to submit Gessie telemetry event");
+      }
     }
   }
 }
