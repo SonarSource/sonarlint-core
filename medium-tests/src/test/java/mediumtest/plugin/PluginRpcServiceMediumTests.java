@@ -73,7 +73,7 @@ class PluginRpcServiceMediumTests {
   }
 
   @SonarLintTest
-  void should_keep_active_for_connected_only_language_with_embedded_plugin(SonarLintTestHarness harness) {
+  void should_report_premium_for_connected_only_language_with_embedded_plugin(SonarLintTestHarness harness) {
     var backend = harness.newBackend()
       .withStandaloneEmbeddedPlugin(TestPlugin.PYTHON)
       .withExtraEnabledLanguagesInConnectedMode(Language.PYTHON)
@@ -84,10 +84,7 @@ class PluginRpcServiceMediumTests {
     assertThat(response.getPluginStatuses())
       .filteredOn(s -> "Python".equals(s.getPluginName()))
       .singleElement()
-      .satisfies(status -> {
-        assertThat(status.getState()).isEqualTo(PluginStateDto.ACTIVE);
-        assertThat(status.getSource()).isEqualTo(ArtifactSourceDto.EMBEDDED);
-      });
+      .satisfies(status -> assertThat(status.getState()).isEqualTo(PluginStateDto.PREMIUM));
   }
 
   @SonarLintTest

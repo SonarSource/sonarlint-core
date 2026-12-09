@@ -40,7 +40,10 @@ public enum PluginStateDto {
   PREMIUM("Premium"),
 
   /** The plugin is not supported in the current IDE or platform. */
-  UNSUPPORTED("Unsupported");
+  UNSUPPORTED("Unsupported"),
+
+  /** The IDE supports this language, and the user has not enabled it in standalone mode. Bound scopes never report it. */
+  DISABLED("Disabled");
 
   private final String label;
 

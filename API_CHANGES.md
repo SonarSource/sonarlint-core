@@ -1,3 +1,15 @@
+# 12.5
+
+## Breaking changes
+
+* Rename the IDE language catalog on `org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams`. Java callers use `getSupportedLanguagesInStandaloneMode` and `getExtraSupportedLanguagesInConnectedMode`. The previous getters are removed. JSON still accepts the previous keys `enabledLanguagesInStandaloneMode` and `extraEnabledLanguagesInConnectedMode`, and the new keys `supportedLanguagesInStandaloneMode` and `extraSupportedLanguagesInConnectedMode`.
+
+## New features
+
+* Add optional `standaloneEnabledLanguages` to `InitializeParams`. The selection applies to standalone mode only: a bound scope ignores it, and downloads and analyzes every language the IDE supports. `null` enables every language in the standalone catalog. An empty set disables every standalone language. Languages outside the catalog are ignored.
+* Add the backend notification `plugin/setStandaloneEnabledLanguages` (`org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.SetStandaloneEnabledLanguagesParams`) on `PluginRpcService`. It replaces the standalone selection only: bound scopes ignore it and keep every language the IDE supports. `null` enables every language of the standalone catalog, an empty set disables every standalone language, and standalone plugins reload without restarting the backend.
+* Add `DISABLED` (`"Disabled"`) to `org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.PluginStateDto`, after `UNSUPPORTED`. Clients that map plugin states by name or by ordinal must handle it.
+
 # 12.4
 
 ## New features

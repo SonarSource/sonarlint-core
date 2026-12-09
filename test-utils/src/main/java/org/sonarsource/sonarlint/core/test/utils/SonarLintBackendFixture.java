@@ -152,6 +152,8 @@ public class SonarLintBackendFixture {
     private final Map<String, Path> connectedModeEmbeddedPluginPathsByKey = new HashMap<>();
     private final Set<Language> enabledLanguages = EnumSet.noneOf(Language.class);
     private final Set<Language> extraEnabledLanguagesInConnectedMode = EnumSet.noneOf(Language.class);
+    @Nullable
+    private Set<Language> standaloneEnabledLanguages;
     private final Set<String> disabledPluginKeysForAnalysis = new HashSet<>();
     private final Set<BackendCapability> backendCapabilities = EnumSet.noneOf(BackendCapability.class);
     private Path customStorageRoot;
@@ -411,6 +413,15 @@ public class SonarLintBackendFixture {
       return this;
     }
 
+    /**
+     * The standalone language selection sent as {@code InitializeParams.standaloneEnabledLanguages}. Not calling this method sends
+     * {@code null}, which enables every language of the standalone catalog.
+     */
+    public SonarLintBackendBuilder withStandaloneEnabledLanguages(Language... languages) {
+      this.standaloneEnabledLanguages = languages.length == 0 ? EnumSet.noneOf(Language.class) : EnumSet.copyOf(Set.of(languages));
+      return this;
+    }
+
     public SonarLintBackendBuilder withExtraEnabledLanguagesInConnectedMode(Language language) {
       this.extraEnabledLanguagesInConnectedMode.add(language);
       return this;
@@ -576,7 +587,7 @@ public class SonarLintBackendFixture {
             backendCapabilities,
             storageRoot, workDir, embeddedPluginPaths, connectedModeEmbeddedPluginPathsByKey,
             enabledLanguages, extraEnabledLanguagesInConnectedMode, disabledPluginKeysForAnalysis, sonarQubeConnections, sonarCloudConnections, sonarlintUserHome.toString(),
-            standaloneConfigByKey, isFocusOnNewCode, languageSpecificRequirements, automaticAnalysisEnabled, telemetryMigration, logLevel))
+            standaloneConfigByKey, isFocusOnNewCode, languageSpecificRequirements, automaticAnalysisEnabled, telemetryMigration, logLevel, standaloneEnabledLanguages))
           .get();
         sonarLintBackend.getConfigurationService().didAddConfigurationScopes(new DidAddConfigurationScopesParams(configurationScopes));
         if (afterStartCallback != null) {

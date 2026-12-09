@@ -73,6 +73,6 @@ class DotnetSupportTest {
   }
 
   private void mockEnabledLanguages(Language... languages) {
-    when(initializeParams.getEnabledLanguagesInStandaloneMode()).thenReturn(Set.of(languages));
+    when(initializeParams.getSupportedLanguagesInStandaloneMode()).thenReturn(Set.of(languages));
   }
 }

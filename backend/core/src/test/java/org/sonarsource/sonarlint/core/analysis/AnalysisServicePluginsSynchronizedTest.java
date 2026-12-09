@@ -20,14 +20,17 @@
 package org.sonarsource.sonarlint.core.analysis;
 
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.sonarsource.sonarlint.core.active.rules.ActiveRulesService;
+import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.progress.TaskManager;
 import org.sonarsource.sonarlint.core.fs.ClientFileSystemService;
 import org.sonarsource.sonarlint.core.fs.FileExclusionService;
 import org.sonarsource.sonarlint.core.fs.OpenFilesRepository;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
+import org.sonarsource.sonarlint.core.languages.StandaloneEnabledLanguagesChangedEvent;
 import org.sonarsource.sonarlint.core.monitoring.MonitoringService;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
@@ -79,6 +82,16 @@ class AnalysisServicePluginsSynchronizedTest {
 
     verify(schedulerCache).reloadStandalonePlugins();
     verify(storageService, never()).connection(any());
+  }
+
+  @Test
+  void reloads_standalone_plugins_only_when_the_standalone_selection_changes() {
+    underTest.onStandaloneEnabledLanguagesChanged(new StandaloneEnabledLanguagesChangedEvent(Set.of(SonarLanguage.JAVA)));
+
+    verify(schedulerCache).reloadStandalonePluginsForLanguageSelection();
+    verify(schedulerCache, never()).reloadStandalonePlugins();
+    verify(schedulerCache, never()).reloadPlugins(any());
+    verify(storageService, never()).binding(any());
   }
 
 }

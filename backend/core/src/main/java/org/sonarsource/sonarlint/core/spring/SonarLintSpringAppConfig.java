@@ -79,6 +79,7 @@ import org.sonarsource.sonarlint.core.http.ThreadFactories;
 import org.sonarsource.sonarlint.core.http.ssl.CertificateStore;
 import org.sonarsource.sonarlint.core.http.ssl.SslConfig;
 import org.sonarsource.sonarlint.core.issue.IssueService;
+import org.sonarsource.sonarlint.core.languages.LanguageEnablementService;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.log.LogService;
 import org.sonarsource.sonarlint.core.mode.SeverityModeService;
@@ -165,6 +166,7 @@ import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.Bac
   PluginLifecycleService.class,
   SkippedPluginsRepository.class,
   LanguageSupportRepository.class,
+  LanguageEnablementService.class,
   ConnectionService.class,
   TokenGeneratorHelper.class,
   EmbeddedServer.class,

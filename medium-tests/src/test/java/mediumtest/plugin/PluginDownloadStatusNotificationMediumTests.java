@@ -20,6 +20,8 @@
 package mediumtest.plugin;
 
 import java.util.List;
+import java.util.Objects;
+import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.ArtifactSourceDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.GetPluginStatusesParams;
@@ -61,7 +63,7 @@ class PluginDownloadStatusNotificationMediumTests {
 
     assertThat(client.getPluginStatusChanges())
       .extracting(DidChangePluginStatusesParams::getConfigScopeId)
-      .containsOnly(SCOPE_ID);
+      .containsOnly(SCOPE_ID, null);
   }
 
   @SonarLintTest
@@ -92,8 +94,10 @@ class PluginDownloadStatusNotificationMediumTests {
 
     var serverDownloadNotifications = client.getPluginStatusChanges().stream()
       .filter(change -> {
-        var state = statusOf(change.getPluginStatuses(), Language.JAVA).getState();
-        return state == PluginStateDto.DOWNLOADING || state == PluginStateDto.SYNCED;
+        var status = statusOf(change.getPluginStatuses(), Language.JAVA);
+        var state = status.getState();
+        return status.getSource() == ArtifactSourceDto.SONARQUBE_SERVER
+          && (state == PluginStateDto.DOWNLOADING || state == PluginStateDto.SYNCED);
       })
       .toList();
     assertThat(serverDownloadNotifications)
@@ -104,6 +108,10 @@ class PluginDownloadStatusNotificationMediumTests {
       .allSatisfy(change -> assertThat(statusOf(change.getPluginStatuses(), Language.JAVA).getSource()).isEqualTo(ArtifactSourceDto.SONARQUBE_SERVER));
   }
 
+  /**
+   * A binaries download is application-wide, but it must not load connected plugins: bound scopes get their connection
+   * statuses once something loads that connection, and those statuses include the finished on-demand download.
+   */
   @SonarLintTest
   void should_notify_every_scope_with_its_effective_connection_statuses_when_a_binaries_download_finishes(SonarLintTestHarness harness) {
     harness.fakeBinariesServerBuilder()
@@ -111,7 +119,7 @@ class PluginDownloadStatusNotificationMediumTests {
       .start();
     var server = harness.newFakeSonarQubeServer().withPlugin(TestPlugin.JAVA).start();
     var client = harness.newFakeClient().withToken(CONNECTION_ID, "token").build();
-    harness.newBackend()
+    var backend = harness.newBackend()
       .withSonarQubeConnection(CONNECTION_ID, server,
         storage -> storage.withPlugin("java", TestPlugin.JAVA.getPath(), TestPlugin.JAVA.getHash()))
       .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
@@ -124,24 +132,35 @@ class PluginDownloadStatusNotificationMediumTests {
       .start(client);
 
     await().atMost(20, SECONDS).untilAsserted(() -> {
-      var completedDownloads = client.getPluginStatusChanges().stream()
-        .filter(change -> statusOf(change.getPluginStatuses(), Language.CPP).getState() == PluginStateDto.ACTIVE)
-        .toList();
-      assertThat(completedDownloads)
-        .extracting(DidChangePluginStatusesParams::getConfigScopeId)
-        .contains(SCOPE_ID, "secondUnboundScope", "boundScope", "inheritedScope");
-      assertThat(completedDownloads).allSatisfy(change -> {
-        if (List.of("boundScope", "inheritedScope").contains(change.getConfigScopeId())) {
-          assertThat(statusOf(change.getPluginStatuses(), Language.JAVA).getState()).isEqualTo(PluginStateDto.SYNCED);
-          assertThat(statusOf(change.getPluginStatuses(), Language.JAVA).getSource()).isEqualTo(ArtifactSourceDto.SONARQUBE_SERVER);
-          assertThat(statusOf(change.getPluginStatuses(), Language.PYTHON).getState()).isEqualTo(PluginStateDto.UNSUPPORTED);
-        } else {
-          assertThat(statusOf(change.getPluginStatuses(), Language.PYTHON).getState()).isEqualTo(PluginStateDto.ACTIVE);
-          assertThat(statusOf(change.getPluginStatuses(), Language.PYTHON).getSource()).isEqualTo(ArtifactSourceDto.EMBEDDED);
-          assertThat(statusOf(change.getPluginStatuses(), Language.JAVA).getState()).isEqualTo(PluginStateDto.PREMIUM);
-        }
-      });
+      assertLatestStatus(client, SCOPE_ID, Language.CPP, PluginStateDto.ACTIVE, ArtifactSourceDto.ON_DEMAND);
+      assertLatestStatus(client, "secondUnboundScope", Language.CPP, PluginStateDto.ACTIVE, ArtifactSourceDto.ON_DEMAND);
+      assertLatestStatus(client, null, Language.CPP, PluginStateDto.ACTIVE, ArtifactSourceDto.ON_DEMAND);
+      assertLatestStatus(client, SCOPE_ID, Language.PYTHON, PluginStateDto.ACTIVE, ArtifactSourceDto.EMBEDDED);
+      assertLatestStatus(client, "secondUnboundScope", Language.PYTHON, PluginStateDto.ACTIVE, ArtifactSourceDto.EMBEDDED);
+      assertLatestStatus(client, SCOPE_ID, Language.JAVA, PluginStateDto.PREMIUM, null);
+      assertLatestStatus(client, "secondUnboundScope", Language.JAVA, PluginStateDto.PREMIUM, null);
     });
+
+    backend.getPluginService().getPluginStatuses(new GetPluginStatusesParams("boundScope")).join();
+
+    await().atMost(20, SECONDS).untilAsserted(() -> {
+      for (var scopeId : List.of("boundScope", "inheritedScope")) {
+        assertLatestStatus(client, scopeId, Language.CPP, PluginStateDto.ACTIVE, ArtifactSourceDto.ON_DEMAND);
+        assertLatestStatus(client, scopeId, Language.JAVA, PluginStateDto.SYNCED, ArtifactSourceDto.SONARQUBE_SERVER);
+        assertLatestStatus(client, scopeId, Language.PYTHON, PluginStateDto.UNSUPPORTED, null);
+      }
+    });
+  }
+
+  private static void assertLatestStatus(FakeSonarLintRpcClient client, @Nullable String scopeId, Language language, PluginStateDto state,
+    @Nullable ArtifactSourceDto source) {
+    var latest = client.getPluginStatusChanges().stream()
+      .filter(change -> Objects.equals(change.getConfigScopeId(), scopeId))
+      .reduce((first, second) -> second);
+    assertThat(latest).isPresent();
+    var status = statusOf(latest.get().getPluginStatuses(), language);
+    assertThat(status.getState()).isEqualTo(state);
+    assertThat(status.getSource()).isEqualTo(source);
   }
 
   private static List<PluginStateDto> notifiedStates(FakeSonarLintRpcClient client, String scopeId, Language language) {

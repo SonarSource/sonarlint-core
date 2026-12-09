@@ -22,12 +22,14 @@ package org.sonarsource.sonarlint.core.rpc.impl;
 import java.util.concurrent.CompletableFuture;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.Binding;
+import org.sonarsource.sonarlint.core.languages.LanguageEnablementService;
 import org.sonarsource.sonarlint.core.plugin.PluginStatusMapper;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.GetPluginStatusesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.GetPluginStatusesResponse;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.PluginRpcService;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.SetStandaloneEnabledLanguagesParams;
 
 public class PluginRpcServiceDelegate extends AbstractRpcServiceDelegate implements PluginRpcService {
 
@@ -43,6 +45,11 @@ public class PluginRpcServiceDelegate extends AbstractRpcServiceDelegate impleme
       var statuses = getBean(PluginsService.class).getPluginStatuses(connectionId);
       return new GetPluginStatusesResponse(PluginStatusMapper.toDto(statuses));
     }, params.getConfigurationScopeId());
+  }
+
+  @Override
+  public void setStandaloneEnabledLanguages(SetStandaloneEnabledLanguagesParams params) {
+    notify(() -> getBean(LanguageEnablementService.class).setStandaloneEnabledLanguages(params.getStandaloneEnabledLanguages()));
   }
 
   @Nullable

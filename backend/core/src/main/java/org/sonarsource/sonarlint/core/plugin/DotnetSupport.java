@@ -33,8 +33,8 @@ public class DotnetSupport {
   private final boolean shouldUseVbNetEnterprise;
 
   DotnetSupport(InitializeParams initializeParams, @Nullable Path actualCsharpAnalyzerPath, boolean shouldUseCsharpEnterprise, boolean shouldUseVbNetEnterprise) {
-    supportsCsharp = initializeParams.getEnabledLanguagesInStandaloneMode().contains(Language.CS);
-    supportsVbNet = initializeParams.getEnabledLanguagesInStandaloneMode().contains(Language.VBNET);
+    supportsCsharp = initializeParams.getSupportedLanguagesInStandaloneMode().contains(Language.CS);
+    supportsVbNet = initializeParams.getSupportedLanguagesInStandaloneMode().contains(Language.VBNET);
     this.actualCsharpAnalyzerPath = actualCsharpAnalyzerPath;
     this.shouldUseCsharpEnterprise = shouldUseCsharpEnterprise;
     this.shouldUseVbNetEnterprise = shouldUseVbNetEnterprise;

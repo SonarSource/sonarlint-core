@@ -193,6 +193,20 @@ public class AnalysisSchedulerCache {
     }
   }
 
+  /**
+   * The standalone language selection changed. Unlike a finished download, nothing else publishes the new standalone
+   * statuses, and global settings show them even when no analysis scheduler exists. Without a scheduler the plugins are
+   * therefore reloaded at once, which also starts the downloads of newly enabled languages.
+   */
+  public synchronized void reloadStandalonePluginsForLanguageSelection() {
+    var scheduler = standaloneScheduler.get();
+    if (scheduler != null) {
+      scheduler.reset(() -> toSchedulerResetConfiguration(pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches(), null));
+    } else {
+      pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches();
+    }
+  }
+
   @EventListener
   public void onClientNodeJsPathChanged(ClientNodeJsPathChanged event) {
     resetStartedSchedulers();

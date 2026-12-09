@@ -20,10 +20,10 @@
 package org.sonarsource.sonarlint.core.plugin;
 
 import java.io.IOException;
-import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.CheckForNull;
 
@@ -32,7 +32,7 @@ import static org.sonarsource.sonarlint.core.commons.IOExceptionUtils.tryAndColl
 
 public class PluginsRepository {
   private final AtomicReference<PluginsConfiguration> embeddedPlugins = new AtomicReference<>();
-  private final Map<String, PluginsConfiguration> pluginsByConnectionId = new HashMap<>();
+  private final Map<String, PluginsConfiguration> pluginsByConnectionId = new ConcurrentHashMap<>();
 
   public void setEmbeddedPlugins(PluginsConfiguration config) {
     this.embeddedPlugins.set(config);
@@ -52,6 +52,13 @@ public class PluginsRepository {
     pluginsByConnectionId.put(connectionId, config);
   }
 
+  /**
+   * Snapshot of the connections whose plugins are loaded, keyed by connection id.
+   */
+  public Map<String, PluginsConfiguration> getLoadedConnectionPlugins() {
+    return Map.copyOf(pluginsByConnectionId);
+  }
+
   void unloadAllPlugins() throws IOException {
     Queue<IOException> exceptions = new LinkedList<>();
     var embedded = embeddedPlugins.get();
@@ -59,9 +66,11 @@ public class PluginsRepository {
       tryAndCollectIOException(embedded.plugins()::close, exceptions);
       embeddedPlugins.set(null);
     }
-    synchronized (pluginsByConnectionId) {
-      pluginsByConnectionId.values().forEach(config -> tryAndCollectIOException(config.plugins()::close, exceptions));
-      pluginsByConnectionId.clear();
+    for (var connectionId : pluginsByConnectionId.keySet()) {
+      var config = pluginsByConnectionId.remove(connectionId);
+      if (config != null) {
+        tryAndCollectIOException(config.plugins()::close, exceptions);
+      }
     }
     throwFirstWithOtherSuppressed(exceptions);
   }

@@ -20,6 +20,7 @@
 package org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin;
 
 import java.util.concurrent.CompletableFuture;
+import org.eclipse.lsp4j.jsonrpc.services.JsonNotification;
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest;
 import org.eclipse.lsp4j.jsonrpc.services.JsonSegment;
 
@@ -45,5 +46,15 @@ public interface PluginRpcService {
    */
   @JsonRequest
   CompletableFuture<GetPluginStatusesResponse> getPluginStatuses(GetPluginStatusesParams params);
+
+  /**
+   * Replaces the languages the user wants analyzed in standalone mode. Bound configuration scopes ignore this selection:
+   * they keep downloading and analyzing every language the IDE supports in connected mode.
+   * Languages outside the IDE standalone catalog are ignored. A {@code null} selection enables every language of that
+   * catalog. An empty selection disables every standalone language.
+   * Standalone plugins are reloaded so the new selection applies without restarting the backend.
+   */
+  @JsonNotification
+  void setStandaloneEnabledLanguages(SetStandaloneEnabledLanguagesParams params);
 
 }

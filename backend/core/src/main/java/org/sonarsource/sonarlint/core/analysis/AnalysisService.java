@@ -74,6 +74,7 @@ import org.sonarsource.sonarlint.core.fs.FileOpenedEvent;
 import org.sonarsource.sonarlint.core.fs.FileSystemUpdatedEvent;
 import org.sonarsource.sonarlint.core.fs.OpenFilesRepository;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
+import org.sonarsource.sonarlint.core.languages.StandaloneEnabledLanguagesChangedEvent;
 import org.sonarsource.sonarlint.core.monitoring.MonitoringService;
 import org.sonarsource.sonarlint.core.nodejs.InstalledNodeJs;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactState;
@@ -306,6 +307,18 @@ public class AnalysisService {
       schedulerCache.reloadStandalonePlugins();
       checkIfReadyForAnalysis(new HashSet<>(analysisReadinessByConfigScopeId.keySet()));
     }
+  }
+
+  /**
+   * Bound scopes ignore the standalone selection: only standalone plugins are reloaded, and only unbound scopes are analyzed again.
+   */
+  @EventListener
+  public void onStandaloneEnabledLanguagesChanged(StandaloneEnabledLanguagesChangedEvent event) {
+    schedulerCache.reloadStandalonePluginsForLanguageSelection();
+    var unboundScopeIds = analysisReadinessByConfigScopeId.keySet().stream()
+      .filter(scopeId -> configurationRepository.getEffectiveBinding(scopeId).isEmpty())
+      .collect(Collectors.toSet());
+    checkIfReadyForAnalysis(unboundScopeIds);
   }
 
   @EventListener
