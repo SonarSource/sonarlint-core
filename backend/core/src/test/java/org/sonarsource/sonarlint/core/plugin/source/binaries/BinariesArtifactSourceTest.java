@@ -60,6 +60,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -270,6 +271,22 @@ class BinariesArtifactSourceTest {
     assertThat(listed)
       .extracting(AvailableArtifact::key)
       .containsOnly("cpp", "csharp", "omnisharp-mono", "omnisharp-net472", "omnisharp-net6");
+  }
+
+  @Test
+  void plans_a_download_only_for_artifacts_published_on_binaries() {
+    var executor = mock(ExecutorService.class);
+    var source = buildSource(executor);
+
+    assertThat(source.planDownload("not-a-plugin")).isEmpty();
+    var download = source.planDownload("cpp").orElseThrow();
+    verify(executor, never()).execute(any(Runnable.class));
+
+    var started = download.starter().get();
+
+    assertThat(download.artifactKey()).isEqualTo("cpp");
+    assertThat(started).isNotDone();
+    verify(executor).execute(any(Runnable.class));
   }
 
   private static void startDownload(PendingDownload download) {

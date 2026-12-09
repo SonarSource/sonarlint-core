@@ -57,4 +57,12 @@ public interface PluginRpcService {
   @JsonNotification
   void setStandaloneEnabledLanguages(SetStandaloneEnabledLanguagesParams params);
 
+  /**
+   * Starts again the download of the analyzer for {@code language} when that download is still failed.
+   * An active analyzer, a disabled language, or a load error is left unchanged.
+   * Progress is reported through {@code didChangePluginStatuses}.
+   */
+  @JsonNotification
+  void retryDownload(RetryDownloadParams params);
+
 }

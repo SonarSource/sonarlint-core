@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core.plugin;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -164,6 +165,91 @@ public class PluginsService {
       return source == ArtifactOrigin.ON_DEMAND;
     }
     return source == ArtifactOrigin.SONARQUBE_SERVER || source == ArtifactOrigin.SONARQUBE_CLOUD;
+  }
+
+  /**
+   * Restarts a failed on-demand download for {@code language}. On-demand jars are shared, so every loaded configuration
+   * where the same artifact failed goes back to Downloading, and only those configurations are reloaded once the
+   * download succeeds. A download that cannot start puts them back on Failed.
+   */
+  public void retryDownload(@Nullable String connectionId, SonarLanguage language) {
+    if (!getEnabledLanguages(connectionId).contains(language)) {
+      return;
+    }
+    var requester = connectionId == null ? pluginsRepository.getEmbeddedPlugins() : pluginsRepository.getPlugins(connectionId);
+    if (requester == null) {
+      return;
+    }
+    var pluginKey = resolvePluginKey(language, requester.artifactsResult().resolvedArtifactsByKey());
+    if (!requester.isFailedOnDemandDownload(pluginKey)) {
+      return;
+    }
+    var download = binariesArtifactSource.planDownload(pluginKey);
+    if (download.isEmpty()) {
+      return;
+    }
+    var affected = loadedConfigurationsWithFailedOnDemandDownload(pluginKey);
+    affected.forEach(loaded -> {
+      loaded.config().downloads().clearFailure(pluginKey);
+      loaded.config().artifactsResult().updateArtifact(pluginKey, artifact -> ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND));
+    });
+    // Published before the download starts, so a fast completion is not followed by a stale Downloading status.
+    // A publication failure must not skip the start, or the artifacts would stay on Downloading and could not be retried.
+    var publicationFailure = publishStatuses(affected, null);
+    var batch = new DownloadBatch(List.of(download.get()), pluginDownloadExecutor);
+    batch.start(() -> affected.forEach(loaded -> publishPluginsSynchronized(loaded.connectionId())));
+    if (batch.failureToStart() != null) {
+      affected.forEach(loaded -> loaded.config().artifactsResult().updateArtifact(pluginKey, PluginsService::failedIfDownloading));
+      publicationFailure = publishStatuses(affected, publicationFailure);
+    }
+    if (publicationFailure != null) {
+      throw publicationFailure;
+    }
+  }
+
+  private List<LoadedConfiguration> loadedConfigurationsWithFailedOnDemandDownload(String pluginKey) {
+    var configurations = new ArrayList<LoadedConfiguration>();
+    var embedded = pluginsRepository.getEmbeddedPlugins();
+    if (embedded != null && embedded.isFailedOnDemandDownload(pluginKey)) {
+      configurations.add(new LoadedConfiguration(null, embedded));
+    }
+    pluginsRepository.getLoadedConnectionPlugins().forEach((loadedConnectionId, config) -> {
+      if (config.isFailedOnDemandDownload(pluginKey)) {
+        configurations.add(new LoadedConfiguration(loadedConnectionId, config));
+      }
+    });
+    return configurations;
+  }
+
+  /**
+   * @return the earlier failure, with a new one suppressed into it, or the new failure when there was none
+   */
+  @Nullable
+  private RuntimeException publishStatuses(List<LoadedConfiguration> configurations, @Nullable RuntimeException earlierFailure) {
+    try {
+      configurations.forEach(loaded -> eventPublisher.publishEvent(
+        new PluginStatusesChangedEvent(loaded.connectionId(), getPluginStatuses(loaded.connectionId(), loaded.config()))));
+      return earlierFailure;
+    } catch (RuntimeException error) {
+      if (earlierFailure == null) {
+        return error;
+      }
+      earlierFailure.addSuppressed(error);
+      return earlierFailure;
+    }
+  }
+
+  /**
+   * @param connectionId {@code null} for the standalone configuration
+   */
+  private record LoadedConfiguration(@Nullable String connectionId, PluginsConfiguration config) {
+  }
+
+  private static ResolvedArtifact failedIfDownloading(ResolvedArtifact artifact) {
+    if (artifact.state() != ArtifactState.DOWNLOADING) {
+      return artifact;
+    }
+    return new ResolvedArtifact(ArtifactState.FAILED, artifact.path(), artifact.source(), artifact.version());
   }
 
   public List<PluginStatus> getPluginStatuses(@Nullable String connectionId) {

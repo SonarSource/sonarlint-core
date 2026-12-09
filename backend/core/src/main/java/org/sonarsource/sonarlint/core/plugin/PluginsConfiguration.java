@@ -22,6 +22,18 @@ package org.sonarsource.sonarlint.core.plugin;
 import java.util.Map;
 import org.sonarsource.sonarlint.core.plugin.commons.LoadedPlugins;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.ArtifactsLoadingResult;
+import org.sonarsource.sonarlint.core.plugin.source.ArtifactOrigin;
+import org.sonarsource.sonarlint.core.plugin.source.ArtifactState;
 
 public record PluginsConfiguration(ArtifactsLoadingResult artifactsResult, LoadedPlugins plugins, Map<String, String> extraProperties, DownloadBatch downloads) {
+
+  /**
+   * The on-demand download of this artifact failed, whether the failure is already cached or only known to the download batch.
+   */
+  public boolean isFailedOnDemandDownload(String artifactKey) {
+    return artifactsResult.getResolvedArtifactByKey(artifactKey)
+      .filter(artifact -> artifact.source() == ArtifactOrigin.ON_DEMAND)
+      .map(artifact -> artifact.state() == ArtifactState.FAILED || (artifact.state() == ArtifactState.DOWNLOADING && downloads.hasFailed(artifactKey)))
+      .orElse(false);
+  }
 }
