@@ -95,7 +95,7 @@ public class GessieService {
   }
 
   public void issueStatusChanged(List<IssueStatusChange> changes) {
-    if (changes.isEmpty()) {
+    if (changes.isEmpty() || !isEnabled()) {
       return;
     }
     var productVersion = telemetryConstantAttributes.getProductVersion();

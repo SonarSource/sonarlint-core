@@ -54,6 +54,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -120,14 +121,15 @@ class GessieServiceTests {
 
   @Test
   void should_gate_issue_change_batches_on_capability_and_current_consent() {
-    var changes = List.of(new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED));
+    var change = spy(new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED));
+    var changes = List.of(change);
 
     newService(false).issueStatusChanged(changes);
-    verifyNoInteractions(client);
+    verifyNoInteractions(change, client);
 
     when(setting.isTelemetryEnabledByUser()).thenReturn(false);
     service.issueStatusChanged(changes);
-    verifyNoInteractions(client);
+    verifyNoInteractions(change, client);
 
     when(setting.isTelemetryEnabledByUser()).thenReturn(true);
     service.issueStatusChanged(changes);
