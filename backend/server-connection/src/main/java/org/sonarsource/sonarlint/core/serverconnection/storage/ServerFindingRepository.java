@@ -544,7 +544,9 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
   public void deleteHotspot(String hotspotKey) {
     database.deleteFrom(SERVER_FINDINGS)
       .where(SERVER_FINDINGS.SERVER_KEY.eq(hotspotKey)
-        .and(SERVER_FINDINGS.FINDING_TYPE.eq(ServerFindingType.HOTSPOT.name())))
+        .and(SERVER_FINDINGS.FINDING_TYPE.eq(ServerFindingType.HOTSPOT.name()))
+        .and(SERVER_FINDINGS.CONNECTION_ID.eq(connectionId))
+        .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
       .execute();
   }
 
@@ -552,7 +554,9 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
   public void updateHotspot(String hotspotKey, Consumer<ServerHotspot> hotspotUpdater) {
     var rec = database.selectFrom(SERVER_FINDINGS)
       .where(SERVER_FINDINGS.SERVER_KEY.eq(hotspotKey)
-        .and(SERVER_FINDINGS.FINDING_TYPE.eq(ServerFindingType.HOTSPOT.name())))
+        .and(SERVER_FINDINGS.FINDING_TYPE.eq(ServerFindingType.HOTSPOT.name()))
+        .and(SERVER_FINDINGS.CONNECTION_ID.eq(connectionId))
+        .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
       .fetchOne();
     if (rec == null) {
       return;
@@ -563,7 +567,9 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
       .set(SERVER_FINDINGS.HOTSPOT_REVIEW_STATUS, current.getStatus().name())
       .set(SERVER_FINDINGS.ASSIGNEE, current.getAssignee())
       .where(SERVER_FINDINGS.SERVER_KEY.eq(hotspotKey)
-        .and(SERVER_FINDINGS.FINDING_TYPE.eq(ServerFindingType.HOTSPOT.name())))
+        .and(SERVER_FINDINGS.FINDING_TYPE.eq(ServerFindingType.HOTSPOT.name()))
+        .and(SERVER_FINDINGS.CONNECTION_ID.eq(connectionId))
+        .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
       .execute();
   }
 

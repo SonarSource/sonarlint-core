@@ -156,6 +156,24 @@ class ServerFindingRepositoryTests {
   }
 
   @Test
+  void hotspot_update_and_delete_ignore_hotspots_of_other_connection_and_project() {
+    var otherConnection = new ServerFindingRepository(db.dsl(), "conn-2", "project-1");
+    var otherProject = new ServerFindingRepository(db.dsl(), "conn-1", "project-2");
+    otherConnection.replaceAllHotspotsOfFile(branch, filePath, List.of(hotspot("KEY_OF_OTHER_CONNECTION", filePath, 1, HotspotReviewStatus.TO_REVIEW, VulnerabilityProbability.MEDIUM, null)));
+    otherProject.replaceAllHotspotsOfFile(branch, filePath, List.of(hotspot("KEY_OF_OTHER_PROJECT", filePath, 1, HotspotReviewStatus.TO_REVIEW, VulnerabilityProbability.MEDIUM, null)));
+
+    repo.updateHotspot("KEY_OF_OTHER_CONNECTION", hs -> hs.setStatus(HotspotReviewStatus.SAFE));
+    repo.updateHotspot("KEY_OF_OTHER_PROJECT", hs -> hs.setStatus(HotspotReviewStatus.SAFE));
+    repo.deleteHotspot("KEY_OF_OTHER_CONNECTION");
+    repo.deleteHotspot("KEY_OF_OTHER_PROJECT");
+
+    assertThat(otherConnection.getHotspot("KEY_OF_OTHER_CONNECTION")).isNotNull()
+      .extracting(ServerHotspot::getStatus).isEqualTo(HotspotReviewStatus.TO_REVIEW);
+    assertThat(otherProject.getHotspot("KEY_OF_OTHER_PROJECT")).isNotNull()
+      .extracting(ServerHotspot::getStatus).isEqualTo(HotspotReviewStatus.TO_REVIEW);
+  }
+
+  @Test
   void server_dependency_risk() {
     var serverDependencyRisk1 = dependencyRisk();
 
