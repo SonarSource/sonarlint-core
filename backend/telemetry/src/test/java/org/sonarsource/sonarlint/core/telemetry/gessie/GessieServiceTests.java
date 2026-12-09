@@ -58,6 +58,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload.BindingSource.IDE_SETTINGS;
 import static org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload.BindingSource.SONAR_CONFIG;
@@ -83,7 +84,7 @@ class GessieServiceTests {
 
     var event = sentEvent();
     assertThat(event.metadata().eventType()).isEqualTo("Analytics.Editor.IdeAiIntegrationActionObserved");
-    var payload = (AiIntegrationActionParams) ((GessieEvent.Single) event.eventPayload()).value();
+    var payload = (AiIntegrationActionParams) event.eventPayload();
     assertThat(payload.getAction()).isEqualTo(AiIntegrationAction.INSTALL_CLI);
     assertThat(payload.getStatus()).isEqualTo(AiIntegrationActionStatus.STARTED);
     assertThat(payload.getAgent()).isEqualTo(AiAgent.CODEX);
@@ -98,7 +99,7 @@ class GessieServiceTests {
 
     var event = sentEvent();
     assertThat(event.metadata().eventType()).isEqualTo("Analytics.Editor.IdeAiAgentIntegrationStateObserved");
-    var payload = (AiAgentIntegrationStateObservedParams) ((GessieEvent.Single) event.eventPayload()).value();
+    var payload = (AiAgentIntegrationStateObservedParams) event.eventPayload();
     assertThat(payload.getDetectionSources()).containsExactly(AiAgentDetectionSource.IDE, AiAgentDetectionSource.CLI);
   }
 
@@ -112,7 +113,7 @@ class GessieServiceTests {
 
     var events = sentEvents();
     assertThat(events).extracting(event -> event.metadata().eventType()).containsOnly("Analytics.Editor.IdeBindingSourceObserved");
-    assertThat(events).extracting(GessieEvent::eventPayload).containsExactlyElementsOf(payloads.stream().map(GessieEvent.Single::new).toList());
+    assertThat(events).extracting(GessieEvent::eventPayload).containsExactlyElementsOf(payloads);
   }
 
   @Test
@@ -147,14 +148,21 @@ class GessieServiceTests {
 
     service.issueStatusChanged(List.of(raised, fixed, reintroduced, accepted, falsePositive));
 
-    var event = sentEvent();
-    assertThat(event.metadata().eventType()).isEqualTo("Analytics.Editor.IdeIssueStatusChanged");
-    assertThat(event.eventPayload()).isEqualTo(new GessieEvent.Batch(List.of(
+    var captor = ArgumentCaptor.<List<GessieEvent>>captor();
+    verify(client).postEvents(captor.capture());
+    verifyNoMoreInteractions(client);
+    var events = captor.getValue();
+    assertThat(events).extracting(GessieEvent::eventPayload).containsExactly(
       new IssueStatusChangedPayload(raised.issueKeyFromIde(), "server-issue", "java:S1234", "raised", "version"),
       new IssueStatusChangedPayload(fixed.issueKeyFromIde(), null, "java:S5678", "fixed", "version"),
       new IssueStatusChangedPayload(reintroduced.issueKeyFromIde(), null, "java:S1234", "reintroduced", "version"),
       new IssueStatusChangedPayload(accepted.issueKeyFromIde(), "another-server-issue", "java:S5678", "accepted", "version"),
-      new IssueStatusChangedPayload(falsePositive.issueKeyFromIde(), null, "java:S1234", "false-positive", "version"))));
+      new IssueStatusChangedPayload(falsePositive.issueKeyFromIde(), null, "java:S1234", "false-positive", "version"));
+    assertThat(events).extracting(event -> event.metadata().eventType()).containsOnly("Analytics.Editor.IdeIssueStatusChanged");
+    assertThat(events).extracting(event -> event.metadata().eventId()).doesNotContainNull().doesNotHaveDuplicates();
+    var timestamp = events.getFirst().metadata().eventTimestamp();
+    assertThat(Long.parseLong(timestamp)).isPositive();
+    assertThat(events).extracting(event -> event.metadata().eventTimestamp()).containsOnly(timestamp);
     verify(setting).isTelemetryEnabledByUser();
   }
 

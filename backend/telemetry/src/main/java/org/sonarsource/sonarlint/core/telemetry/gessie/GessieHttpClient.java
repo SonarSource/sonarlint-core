@@ -20,6 +20,7 @@
 package org.sonarsource.sonarlint.core.telemetry.gessie;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Suppliers;
 import com.google.gson.FieldNamingPolicy;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -30,6 +31,8 @@ import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
+import org.apache.commons.lang3.function.FailableConsumer;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.http.HttpClient;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
@@ -63,49 +66,49 @@ public class GessieHttpClient {
   }
 
   public void postEvent(GessieEvent event) {
-    var json = serialize(event);
+    post(serialize(writer -> writeEvent(writer, event, this::resolveIdentity)));
+  }
+
+  public void postEvents(List<GessieEvent> events) {
+    if (events.isEmpty()) {
+      return;
+    }
+    post(serialize(writer -> {
+      var identity = Suppliers.memoize(this::resolveIdentity);
+      writer.beginObject().name("events").beginArray();
+      for (var event : events) {
+        writeEvent(writer, event, identity);
+      }
+      writer.endArray().endObject();
+    }));
+  }
+
+  private void post(String json) {
     logGessiePayload(json);
     var futureResponse = client.postAsync(endpoint + "/ide", HttpClient.JSON_CONTENT_TYPE, json);
     handleGessieResponse(futureResponse);
   }
 
-  private String serialize(GessieEvent event) {
+  private String serialize(FailableConsumer<JsonWriter, IOException> writeRequest) {
     var output = new StringWriter();
     try (var writer = gson.newJsonWriter(output)) {
-      writer.beginObject().name("metadata");
-      gson.toJson(event.metadata(), GessieMetadata.class, writer);
-      writer.name("event_payload");
-      switch (event.eventPayload()) {
-        case null -> writer.nullValue();
-        case GessieEvent.Single(var value) -> writeSingle(writer, value);
-        case GessieEvent.Batch(var values) -> writeBatch(writer, values);
-      }
-      writer.endObject();
+      writeRequest.accept(writer);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
     return output.toString();
   }
 
-  private void writeSingle(JsonWriter writer, Object value) {
-    var payload = gson.toJsonTree(value);
+  private void writeEvent(JsonWriter writer, GessieEvent event, Supplier<JsonObject> identity) throws IOException {
+    writer.beginObject().name("metadata");
+    gson.toJson(event.metadata(), GessieMetadata.class, writer);
+    writer.name("event_payload");
+    var payload = gson.toJsonTree(event.eventPayload());
     if (payload.isJsonObject()) {
-      addIdentity(payload.getAsJsonObject(), resolveIdentity());
+      addIdentity(payload.getAsJsonObject(), identity.get());
     }
     gson.toJson(payload, writer);
-  }
-
-  private void writeBatch(JsonWriter writer, List<? extends Record> values) throws IOException {
-    writer.beginArray();
-    if (!values.isEmpty()) {
-      var identity = resolveIdentity();
-      for (var value : values) {
-        var row = gson.toJsonTree(value).getAsJsonObject();
-        addIdentity(row, identity);
-        gson.toJson(row, writer);
-      }
-    }
-    writer.endArray();
+    writer.endObject();
   }
 
   private JsonObject resolveIdentity() {

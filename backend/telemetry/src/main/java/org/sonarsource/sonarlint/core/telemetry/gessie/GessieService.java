@@ -61,14 +61,14 @@ public class GessieService {
 
   @PostConstruct
   public void onStartup() {
-    emit("Analytics.Editor.PluginActivated", () -> new GessieEvent.Single(new MessagePayload("Gessie integration test event", "slcore_start")));
+    emit("Analytics.Editor.PluginActivated", () -> new MessagePayload("Gessie integration test event", "slcore_start"));
   }
 
   public void aiIntegrationAction(@Nullable AiIntegrationActionParams params) {
     if (params == null || params.getAction() == null || params.getStatus() == null || params.getHost() == null) {
       return;
     }
-    emit("Analytics.Editor.IdeAiIntegrationActionObserved", () -> new GessieEvent.Single(params));
+    emit("Analytics.Editor.IdeAiIntegrationActionObserved", () -> params);
   }
 
   public void aiIntegrationCliStateObserved(@Nullable AiIntegrationCliStateObservedParams params) {
@@ -76,7 +76,7 @@ public class GessieService {
       || params.getHost() == null) {
       return;
     }
-    emit("Analytics.Editor.IdeAiIntegrationCliStateObserved", () -> new GessieEvent.Single(params));
+    emit("Analytics.Editor.IdeAiIntegrationCliStateObserved", () -> params);
   }
 
   public void aiAgentIntegrationStateObserved(@Nullable AiAgentIntegrationStateObservedParams params) {
@@ -88,24 +88,25 @@ public class GessieService {
     emit("Analytics.Editor.IdeAiAgentIntegrationStateObserved", () -> {
       // EnumSet iterates in AiAgentDetectionSource declaration order, not the order reported by the client.
       var sources = List.copyOf(EnumSet.copyOf(params.getDetectionSources()));
-      return new GessieEvent.Single(new AiAgentIntegrationStateObservedParams(params.getAgent(), sources,
-        params.getStandaloneMcpState(), params.getHost()));
+      return new AiAgentIntegrationStateObservedParams(params.getAgent(), sources, params.getStandaloneMcpState(), params.getHost());
     });
   }
 
   public void bindingSourcesObserved(List<BindingSourceObservedPayload> payloads) {
-    payloads.forEach(payload -> emit("Analytics.Editor.IdeBindingSourceObserved", () -> new GessieEvent.Single(payload)));
+    payloads.forEach(payload -> emit("Analytics.Editor.IdeBindingSourceObserved", () -> payload));
   }
 
   public void issueStatusChanged(List<IssueStatusChange> changes) {
     if (changes.isEmpty()) {
       return;
     }
-    emit("Analytics.Editor.IdeIssueStatusChanged", () -> {
+    sendIfEnabled(() -> {
       var productVersion = telemetryConstantAttributes.getProductVersion();
-      return new GessieEvent.Batch(changes.stream()
-        .map(change -> IssueStatusChangedPayload.from(change, productVersion))
-        .toList());
+      var timestamp = Instant.now();
+      var events = changes.stream()
+        .map(change -> newEvent("Analytics.Editor.IdeIssueStatusChanged", IssueStatusChangedPayload.from(change, productVersion), timestamp))
+        .toList();
+      client.postEvents(events);
     });
   }
 
@@ -113,19 +114,26 @@ public class GessieService {
     return isGessieFeatureEnabled && userSetting.isTelemetryEnabledByUser();
   }
 
-  private void emit(String eventType, Supplier<GessieEvent.Payload> payloadSupplier) {
+  private void emit(String eventType, Supplier<?> payloadSupplier) {
+    sendIfEnabled(() -> client.postEvent(newEvent(eventType, payloadSupplier.get(), Instant.now())));
+  }
+
+  private GessieEvent newEvent(String eventType, Object payload, Instant timestamp) {
+    return new GessieEvent(
+      new GessieMetadata(UUID.randomUUID(),
+        new GessieMetadata.GessieSource(SonarLintDomain.fromProductKey(telemetryConstantAttributes.getProductKey())),
+        eventType,
+        Long.toString(timestamp.toEpochMilli()),
+        "1"),
+      payload);
+  }
+
+  private void sendIfEnabled(Runnable send) {
     if (!isEnabled()) {
       return;
     }
     try {
-      var payload = payloadSupplier.get();
-      client.postEvent(new GessieEvent(
-        new GessieMetadata(UUID.randomUUID(),
-          new GessieMetadata.GessieSource(SonarLintDomain.fromProductKey(telemetryConstantAttributes.getProductKey())),
-          eventType,
-          Long.toString(Instant.now().toEpochMilli()),
-          "1"),
-        payload));
+      send.run();
     } catch (RuntimeException e) {
       // Do not log input or exception details, which may contain sensitive client data.
       LOG.debug("Failed to submit Gessie telemetry event");
