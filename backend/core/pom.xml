@@ -203,6 +203,13 @@
       <plugin>
         <groupId>com.googlecode.maven-download-plugin</groupId>
         <artifactId>download-maven-plugin</artifactId>
+        <configuration>
+          <!-- The URLs contain the versions, so the download cache stays valid and builds can run offline. The output file
+               names have no version: overwrite them, or a version bump keeps the previous signature in target. -->
+          <skipCache>false</skipCache>
+          <overwrite>true</overwrite>
+          <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
+        </configuration>
         <executions>
           <execution>
             <id>download-cfamily-signature</id>
@@ -211,10 +218,8 @@
               <goal>wget</goal>
             </goals>
             <configuration>
-              <url>https://binaries.sonarsource.com/CommercialDistribution/sonar-cfamily-plugin/sonar-cfamily-plugin-${cfamily.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
+              <url>https://binaries.sonarsource.com/CommercialDistribution/sonar-cfamily-plugin/sonar-cfamily-plugin-${cfamily.plugin.version}.jar.asc</url>
               <outputFileName>sonar-cpp-plugin.jar.asc</outputFileName>
-              <skipCache>false</skipCache>
             </configuration>
           </execution>
           <execution>
@@ -224,10 +229,8 @@
               <goal>wget</goal>
             </goals>
             <configuration>
-              <url>https://binaries.sonarsource.com/Distribution/sonar-csharp-plugin/sonar-csharp-plugin-${csharp.version}.jar.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
+              <url>https://binaries.sonarsource.com/Distribution/sonar-csharp-plugin/sonar-csharp-plugin-${csharp.plugin.version}.jar.asc</url>
               <outputFileName>sonar-cs-plugin.jar.asc</outputFileName>
-              <skipCache>false</skipCache>
             </configuration>
           </execution>
           <execution>
@@ -238,9 +241,7 @@
             </goals>
             <configuration>
               <url>https://binaries.sonarsource.com/OmniSharp-Roslyn/${omnisharp.version}/omnisharp-mono.tar.gz.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>omnisharp-mono.tar.gz.asc</outputFileName>
-              <skipCache>false</skipCache>
             </configuration>
           </execution>
           <execution>
@@ -251,9 +252,7 @@
             </goals>
             <configuration>
               <url>https://binaries.sonarsource.com/OmniSharp-Roslyn/${omnisharp.version}/omnisharp-net472.tar.gz.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>omnisharp-net472.tar.gz.asc</outputFileName>
-              <skipCache>false</skipCache>
             </configuration>
           </execution>
           <execution>
@@ -264,9 +263,106 @@
             </goals>
             <configuration>
               <url>https://binaries.sonarsource.com/OmniSharp-Roslyn/${omnisharp.version}/omnisharp-net6.0.tar.gz.asc</url>
-              <outputDirectory>${project.build.outputDirectory}/ondemand</outputDirectory>
               <outputFileName>omnisharp-net6.0.tar.gz.asc</outputFileName>
-              <skipCache>false</skipCache>
+            </configuration>
+          </execution>
+          <execution>
+            <id>download-javascript-signature</id>
+            <phase>generate-resources</phase>
+            <goals><goal>wget</goal></goals>
+            <configuration>
+              <url>https://binaries.sonarsource.com/Distribution/sonar-javascript-plugin/sonar-javascript-plugin-${javascript.plugin.version}.jar.asc</url>
+              <outputFileName>sonar-javascript-plugin.jar.asc</outputFileName>
+            </configuration>
+          </execution>
+          <execution>
+            <id>download-php-signature</id>
+            <phase>generate-resources</phase>
+            <goals><goal>wget</goal></goals>
+            <configuration>
+              <url>https://binaries.sonarsource.com/Distribution/sonar-php-plugin/sonar-php-plugin-${php.plugin.version}.jar.asc</url>
+              <outputFileName>sonar-php-plugin.jar.asc</outputFileName>
+            </configuration>
+          </execution>
+          <execution>
+            <id>download-python-signature</id>
+            <phase>generate-resources</phase>
+            <goals><goal>wget</goal></goals>
+            <configuration>
+              <url>https://binaries.sonarsource.com/Distribution/sonar-python-plugin/sonar-python-plugin-${python.plugin.version}.jar.asc</url>
+              <outputFileName>sonar-python-plugin.jar.asc</outputFileName>
+            </configuration>
+          </execution>
+          <execution>
+            <id>download-kotlin-signature</id>
+            <phase>generate-resources</phase>
+            <goals><goal>wget</goal></goals>
+            <configuration>
+              <url>https://binaries.sonarsource.com/Distribution/sonar-kotlin-plugin/sonar-kotlin-plugin-${kotlin.plugin.version}.jar.asc</url>
+              <outputFileName>sonar-kotlin-plugin.jar.asc</outputFileName>
+            </configuration>
+          </execution>
+          <execution>
+            <id>download-ruby-signature</id>
+            <phase>generate-resources</phase>
+            <goals><goal>wget</goal></goals>
+            <configuration>
+              <url>https://binaries.sonarsource.com/Distribution/sonar-ruby-plugin/sonar-ruby-plugin-${ruby.plugin.version}.jar.asc</url>
+              <outputFileName>sonar-ruby-plugin.jar.asc</outputFileName>
+            </configuration>
+          </execution>
+          <execution>
+            <id>download-go-signature</id>
+            <phase>generate-resources</phase>
+            <goals><goal>wget</goal></goals>
+            <configuration>
+              <url>https://binaries.sonarsource.com/Distribution/sonar-go-plugin/sonar-go-plugin-${go.plugin.version}.jar.asc</url>
+              <outputFileName>sonar-go-plugin.jar.asc</outputFileName>
+            </configuration>
+          </execution>
+          <execution>
+            <id>download-html-signature</id>
+            <phase>generate-resources</phase>
+            <goals><goal>wget</goal></goals>
+            <configuration>
+              <url>https://binaries.sonarsource.com/Distribution/sonar-html-plugin/sonar-html-plugin-${html.plugin.version}.jar.asc</url>
+              <outputFileName>sonar-html-plugin.jar.asc</outputFileName>
+            </configuration>
+          </execution>
+          <execution>
+            <id>download-xml-signature</id>
+            <phase>generate-resources</phase>
+            <goals><goal>wget</goal></goals>
+            <configuration>
+              <url>https://binaries.sonarsource.com/Distribution/sonar-xml-plugin/sonar-xml-plugin-${xml.plugin.version}.jar.asc</url>
+              <outputFileName>sonar-xml-plugin.jar.asc</outputFileName>
+            </configuration>
+          </execution>
+          <execution>
+            <id>download-text-signature</id>
+            <phase>generate-resources</phase>
+            <goals><goal>wget</goal></goals>
+            <configuration>
+              <url>https://binaries.sonarsource.com/Distribution/sonar-text-plugin/sonar-text-plugin-${text.plugin.version}.jar.asc</url>
+              <outputFileName>sonar-text-plugin.jar.asc</outputFileName>
+            </configuration>
+          </execution>
+          <execution>
+            <id>download-iac-signature</id>
+            <phase>generate-resources</phase>
+            <goals><goal>wget</goal></goals>
+            <configuration>
+              <url>https://binaries.sonarsource.com/Distribution/sonar-iac-plugin/sonar-iac-plugin-${iac.plugin.version}.jar.asc</url>
+              <outputFileName>sonar-iac-plugin.jar.asc</outputFileName>
+            </configuration>
+          </execution>
+          <execution>
+            <id>download-vbnet-signature</id>
+            <phase>generate-resources</phase>
+            <goals><goal>wget</goal></goals>
+            <configuration>
+              <url>https://binaries.sonarsource.com/Distribution/sonar-vbnet-plugin/sonar-vbnet-plugin-${vbnet.plugin.version}.jar.asc</url>
+              <outputFileName>sonar-vbnet-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
         </executions>

@@ -31,24 +31,35 @@ import org.junit.jupiter.api.extension.AfterAllCallback;
 import org.junit.jupiter.api.extension.AfterEachCallback;
 import org.junit.jupiter.api.extension.AfterTestExecutionCallback;
 import org.junit.jupiter.api.extension.BeforeAllCallback;
+import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.ParameterContext;
 import org.junit.jupiter.api.extension.support.TypeBasedParameterResolver;
+import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintBackendFixture;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.server.BinariesServerFixture;
 import org.sonarsource.sonarlint.core.test.utils.server.ServerFixture;
 
 public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTestHarness>
-  implements BeforeAllCallback, AfterTestExecutionCallback, AfterEachCallback, AfterAllCallback {
+  implements BeforeAllCallback, BeforeEachCallback, AfterTestExecutionCallback, AfterEachCallback, AfterAllCallback {
   private static final Logger LOG = Logger.getLogger(SonarLintTestHarness.class.getName());
   private static final long SHUTDOWN_TIMEOUT_SECONDS = 10;
+  /**
+   * Medium tests must not download analyzers from binaries.sonarsource.com. This empty base URL disables on-demand
+   * downloads, see {@link BinariesArtifact#PROPERTY_URL_PATTERN}. A test that needs downloads starts
+   * {@link #fakeBinariesServerBuilder()}, and the harness points the property at that server until it shuts down.
+   */
+  private static final String DOWNLOADS_DISABLED = "";
 
   private final List<SonarLintTestRpcServer> backends = new ArrayList<>();
   private final List<ServerFixture.Server> servers = new ArrayList<>();
   @Nullable
   private BinariesServerFixture.BinariesServer binariesServer;
   private boolean isStatic;
+  @Nullable
+  private String ondemandUrlBeforeHarness;
+  private boolean ownsOndemandUrl;
 
   @Override
   public SonarLintTestHarness resolveParameter(ParameterContext parameterContext, ExtensionContext extensionContext) {
@@ -58,12 +69,14 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
   @Override
   public void beforeAll(ExtensionContext context) {
     isStatic = true;
+    disableOndemandDownloads();
   }
 
   @Override
   public void afterAll(ExtensionContext context) {
     if (isStatic) {
       shutdownAll();
+      restoreOndemandUrl();
     }
   }
 
@@ -94,10 +107,43 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
   }
 
   @Override
+  public void beforeEach(ExtensionContext context) {
+    if (!isStatic) {
+      disableOndemandDownloads();
+    }
+  }
+
+  @Override
   public void afterEach(ExtensionContext context) {
     if (!isStatic) {
       shutdownAll();
+      restoreOndemandUrl();
     }
+  }
+
+  /**
+   * The harness owns the JVM-wide {@link BinariesArtifact#PROPERTY_URL_PATTERN} from its start until its shutdown, and
+   * puts the value it found back at the end. A static harness keeps it for the whole class.
+   */
+  private void disableOndemandDownloads() {
+    if (ownsOndemandUrl) {
+      return;
+    }
+    ondemandUrlBeforeHarness = System.getProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
+    ownsOndemandUrl = true;
+    System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, DOWNLOADS_DISABLED);
+  }
+
+  private void restoreOndemandUrl() {
+    if (!ownsOndemandUrl) {
+      return;
+    }
+    if (ondemandUrlBeforeHarness == null) {
+      System.clearProperty(BinariesArtifact.PROPERTY_URL_PATTERN);
+    } else {
+      System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, ondemandUrlBeforeHarness);
+    }
+    ownsOndemandUrl = false;
   }
 
   private void shutdownAll() {
@@ -129,6 +175,9 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
       LOG.log(Level.WARNING, "Failed to shutdown binaries server", e);
     }
     binariesServer = null;
+    if (ownsOndemandUrl) {
+      System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, DOWNLOADS_DISABLED);
+    }
   }
 
   private static void doShutdown(SonarLintTestRpcServer backend) {
@@ -172,6 +221,8 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
 
   private void setBinariesServer(BinariesServerFixture.BinariesServer server) {
     binariesServer = server;
+    disableOndemandDownloads();
+    System.setProperty(BinariesArtifact.PROPERTY_URL_PATTERN, server.baseUrl());
   }
 
   public void addBackend(SonarLintTestRpcServer backend) {

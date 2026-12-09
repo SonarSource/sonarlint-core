@@ -19,6 +19,10 @@
  */
 package org.sonarsource.sonarlint.core.plugin.source;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
@@ -57,8 +61,11 @@ class BinariesArtifactTest {
 
   @Test
   void should_return_versions_from_properties() {
-    assertThat(BinariesArtifact.CFAMILY_PLUGIN.version()).isEqualTo("6.86.0.113840");
-    assertThat(BinariesArtifact.CSHARP_OSS.version()).isEqualTo("10.37.0.15768");
+    assertThat(BinariesArtifact.CFAMILY_PLUGIN.version()).isEqualTo("6.87.0.114102");
+    assertThat(BinariesArtifact.CSHARP_OSS.version()).isEqualTo("10.38.0.16364");
+    assertThat(BinariesArtifact.PHP.version()).isEqualTo("4.3.0.27406");
+    assertThat(BinariesArtifact.WEB.version()).isEqualTo("3.33.0.9779");
+    assertThat(BinariesArtifact.VBNET_OSS.version()).isEqualTo("10.38.0.16364");
   }
 
   @Test
@@ -75,6 +82,15 @@ class BinariesArtifactTest {
     var actual = BinariesArtifact.CFAMILY_PLUGIN.urlPattern();
 
     assertThat(actual).isEqualTo("http://mock-server/CommercialDistribution/sonar-cfamily-plugin/sonar-cfamily-plugin-%s.jar");
+  }
+
+  @Test
+  void should_disable_downloads_only_for_an_empty_base_url() {
+    assertThat(BinariesArtifact.areDownloadsDisabled()).isFalse();
+    systemProperties.set(BinariesArtifact.PROPERTY_URL_PATTERN, "http://mock-server");
+    assertThat(BinariesArtifact.areDownloadsDisabled()).isFalse();
+    systemProperties.set(BinariesArtifact.PROPERTY_URL_PATTERN, "");
+    assertThat(BinariesArtifact.areDownloadsDisabled()).isTrue();
   }
 
   @Test
@@ -101,7 +117,7 @@ class BinariesArtifactTest {
   @Test
   void should_fill_the_version_into_the_download_url() {
     assertThat(BinariesArtifact.CFAMILY_PLUGIN.downloadUrl())
-      .isEqualTo("https://binaries.sonarsource.com/CommercialDistribution/sonar-cfamily-plugin/sonar-cfamily-plugin-6.86.0.113840.jar");
+      .isEqualTo("https://binaries.sonarsource.com/CommercialDistribution/sonar-cfamily-plugin/sonar-cfamily-plugin-6.87.0.114102.jar");
   }
 
   @Test
@@ -109,7 +125,35 @@ class BinariesArtifactTest {
     systemProperties.set(BinariesArtifact.PROPERTY_URL_PATTERN, "http://mock-server");
 
     assertThat(BinariesArtifact.CSHARP_OSS.downloadUrl())
-      .isEqualTo("http://mock-server/Distribution/sonar-csharp-plugin/sonar-csharp-plugin-10.37.0.15768.jar");
+      .isEqualTo("http://mock-server/Distribution/sonar-csharp-plugin/sonar-csharp-plugin-10.38.0.16364.jar");
+  }
+
+  @Test
+  void should_derive_the_distribution_paths_from_the_plugin_key() {
+    assertThat(BinariesArtifact.PYTHON.urlPattern())
+      .isEqualTo("https://binaries.sonarsource.com/Distribution/sonar-python-plugin/sonar-python-plugin-%s.jar");
+    assertThat(BinariesArtifact.PYTHON.signatureResourcePath()).isEqualTo("ondemand/sonar-python-plugin.jar.asc");
+    assertThat(BinariesArtifact.WEB.urlPattern())
+      .isEqualTo("https://binaries.sonarsource.com/Distribution/sonar-html-plugin/sonar-html-plugin-%s.jar");
+    assertThat(BinariesArtifact.WEB.signatureResourcePath()).isEqualTo("ondemand/sonar-html-plugin.jar.asc");
+  }
+
+  /**
+   * The build downloads one signature per artifact. Each artifact needs an execution with its URL, versioned by a property
+   * that plugins.properties exposes, and its signature file name, or the signature check fails at runtime.
+   */
+  @Test
+  void every_artifact_has_its_signature_downloaded_by_the_build() throws IOException {
+    var pom = Files.readString(Path.of("pom.xml"));
+    var catalog = Files.readString(Path.of("src/main/resources/ondemand/plugins.properties"));
+    for (var artifact : BinariesArtifact.values()) {
+      var signatureFileName = Path.of(artifact.signatureResourcePath()).getFileName().toString();
+      assertThat(pom).as(artifact.name()).contains("<outputFileName>" + signatureFileName + "</outputFileName>");
+      var signatureUrl = Pattern.compile(Pattern.quote("<url>" + artifact.urlPattern()).replace("%s", "\\E\\$\\{([a-z.]+)\\}\\Q") + Pattern.quote(".asc</url>"));
+      var matcher = signatureUrl.matcher(pom);
+      assertThat(matcher.find()).as(artifact.name()).isTrue();
+      assertThat(catalog).as(artifact.name()).contains("=${" + matcher.group(1) + "}");
+    }
   }
 
   @Test

@@ -37,6 +37,7 @@ import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.UserPaths;
@@ -53,6 +54,9 @@ import org.sonarsource.sonarlint.core.plugin.source.AvailableArtifact;
 import org.sonarsource.sonarlint.core.plugin.source.PendingDownload;
 import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
 import org.springframework.context.ApplicationEventPublisher;
+import uk.org.webcompere.systemstubs.jupiter.SystemStub;
+import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
+import uk.org.webcompere.systemstubs.properties.SystemProperties;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -65,7 +69,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+@ExtendWith(SystemStubsExtension.class)
 class BinariesArtifactSourceTest {
+
+  @SystemStub
+  private SystemProperties systemProperties;
 
   @RegisterExtension
   private static final SonarLintLogTester logTester = new SonarLintLogTester();
@@ -266,11 +274,13 @@ class BinariesArtifactSourceTest {
     var source = buildSource();
 
     var listed = source.listAvailableArtifacts(EnumSet.allOf(SonarLanguage.class));
-    // Only one unique plugin key for C-family: "cpp"
-    assertThat(listed).hasSize(5);
+    // Java is embedded by the IDEs. C and C++ share the "cpp" artifact.
     assertThat(listed)
       .extracting(AvailableArtifact::key)
-      .containsOnly("cpp", "csharp", "omnisharp-mono", "omnisharp-net472", "omnisharp-net6");
+      .containsExactlyInAnyOrder(
+        "cpp", "csharp", "javascript", "php", "python", "kotlin", "ruby", "go",
+        "web", "xml", "text", "iac", "vbnet",
+        "omnisharp-mono", "omnisharp-net472", "omnisharp-net6");
   }
 
   @Test
@@ -287,6 +297,19 @@ class BinariesArtifactSourceTest {
     assertThat(download.artifactKey()).isEqualTo("cpp");
     assertThat(started).isNotDone();
     verify(executor).execute(any(Runnable.class));
+  }
+
+  @Test
+  void offers_nothing_when_downloads_are_disabled() {
+    var executor = mock(ExecutorService.class);
+    var source = buildSource(executor);
+    systemProperties.set(BinariesArtifact.PROPERTY_URL_PATTERN, "");
+
+    assertThat(source.listAvailableArtifacts(Set.of(SonarLanguage.CPP))).isEmpty();
+    assertThat(source.load(Set.of("cpp")).resolvedArtifactsByKey()).isEmpty();
+    assertThat(source.load(Set.of("cpp")).pendingDownloads()).isEmpty();
+    assertThat(source.planDownload("cpp")).isEmpty();
+    verify(executor, never()).execute(any(Runnable.class));
   }
 
   private static void startDownload(PendingDownload download) {
