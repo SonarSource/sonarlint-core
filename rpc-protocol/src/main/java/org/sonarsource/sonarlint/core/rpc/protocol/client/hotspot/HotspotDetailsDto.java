@@ -23,6 +23,12 @@ import java.nio.file.Path;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.TextRangeDto;
 
+/**
+ * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+ * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+ * Use {@link org.sonarsource.sonarlint.core.rpc.protocol.client.issue.IssueDetailsDto} instead.
+ */
+@Deprecated(since = "12.6")
 public class HotspotDetailsDto {
   private final String key;
   @Deprecated(forRemoval = true)
@@ -94,6 +100,12 @@ public class HotspotDetailsDto {
     return codeSnippet;
   }
 
+  /**
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * Use {@link org.sonarsource.sonarlint.core.rpc.protocol.client.issue.IssueDetailsDto} instead.
+   */
+  @Deprecated(since = "12.6")
   public static class HotspotRule {
     private final String key;
     private final String name;

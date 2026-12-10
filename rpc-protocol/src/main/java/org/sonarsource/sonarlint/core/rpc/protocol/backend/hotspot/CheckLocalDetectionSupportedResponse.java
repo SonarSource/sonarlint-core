@@ -22,6 +22,12 @@ package org.sonarsource.sonarlint.core.rpc.protocol.backend.hotspot;
 import javax.annotation.CheckForNull;
 import javax.annotation.Nullable;
 
+/**
+ * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+ * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+ * There is no direct issue equivalent; see {@link org.sonarsource.sonarlint.core.rpc.protocol.backend.issue.IssueRpcService}.
+ */
+@Deprecated(since = "12.6")
 public class CheckLocalDetectionSupportedResponse {
   private final boolean supported;
   private final String reason;

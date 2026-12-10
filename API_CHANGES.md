@@ -1,3 +1,21 @@
+# 12.6
+
+## New features
+
+* Add a single-argument constructor `org.sonarsource.sonarlint.core.rpc.protocol.backend.analysis.AnalyzeFullProjectParams(String configScopeId)` that defaults `hotspotsOnly` to `false`.
+
+## Deprecation
+
+Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+. The legacy hotspot client RPCs, DTOs, utility enum, and backend capability are deprecated for removal when SonarQube Server 2028.1 ships, with no behavior change:
+
+* Deprecate `BackendCapability.SECURITY_HOTSPOTS` in `org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability`. On migrated servers, former security hotspot rules are reported as regular issues via `SonarLintRpcClient#raiseIssues` and managed via `IssueRpcService`.
+* Deprecate `org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcServer#getHotspotService()` and `org.sonarsource.sonarlint.core.rpc.protocol.backend.hotspot.HotspotRpcService` along with all DTOs and enums in `org.sonarsource.sonarlint.core.rpc.protocol.backend.hotspot` (`ChangeHotspotStatusParams`, `CheckLocalDetectionSupportedParams`, `CheckLocalDetectionSupportedResponse`, `CheckStatusChangePermittedParams`, `CheckStatusChangePermittedResponse`, `HotspotStatus`, `OpenHotspotInBrowserParams`). Use `SonarLintRpcServer#getIssueService()` (`org.sonarsource.sonarlint.core.rpc.protocol.backend.issue.IssueRpcService`) and its issue status/resolution DTOs (`ChangeIssueStatusParams`, `CheckStatusChangePermittedParams`, `CheckStatusChangePermittedResponse`, `ResolutionStatus`) instead.
+* Deprecate `org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient#showHotspot`, `SonarLintRpcClient#raiseHotspots`, the matching methods on `org.sonarsource.sonarlint.core.rpc.client.SonarLintRpcClientDelegate`, and all DTOs in `org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot` (`ShowHotspotParams`, `HotspotDetailsDto`, `HotspotDetailsDto.HotspotRule`, `RaiseHotspotsParams`, `RaisedHotspotDto`). Use `showIssue` (`ShowIssueParams`, `IssueDetailsDto`) and `raiseIssues` (`RaiseIssuesParams`, `RaisedIssueDto`) instead.
+* Deprecate `org.sonarsource.sonarlint.core.rpc.protocol.client.event.DidReceiveServerHotspotEvent` (parameter of `SonarLintRpcClient#didReceiveServerHotspotEvent` and `SonarLintRpcClientDelegate#didReceiveServerHotspotEvent`, already deprecated since 10.3) for removal.
+* Deprecate `org.sonarsource.sonarlint.core.client.utils.HotspotStatus` in `sonarlint-java-client-utils` for removal. Use `org.sonarsource.sonarlint.core.client.utils.IssueResolutionStatus` instead.
+* Deprecate hotspot-only telemetry RPCs for removal: `org.sonarsource.sonarlint.core.rpc.protocol.backend.telemetry.TelemetryRpcService#hotspotInvestigatedLocally()` (use `issueInvestigatedLocally()`), `TelemetryRpcService#hotspotInvestigatedRemotely()`, and `org.sonarsource.sonarlint.core.rpc.protocol.client.telemetry.AnalysisReportingType.WHOLE_FOLDER_HOTSPOTS_SCAN_TYPE` (use `ALL_FILES_ANALYSIS_TYPE`).
+* Deprecate `org.sonarsource.sonarlint.core.rpc.protocol.backend.analysis.AnalyzeFullProjectParams(String, boolean)` and `AnalyzeFullProjectParams#isHotspotsOnly()` for removal. Use `AnalyzeFullProjectParams(String)` instead.
+
 # 12.5
 
 ## Breaking changes

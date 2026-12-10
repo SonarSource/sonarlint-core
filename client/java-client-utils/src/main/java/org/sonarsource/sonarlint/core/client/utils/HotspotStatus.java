@@ -19,6 +19,12 @@
  */
 package org.sonarsource.sonarlint.core.client.utils;
 
+/**
+ * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+ * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+ * Use {@link IssueResolutionStatus} instead.
+ */
+@Deprecated(since = "12.6")
 public enum HotspotStatus {
   // order is important here, it will be applied in the UI
   TO_REVIEW("To Review", "This Security Hotspot needs to be reviewed to assess whether the code poses a risk."),

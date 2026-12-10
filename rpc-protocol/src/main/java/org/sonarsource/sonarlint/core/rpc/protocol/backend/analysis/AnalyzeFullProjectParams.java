@@ -24,6 +24,17 @@ public class AnalyzeFullProjectParams {
   private final String configScopeId;
   private final boolean hotspotsOnly;
 
+  public AnalyzeFullProjectParams(String configScopeId) {
+    this.configScopeId = configScopeId;
+    this.hotspotsOnly = false;
+  }
+
+  /**
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * Use {@link #AnalyzeFullProjectParams(String)} instead.
+   */
+  @Deprecated(since = "12.6")
   public AnalyzeFullProjectParams(String configScopeId, boolean hotspotsOnly) {
     this.configScopeId = configScopeId;
     this.hotspotsOnly = hotspotsOnly;
@@ -33,6 +44,12 @@ public class AnalyzeFullProjectParams {
     return configScopeId;
   }
 
+  /**
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * Use {@link #AnalyzeFullProjectParams(String)} instead.
+   */
+  @Deprecated(since = "12.6")
   public boolean isHotspotsOnly() {
     return hotspotsOnly;
   }
