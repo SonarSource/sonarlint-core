@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.sonarsource.sonarlint.core.analysis.RawIssue;
@@ -38,6 +39,7 @@ class MatchingSessionTests {
   private static final Path FILE = Path.of("file.py");
   private static final Instant INTRODUCTION_DATE = Instant.parse("2026-01-01T10:00:00Z");
   private static final Instant FIXED_AT = Instant.parse("2026-02-03T04:05:06Z");
+  private static final Set<String> ACTIVE_RULE_KEYS = Set.of("rule:A", "rule:B", "rule:H");
 
   @Test
   void should_return_known_issues_that_nothing_matched() {
@@ -54,6 +56,34 @@ class MatchingSessionTests {
     var session = sessionWithIssues(active, fixed);
 
     assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of(active)));
+  }
+
+  @Test
+  void should_not_return_known_issues_whose_rule_is_not_active() {
+    var ofActiveRule = knownIssue("rule:A", null);
+    var ofInactiveRule = knownIssue("rule:B", null);
+    var session = sessionWithIssues(Set.of("rule:A"), ofActiveRule, ofInactiveRule);
+
+    assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of(ofActiveRule)));
+  }
+
+  @Test
+  void should_not_return_any_known_issue_when_no_rule_is_active() {
+    var session = sessionWithIssues(Set.of(), knownIssue("rule:A", null), knownIssue("rule:B", null));
+
+    assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of()));
+  }
+
+  @Test
+  void should_not_return_a_retracted_known_issue_whose_rule_is_not_active() {
+    var retracted = knownIssue("rule:A", null);
+    var session = sessionWithIssues(Set.of(), retracted);
+    var rawIssue = rawIssue("rule:A");
+    session.matchWithKnownFinding(FILE, rawIssue);
+
+    session.removeMatching(rawIssue);
+
+    assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of()));
   }
 
   @Test
@@ -106,7 +136,8 @@ class MatchingSessionTests {
   @Test
   void should_not_return_known_hotspots() {
     var hotspot = knownIssue("rule:H", null);
-    var session = new MatchingSession(new KnownFindings(Map.of(FILE, List.of()), Map.of(FILE, List.of(hotspot))), (path, lines) -> INTRODUCTION_DATE);
+    var session = new MatchingSession(new KnownFindings(Map.of(FILE, List.of()), Map.of(FILE, List.of(hotspot))), (path, lines) -> INTRODUCTION_DATE,
+      ACTIVE_RULE_KEYS);
 
     assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of()));
   }
@@ -117,13 +148,17 @@ class MatchingSessionTests {
     var inFile = knownIssue("rule:A", null);
     var inOtherFile = knownIssue("rule:B", null);
     var session = new MatchingSession(new KnownFindings(Map.of(FILE, List.of(inFile), otherFile, List.of(inOtherFile)), Map.of()),
-      (path, lines) -> INTRODUCTION_DATE);
+      (path, lines) -> INTRODUCTION_DATE, ACTIVE_RULE_KEYS);
 
     assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of(inFile), otherFile, List.of(inOtherFile)));
   }
 
   private static MatchingSession sessionWithIssues(KnownFinding... knownIssues) {
-    return new MatchingSession(new KnownFindings(Map.of(FILE, List.of(knownIssues)), Map.of()), (path, lines) -> INTRODUCTION_DATE);
+    return sessionWithIssues(ACTIVE_RULE_KEYS, knownIssues);
+  }
+
+  private static MatchingSession sessionWithIssues(Set<String> activeRuleKeys, KnownFinding... knownIssues) {
+    return new MatchingSession(new KnownFindings(Map.of(FILE, List.of(knownIssues)), Map.of()), (path, lines) -> INTRODUCTION_DATE, activeRuleKeys);
   }
 
   private static KnownFinding knownIssue(String ruleKey, Instant fixedAt) {

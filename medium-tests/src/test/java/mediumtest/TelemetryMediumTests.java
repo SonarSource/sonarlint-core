@@ -48,6 +48,8 @@ import org.sonarsource.sonarlint.core.rpc.protocol.backend.file.DidUpdateFileSys
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.hotspot.OpenHotspotInBrowserParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.TelemetryMigrationDto;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.StandaloneRuleConfigDto;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.UpdateStandaloneRulesConfigurationParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.issue.RaisedIssueDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.log.LogParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.telemetry.AcceptedBindingSuggestionParams;
@@ -755,6 +757,22 @@ class TelemetryMediumTests {
   }
 
   @SonarLintTest
+  void it_should_not_count_an_issue_as_fixed_or_as_new_when_its_rule_is_turned_off_and_on_again(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var filePath = createFile(baseDir, "sample.py", "# TODO try this\n");
+    var pythonFile = startBackendWithPythonFile(harness, baseDir, filePath);
+    assertThat(pythonFile.analyze()).hasSize(1);
+
+    pythonFile.setRuleEnabled("python:S1135", false);
+    pythonFile.analyzeAndVerifyNoIssues();
+    pythonFile.setRuleEnabled("python:S1135", true);
+    assertThat(pythonFile.analyze()).hasSize(1);
+
+    await().during(Duration.ofMillis(500)).untilAsserted(() -> assertThat(pythonFile.backend().telemetryFileContent())
+      .extracting(TelemetryLocalStorage::getNewIssuesFoundCount, TelemetryLocalStorage::getIssuesFixedCount)
+      .containsExactly(1L, 0L));
+  }
+
+  @SonarLintTest
   void it_should_count_a_known_issue_stored_before_the_upgrade_as_fixed_only_once(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var filePath = createFile(baseDir, "sample.py", "print('hello')\n");
     var pythonFile = startBackendWithPythonFile(harness, baseDir, filePath);
@@ -790,6 +808,11 @@ class TelemetryMediumTests {
 
     void analyzeAndVerifyNoIssues() {
       analyzeFilesAndVerifyNoIssues(List.of(uri), client, backend, CONFIG_SCOPE);
+    }
+
+    void setRuleEnabled(String ruleKey, boolean enabled) {
+      backend.getRulesService()
+        .updateStandaloneRulesConfiguration(new UpdateStandaloneRulesConfigurationParams(Map.of(ruleKey, new StandaloneRuleConfigDto(enabled, emptyMap()))));
     }
   }
 

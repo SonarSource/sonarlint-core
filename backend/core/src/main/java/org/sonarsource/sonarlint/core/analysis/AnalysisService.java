@@ -43,6 +43,8 @@ import java.util.stream.Collectors;
 import javax.annotation.CheckForNull;
 import javax.annotation.Nullable;
 import org.apache.commons.lang3.BooleanUtils;
+import org.sonar.api.batch.rule.ActiveRule;
+import org.sonar.api.rule.RuleKey;
 import org.sonarsource.sonarlint.core.active.rules.ActiveRuleDetails;
 import org.sonarsource.sonarlint.core.active.rules.ActiveRulesService;
 import org.sonarsource.sonarlint.core.active.rules.ServerActiveRulesChanged;
@@ -553,9 +555,7 @@ public class AnalysisService {
 
   private UUID scheduleForcedAnalysis(String configurationScopeId, Set<URI> files, boolean hotspotsOnly) {
     var analysisId = UUID.randomUUID();
-    var rawIssues = new ArrayList<RawIssue>();
-    schedule(configurationScopeId, getAnalyzeCommand(configurationScopeId, files, rawIssues, hotspotsOnly, TriggerType.FORCED, analysisId),
-      analysisId, rawIssues, true, null)
+    schedule(configurationScopeId, analysisId, files, hotspotsOnly, TriggerType.FORCED)
       .exceptionally(e -> {
         if (!(e instanceof CancellationException)) {
           LOG.error("Error during analysis", e);
@@ -567,15 +567,7 @@ public class AnalysisService {
 
   public CompletableFuture<AnalysisResult> scheduleAnalysis(String configurationScopeId, UUID analysisId, Set<URI> files, Map<String, String> extraProperties,
     boolean shouldFetchServerIssues, TriggerType triggerType, SonarLintCancelMonitor cancelChecker) {
-    var filesSnapshot = Set.copyOf(files);
-    var rawIssues = new ArrayList<RawIssue>();
-    var trace = newAnalysisTrace();
-    var analysisTask = new AnalyzeCommand(configurationScopeId, analysisId, triggerType,
-      () -> getAnalysisConfigForEngine(configurationScopeId, filesSnapshot, extraProperties, false, triggerType, trace),
-      issue -> streamIssue(configurationScopeId, analysisId, rawIssues, issue), trace, cancelChecker,
-      taskManager, inputFiles -> analysisStarted(configurationScopeId, analysisId, inputFiles), () -> analysisReadinessByConfigScopeId.getOrDefault(configurationScopeId, false),
-      filesSnapshot, extraProperties, issue -> retractIssue(configurationScopeId, analysisId, rawIssues, issue));
-    return schedule(configurationScopeId, analysisTask, analysisId, rawIssues, shouldFetchServerIssues, trace);
+    return schedule(configurationScopeId, analysisId, files, extraProperties, false, shouldFetchServerIssues, triggerType, cancelChecker, newAnalysisTrace());
   }
 
   private Trace newAnalysisTrace() {
@@ -589,10 +581,7 @@ public class AnalysisService {
 
   private void scheduleAutomaticAnalysis(String configScopeId, Set<URI> filesToAnalyze) {
     if (automaticAnalysisEnabled && !filesToAnalyze.isEmpty()) {
-      var rawIssues = new ArrayList<RawIssue>();
-      var analysisId = UUID.randomUUID();
-      var command = getAnalyzeCommand(configScopeId, filesToAnalyze, rawIssues, false, TriggerType.AUTO, analysisId);
-      schedule(configScopeId, command, analysisId, rawIssues, true, null)
+      schedule(configScopeId, UUID.randomUUID(), filesToAnalyze, false, TriggerType.AUTO)
         .exceptionally(exception -> {
           if (!(exception instanceof CancellationException) && !(exception instanceof CompletionException && exception.getCause() instanceof CancellationException)) {
             LOG.error("Error during automatic analysis", exception);
@@ -602,18 +591,32 @@ public class AnalysisService {
     }
   }
 
-  private void analysisStarted(String configurationScopeId, UUID analysisId, List<ClientInputFile> inputFiles) {
-    eventPublisher.publishEvent(new AnalysisStartedEvent(configurationScopeId, analysisId, inputFiles));
+  private void analysisStarted(String configurationScopeId, UUID analysisId, AnalysisConfiguration configuration) {
+    eventPublisher.publishEvent(new AnalysisStartedEvent(configurationScopeId, analysisId, configuration.inputFiles(), getActiveRuleKeys(configuration)));
   }
 
-  private CompletableFuture<AnalysisResult> schedule(String configScopeId, AnalyzeCommand command, UUID analysisId, ArrayList<RawIssue> rawIssues,
-    boolean shouldFetchServerIssues, @Nullable Trace trace) {
-    var scheduler = startChild(trace, "getOrCreateAnalysisScheduler", "schedule", () -> schedulerCache.getOrCreateAnalysisScheduler(configScopeId, command.getTrace()));
+  private static Set<String> getActiveRuleKeys(AnalysisConfiguration configuration) {
+    return configuration.activeRules().stream()
+      .map(ActiveRule::ruleKey)
+      .map(RuleKey::toString)
+      .collect(Collectors.toUnmodifiableSet());
+  }
+
+  private CompletableFuture<AnalysisResult> schedule(String configScopeId, UUID analysisId, Set<URI> files, boolean hotspotsOnly, TriggerType triggerType) {
+    return schedule(configScopeId, analysisId, files, Map.of(), hotspotsOnly, true, triggerType, new SonarLintCancelMonitor(), null);
+  }
+
+  private CompletableFuture<AnalysisResult> schedule(String configScopeId, UUID analysisId, Set<URI> files, Map<String, String> extraProperties, boolean hotspotsOnly,
+    boolean shouldFetchServerIssues, TriggerType triggerType, SonarLintCancelMonitor cancelMonitor, @Nullable Trace schedulingTrace) {
+    var rawIssues = new ArrayList<RawIssue>();
+    var commandTrace = schedulingTrace != null ? schedulingTrace : newAnalysisTrace();
+    var command = getAnalyzeCommand(configScopeId, analysisId, files, extraProperties, hotspotsOnly, triggerType, rawIssues, cancelMonitor, commandTrace);
+    var scheduler = startChild(schedulingTrace, "getOrCreateAnalysisScheduler", "schedule", () -> schedulerCache.getOrCreateAnalysisScheduler(configScopeId, command.getTrace()));
     // Plugins may have become ready during scheduler creation (e.g. on-demand cache hit); re-check readiness so the scheduler is woken if needed
     if (BooleanUtils.isNotTrue(analysisReadinessByConfigScopeId.get(configScopeId))) {
       checkIfReadyForAnalysis(Set.of(configScopeId));
     }
-    startChild(trace, "post", "schedule", () -> scheduler.post(command));
+    startChild(schedulingTrace, "post", "schedule", () -> scheduler.post(command));
     var result = command.getFutureResult();
     result.exceptionally(exception -> {
       eventPublisher.publishEvent(new AnalysisFailedEvent(analysisId));
@@ -637,16 +640,19 @@ public class AnalysisService {
       });
   }
 
-  private AnalyzeCommand getAnalyzeCommand(String configurationScopeId, Set<URI> files, ArrayList<RawIssue> rawIssues, boolean hotspotsOnly, TriggerType triggerType,
-    UUID analysisId) {
+  private AnalyzeCommand getAnalyzeCommand(String configurationScopeId, UUID analysisId, Set<URI> files, Map<String, String> extraProperties, boolean hotspotsOnly,
+    TriggerType triggerType, List<RawIssue> rawIssues, SonarLintCancelMonitor cancelMonitor, Trace trace) {
     var filesSnapshot = Set.copyOf(files);
-    var trace = newAnalysisTrace();
     return new AnalyzeCommand(configurationScopeId, analysisId, triggerType,
-      () -> getAnalysisConfigForEngine(configurationScopeId, filesSnapshot, Map.of(), hotspotsOnly, triggerType, trace),
+      () -> getAnalysisConfigForEngine(configurationScopeId, filesSnapshot, extraProperties, hotspotsOnly, triggerType, trace),
       issue -> streamIssue(configurationScopeId, analysisId, rawIssues, issue), trace,
-      new SonarLintCancelMonitor(), taskManager, inputFiles -> analysisStarted(configurationScopeId, analysisId, inputFiles),
-      () -> analysisReadinessByConfigScopeId.getOrDefault(configurationScopeId, false), filesSnapshot, Map.of(),
+      cancelMonitor, taskManager, configuration -> analysisStarted(configurationScopeId, analysisId, configuration),
+      () -> isScopeReadyForAnalysis(configurationScopeId), filesSnapshot, extraProperties,
       issue -> retractIssue(configurationScopeId, analysisId, rawIssues, issue));
+  }
+
+  private boolean isScopeReadyForAnalysis(String configurationScopeId) {
+    return analysisReadinessByConfigScopeId.getOrDefault(configurationScopeId, false);
   }
 
   private void reanalyseOpenFiles(Predicate<String> configScopeFilter) {
