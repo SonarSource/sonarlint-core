@@ -20,6 +20,7 @@
 package org.sonarsource.sonarlint.core.commons.log;
 
 import java.util.Optional;
+import java.util.function.Supplier;
 import javax.annotation.CheckForNull;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.log.LogOutput.Level;
@@ -28,6 +29,12 @@ import org.sonarsource.sonarlint.core.commons.log.LogOutput.Level;
  * This is the logging facade to be used in SonarLint core.
  */
 public class SonarLintLogger {
+  private static final LogOutput NO_OUTPUT = new LogOutput() {
+    @Override
+    public void log(@Nullable String message, Level level, @Nullable String stacktrace) {
+      // An operation without a log destination can still run with logging disabled.
+    }
+  };
   private static final SonarLintLogger logger = new SonarLintLogger();
   private Level currentLevel = Level.OFF;
 
@@ -43,6 +50,25 @@ public class SonarLintLogger {
 
   public void setTarget(@Nullable LogOutput target) {
     this.target.set(target);
+  }
+
+  /** Run an operation with a temporary log destination. A null destination discards its logs. */
+  public void runWithTarget(@Nullable LogOutput output, Runnable action) {
+    computeWithTarget(output, () -> {
+      action.run();
+      return null;
+    });
+  }
+
+  /** Compute a value with a temporary log destination. A null destination discards its logs. */
+  public <T> T computeWithTarget(@Nullable LogOutput output, Supplier<T> action) {
+    var previous = target.get();
+    target.set(output == null ? NO_OUTPUT : output);
+    try {
+      return action.get();
+    } finally {
+      target.set(previous);
+    }
   }
 
   /**
@@ -84,6 +110,18 @@ public class SonarLintLogger {
 
   public void debug(String msg, Object... args) {
     doLogExtractingThrowable(Level.DEBUG, msg, args);
+  }
+
+  /** Emit diagnostics for operations that must finish even if the log destination is unavailable. */
+  public void debugSafely(String msg, Object... args) {
+    if (target.get() == null) {
+      return;
+    }
+    try {
+      debug(msg, args);
+    } catch (RuntimeException ignored) {
+      // For example, the RPC log destination may already be closed during shutdown.
+    }
   }
 
   public void info(String msg) {

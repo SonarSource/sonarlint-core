@@ -26,7 +26,9 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.http.HttpClient;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
@@ -59,20 +61,24 @@ public class GessieHttpClient {
   }
 
   public void postEvent(GessieEvent event) {
-    post(gson.toJson(enrichEvents(List.of(event)).getFirst()));
+    var json = gson.toJson(enrichEvents(List.of(event)).getFirst());
+    handleGessieResponse(post(json));
   }
 
-  public void postEvents(List<GessieEvent> events) {
+  CompletableFuture<HttpClient.Response> postEvents(List<GessieEvent> events, BooleanSupplier maySend) {
     if (events.isEmpty()) {
-      return;
+      throw new IllegalArgumentException("A Gessie batch must contain at least one event");
     }
-    post(gson.toJson(new GessieEventBatch(enrichEvents(events))));
+    var json = gson.toJson(new GessieEventBatch(enrichEvents(events)));
+    if (!maySend.getAsBoolean()) {
+      return CompletableFuture.failedFuture(new CancellationException());
+    }
+    return post(json);
   }
 
-  private void post(String json) {
+  private CompletableFuture<HttpClient.Response> post(String json) {
     logGessiePayload(json);
-    var futureResponse = client.postAsync(endpoint + "/ide", HttpClient.JSON_CONTENT_TYPE, json);
-    handleGessieResponse(futureResponse);
+    return client.postAsync(endpoint + "/ide", HttpClient.JSON_CONTENT_TYPE, json);
   }
 
   private List<GessieEvent> enrichEvents(List<GessieEvent> events) {
