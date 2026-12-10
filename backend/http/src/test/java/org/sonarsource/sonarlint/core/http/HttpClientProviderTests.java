@@ -23,6 +23,7 @@ import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
@@ -93,18 +94,20 @@ class HttpClientProviderTests {
 
   @Test
   void should_scope_the_log_target_to_request_completion_on_a_reused_callback_thread() throws Exception {
-    var success = checkCallbackLogTarget(callback -> callback.completed(SimpleHttpResponse.create(202)));
+    var success = checkCallbackLogTarget(callback -> callback.completed(SimpleHttpResponse.create(202)), true);
     try (var response = success.resultNow()) {
       assertThat(response.code()).isEqualTo(202);
     }
     var failure = new IOException("request failed");
-    assertThat(checkCallbackLogTarget(callback -> callback.failed(failure)).exceptionNow()).isSameAs(failure);
-    assertThat(checkCallbackLogTarget(FutureCallback::cancelled)).isCancelled();
+    assertThat(checkCallbackLogTarget(callback -> callback.failed(failure), false).exceptionNow()).isSameAs(failure);
+    assertThat(checkCallbackLogTarget(FutureCallback::cancelled, false)).isCancelled();
   }
 
-  private static CompletableFuture<HttpClient.Response> checkCallbackLogTarget(Consumer<FutureCallback<SimpleHttpResponse>> complete) throws Exception {
+  private static CompletableFuture<HttpClient.Response> checkCallbackLogTarget(Consumer<FutureCallback<SimpleHttpResponse>> complete,
+    boolean asyncCompletion) throws Exception {
     var apache = mock(CloseableHttpAsyncClient.class);
-    var client = ApacheHttpClientAdapter.builder().withInnerClient(apache).build();
+    var completion = new CompletableFuture<Runnable>();
+    var client = ApacheHttpClientAdapter.builder().withInnerClient(apache).withCompletionExecutor(completion::complete).build();
     var logger = SonarLintLogger.get();
     var previous = logger.getTargetForCopy();
     var submittingOutput = mock(LogOutput.class);
@@ -119,8 +122,20 @@ class HttpClientProviderTests {
       logger.setTarget(previous);
       complete.accept(callback.getValue());
 
-      assertThat(dependent.get(5, TimeUnit.SECONDS)).isSameAs(submittingOutput);
       assertThat(logger.getTargetForCopy()).isSameAs(previous);
+      if (asyncCompletion) {
+        var task = completion.get(5, TimeUnit.SECONDS);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+          var restored = executor.submit(() -> {
+            var workerOutput = mock(LogOutput.class);
+            logger.setTarget(workerOutput);
+            task.run();
+            assertThat(logger.getTargetForCopy()).isSameAs(workerOutput);
+          });
+          restored.get(5, TimeUnit.SECONDS);
+        }
+      }
+      assertThat(dependent.get(5, TimeUnit.SECONDS)).isSameAs(submittingOutput);
       return request;
     } finally {
       logger.setTarget(previous);

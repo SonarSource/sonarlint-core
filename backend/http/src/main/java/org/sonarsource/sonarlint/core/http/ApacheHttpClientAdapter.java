@@ -27,6 +27,7 @@ import java.util.Base64;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -52,6 +53,7 @@ class ApacheHttpClientAdapter implements HttpClient {
   private static final String X_API_KEY_HEADER = "x-api-key";
   private static final Timeout STREAM_CONNECTION_REQUEST_TIMEOUT = Timeout.ofSeconds(10);
   private static final Timeout STREAM_CONNECTION_TIMEOUT = Timeout.ofMinutes(1);
+  private static final Executor DEFAULT_COMPLETION_EXECUTOR = new CompletableFuture<>().defaultExecutor();
 
   private final CloseableHttpAsyncClient apacheClient;
   @Nullable
@@ -62,16 +64,18 @@ class ApacheHttpClientAdapter implements HttpClient {
   @Nullable
   private final String xApiKey;
   private final boolean withRetries;
+  private final Executor completionExecutor;
   private boolean connected = false;
 
   private ApacheHttpClientAdapter(CloseableHttpAsyncClient apacheClient, @Nullable String usernameOrToken, @Nullable String password, boolean tokenAuth,
-    @Nullable String xApiKey, boolean withRetries) {
+    @Nullable String xApiKey, boolean withRetries, Executor completionExecutor) {
     this.apacheClient = apacheClient;
     this.usernameOrToken = usernameOrToken;
     this.password = password;
     this.tokenAuth = tokenAuth;
     this.xApiKey = xApiKey;
     this.withRetries = withRetries;
+    this.completionExecutor = completionExecutor;
   }
 
   @Override
@@ -237,38 +241,23 @@ class ApacheHttpClientAdapter implements HttpClient {
             } catch (URISyntaxException e) {
               return new ApacheHttpResponse(httpRequest.getRequestUri(), result);
             }
-          }, completion -> defaultExecutor().execute(() -> withCallingLogOutput(completion)));
+          }, completion -> completionExecutor.execute(() -> LOG.runWithTarget(callingThreadLogOutput, completion)));
         }
 
         @Override
         public void failed(Exception ex) {
-          finish(() -> LOG.debug("Request failed", ex), () -> completeExceptionally(ex));
+          LOG.runWithTarget(callingThreadLogOutput, () -> {
+            LOG.debugSafely("Request failed", ex);
+            completeExceptionally(ex);
+          });
         }
 
         @Override
         public void cancelled() {
-          finish(() -> LOG.debug("Request cancelled"), CompletableFutureWrappingFuture.this::cancel);
-        }
-
-        private void finish(Runnable diagnostic, Runnable completion) {
-          withCallingLogOutput(() -> {
-            try {
-              diagnostic.run();
-            } catch (RuntimeException ignored) {
-              // A closed log destination must not prevent request completion.
-            }
-            completion.run();
+          LOG.runWithTarget(callingThreadLogOutput, () -> {
+            LOG.debugSafely("Request cancelled");
+            CompletableFutureWrappingFuture.this.cancel();
           });
-        }
-
-        private void withCallingLogOutput(Runnable completion) {
-          var previous = LOG.getTargetForCopy();
-          LOG.setTarget(callingThreadLogOutput);
-          try {
-            completion.run();
-          } finally {
-            LOG.setTarget(previous);
-          }
         }
       });
     }
@@ -342,6 +331,7 @@ class ApacheHttpClientAdapter implements HttpClient {
     @Nullable
     private String xApiKey;
     private boolean withRetries = false;
+    private Executor completionExecutor = DEFAULT_COMPLETION_EXECUTOR;
 
     public Builder withInnerClient(CloseableHttpAsyncClient apacheClient) {
       this.apacheClient = apacheClient;
@@ -372,12 +362,17 @@ class ApacheHttpClientAdapter implements HttpClient {
       return this;
     }
 
+    Builder withCompletionExecutor(Executor executor) {
+      this.completionExecutor = executor;
+      return this;
+    }
+
     ApacheHttpClientAdapter build() {
       if (apacheClient == null) {
         throw new IllegalStateException("Required an Apache HTTP client to wrap.");
       }
 
-      return new ApacheHttpClientAdapter(apacheClient, usernameOrToken, password, tokenAuth, xApiKey, withRetries);
+      return new ApacheHttpClientAdapter(apacheClient, usernameOrToken, password, tokenAuth, xApiKey, withRetries, completionExecutor);
     }
   }
 }

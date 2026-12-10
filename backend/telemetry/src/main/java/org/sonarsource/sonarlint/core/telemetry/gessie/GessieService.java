@@ -19,7 +19,6 @@
  */
 package org.sonarsource.sonarlint.core.telemetry.gessie;
 
-import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.time.Instant;
@@ -27,12 +26,14 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nullable;
-import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.util.FailSafeExecutors;
+import org.sonarsource.sonarlint.core.http.HttpClient;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.TelemetryClientConstantAttributesDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.telemetry.AiAgentIntegrationStateObservedParams;
@@ -45,24 +46,21 @@ import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetadata.Gess
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.MessagePayload;
 
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.GESSIE_TELEMETRY;
 import static org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetadata.SonarLintDomain;
 
 public class GessieService {
 
   private static final SonarLintLogger LOG = SonarLintLogger.get();
-  private static final LogOutput NO_LOG_OUTPUT = new LogOutput() {
-    @Override
-    public void log(@Nullable String message, Level level, @Nullable String stacktrace) {
-      // This caller has no destination for worker or HTTP callback logs.
-    }
-  };
 
   private final boolean isGessieFeatureEnabled;
   private final TelemetryClientConstantAttributesDto telemetryConstantAttributes;
   private final GessieHttpClient client;
   private final TelemetryUserSetting userSetting;
   private final ExecutorService issueEventExecutor = FailSafeExecutors.newSingleThreadExecutor("SonarLint Gessie issue events");
+  private final AtomicReference<CompletableFuture<HttpClient.Response>> inFlightIssueRequest = new AtomicReference<>();
+  private volatile boolean stopIssueSends;
 
   public GessieService(InitializeParams initializeParams, GessieHttpClient client, TelemetryUserSetting userSetting) {
     this.isGessieFeatureEnabled = initializeParams.getBackendCapabilities().contains(GESSIE_TELEMETRY);
@@ -108,43 +106,85 @@ public class GessieService {
   }
 
   public void issueStatusChanged(List<IssueStatusChange> changes) {
-    var timestamp = currentTimestamp();
     if (changes.isEmpty()) {
       return;
     }
     sendIfEnabled(() -> {
+      var timestamp = currentTimestamp();
       var snapshot = List.copyOf(changes);
-      var target = LOG.getTargetForCopy();
-      var output = target == null ? NO_LOG_OUTPUT : target.snapshot();
-      issueEventExecutor.execute(() -> sendIssueEvents(snapshot, timestamp, output));
+      var output = LOG.getTargetForCopy();
+      issueEventExecutor.execute(() -> LOG.runWithTarget(output, () -> sendIfEnabled(() -> sendIssueEvents(snapshot, timestamp))));
     });
   }
 
-  private void sendIssueEvents(List<IssueStatusChange> changes, String timestamp, LogOutput output) {
-    LOG.setTarget(output);
+  private void sendIssueEvents(List<IssueStatusChange> changes, String timestamp) {
+    if (stopIssueSends) {
+      return;
+    }
+    var body = client.prepareBatch(issueEvents(changes, timestamp));
+    if (stopIssueSends || Thread.currentThread().isInterrupted()) {
+      return;
+    }
+    var request = client.postBatchWithoutRetries(body);
+    inFlightIssueRequest.set(request);
     try {
-      sendIfEnabled(() -> postIssueEvents(changes, timestamp));
+      // Shutdown may have started before the transport returned its future.
+      if (stopIssueSends) {
+        cancelInFlightIssueRequest();
+      }
+      try (var response = request.get()) {
+        if (!response.isSuccessful()) {
+          LOG.debugSafely("Failed to upload issue telemetry to Gessie (HTTP {})", response.code());
+        }
+      }
+    } catch (InterruptedException e) {
+      try {
+        cancelInFlightIssueRequest();
+      } finally {
+        Thread.currentThread().interrupt();
+      }
+    } catch (ExecutionException e) {
+      LOG.debugSafely("Failed to upload issue telemetry to Gessie");
     } finally {
-      LOG.setTarget(null);
+      inFlightIssueRequest.set(null);
     }
   }
 
-  private void postIssueEvents(List<IssueStatusChange> changes, String timestamp) {
+  private List<GessieEvent> issueEvents(List<IssueStatusChange> changes, String timestamp) {
     var productVersion = telemetryConstantAttributes.getProductVersion();
     var source = eventSource();
-    var events = changes.stream()
+    return changes.stream()
       .map(change -> {
         var payload = new IssueStatusChangedPayload(change.issueKeyFromIde(), change.issueKeyFromServer(),
           change.ruleKey(), change.resolution(), productVersion);
         return newEvent("Analytics.Editor.IdeIssueStatusChanged", payload, source, timestamp);
       })
       .toList();
-    client.postEvents(events);
   }
 
   @PreDestroy
   public void shutdown() {
-    MoreExecutors.shutdownAndAwaitTermination(issueEventExecutor, 1, TimeUnit.SECONDS);
+    issueEventExecutor.shutdown();
+    try {
+      if (issueEventExecutor.awaitTermination(500, MILLISECONDS)) {
+        return;
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    stopIssueSends = true;
+    try {
+      cancelInFlightIssueRequest();
+    } finally {
+      issueEventExecutor.shutdownNow();
+    }
+  }
+
+  private void cancelInFlightIssueRequest() {
+    var request = inFlightIssueRequest.getAndSet(null);
+    if (request != null) {
+      request.cancel(true);
+    }
   }
 
   public boolean isEnabled() {
@@ -174,9 +214,7 @@ public class GessieService {
       }
     } catch (RuntimeException e) {
       // Do not log input or exception details, which may contain sensitive client data.
-      if (LOG.getTargetForCopy() != null) {
-        LOG.debug("Failed to submit Gessie telemetry event");
-      }
+      LOG.debugSafely("Failed to submit Gessie telemetry event");
     }
   }
 }

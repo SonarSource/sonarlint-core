@@ -27,10 +27,10 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,6 +53,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -112,7 +113,7 @@ class GessieHttpClientTests {
       .map(issue -> new GessieEvent(issueEventMetadata(), issue))
       .toList();
 
-    tested.postEvents(events);
+    tested.postBatchWithoutRetries(tested.prepareBatch(events));
 
     var body = singlePostedEvent();
     assertThat(body.keySet()).containsExactly("events");
@@ -134,7 +135,7 @@ class GessieHttpClientTests {
     var issue = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED, "4.19.0");
     var event = new GessieEvent(issueEventMetadata(), issue);
 
-    tested.postEvents(List.of(event));
+    tested.postBatchWithoutRetries(tested.prepareBatch(List.of(event)));
 
     var body = singlePostedEvent();
     assertThat(body.keySet()).containsExactly("events");
@@ -142,20 +143,21 @@ class GessieHttpClientTests {
   }
 
   @Test
-  void should_skip_an_empty_batch_without_resolving_identity() {
-    tested.postEvents(List.of());
+  void should_reject_an_empty_batch_without_resolving_identity() {
+    assertThatIllegalArgumentException().isThrownBy(() -> tested.prepareBatch(List.of()));
 
-    await().during(Duration.ofMillis(200)).untilAsserted(() -> mockGessie.verify(0, postRequestedFor(urlEqualTo(IDE_ENDPOINT))));
     verifyNoInteractions(machineIdProvider, telemetryLocalStorageManager);
   }
 
   @Test
-  void should_send_a_failed_issue_batch_only_once() {
+  void should_send_a_failed_issue_batch_only_once() throws Exception {
     mockGessie.stubFor(post(IDE_ENDPOINT).willReturn(aResponse().withStatus(503)));
     var issue = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED, "4.19.0");
     var event = new GessieEvent(issueEventMetadata(), issue);
 
-    tested.postEvents(List.of(event));
+    try (var response = tested.postBatchWithoutRetries(tested.prepareBatch(List.of(event))).get(15, TimeUnit.SECONDS)) {
+      assertThat(response.code()).isEqualTo(503);
+    }
 
     mockGessie.verify(1, postRequestedFor(urlEqualTo(IDE_ENDPOINT))
       .withHeader("x-api-key", new EqualToPattern("value")));

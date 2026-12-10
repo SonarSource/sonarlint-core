@@ -27,7 +27,6 @@ import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.http.HttpClient;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
@@ -44,7 +43,7 @@ public class GessieHttpClient {
 
   private final Gson gson = configureGson();
   private final HttpClient client;
-  private final HttpClient issueEventClient;
+  private final HttpClient clientWithoutRetries;
   private final String endpoint;
   private final MachineIdProvider machineIdProvider;
   private final TelemetryLocalStorageManager telemetryLocalStorageManager;
@@ -55,7 +54,7 @@ public class GessieHttpClient {
     MachineIdProvider machineIdProvider,
     TelemetryLocalStorageManager telemetryLocalStorageManager) {
     this.client = httpClientProvider.getHttpClientWithXApiKeyAndRetries(gessieApiKey);
-    this.issueEventClient = httpClientProvider.getHttpClientWithXApiKey(gessieApiKey);
+    this.clientWithoutRetries = httpClientProvider.getHttpClientWithXApiKey(gessieApiKey);
     this.endpoint = gessieEndpoint;
     this.machineIdProvider = machineIdProvider;
     this.telemetryLocalStorageManager = telemetryLocalStorageManager;
@@ -63,30 +62,24 @@ public class GessieHttpClient {
 
   public void postEvent(GessieEvent event) {
     var json = gson.toJson(enrichEvents(List.of(event)).getFirst());
+    logGessiePayload(json);
     handleGessieResponse(post(client, json));
   }
 
-  public void postEvents(List<GessieEvent> events) {
+  String prepareBatch(List<GessieEvent> events) {
     if (events.isEmpty()) {
-      return;
+      throw new IllegalArgumentException("A Gessie batch must contain at least one event");
     }
     var json = gson.toJson(new GessieEventBatch(enrichEvents(events)));
-    var request = post(issueEventClient, json);
-    // Finish this attempt before the issue event worker picks up the next batch.
-    try (var response = request.get()) {
-      if (!response.isSuccessful()) {
-        LOG.debug("Failed to upload issue telemetry to Gessie (HTTP {})", response.code());
-      }
-    } catch (InterruptedException e) {
-      request.cancel(true);
-      Thread.currentThread().interrupt();
-    } catch (ExecutionException e) {
-      LOG.debug("Failed to upload issue telemetry to Gessie");
-    }
+    logGessiePayload(json);
+    return json;
+  }
+
+  CompletableFuture<HttpClient.Response> postBatchWithoutRetries(String json) {
+    return post(clientWithoutRetries, json);
   }
 
   private CompletableFuture<HttpClient.Response> post(HttpClient httpClient, String json) {
-    logGessiePayload(json);
     return httpClient.postAsync(endpoint + "/ide", HttpClient.JSON_CONTENT_TYPE, json);
   }
 

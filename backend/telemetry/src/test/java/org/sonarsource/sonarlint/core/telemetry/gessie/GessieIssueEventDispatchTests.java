@@ -19,8 +19,8 @@
  */
 package org.sonarsource.sonarlint.core.telemetry.gessie;
 
-import com.google.gson.JsonParser;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -28,7 +28,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,22 +37,18 @@ import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.http.HttpClient;
-import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.TelemetryClientConstantAttributesDto;
+import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieEvent;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.awaitility.Awaitility.await;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.contains;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.doReturn;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.GESSIE_TELEMETRY;
 import static org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange.Resolution.RAISED;
@@ -63,32 +58,32 @@ class GessieIssueEventDispatchTests {
   @RegisterExtension
   private static final SonarLintLogTester logTester = new SonarLintLogTester();
 
-  private static final String ENDPOINT = "https://gessie.test";
+  private static final String BATCH_BODY = "batch";
   private final AtomicBoolean consent = new AtomicBoolean(true);
   private final List<Thread> constructionThreads = new CopyOnWriteArrayList<>();
   private final CompletableFuture<HttpClient.Response> firstResponse = new CompletableFuture<>();
   private final CompletableFuture<PostedRequest> firstPost = new CompletableFuture<>();
   private final CompletableFuture<PostedRequest> secondPost = new CompletableFuture<>();
-  private GessieHttpClient client;
+  private final GessieHttpClient client = mock(GessieHttpClient.class);
+  private List<GessieEvent> preparedEvents;
   private GessieService service;
 
   @BeforeEach
   void setUp() {
-    var transport = mock(HttpClient.class);
     var accepted = mock(HttpClient.Response.class);
     when(accepted.isSuccessful()).thenReturn(true);
-    when(transport.postAsync(eq(ENDPOINT + "/ide"), eq(HttpClient.JSON_CONTENT_TYPE), anyString())).thenAnswer(invocation -> {
-      var request = new PostedRequest(Thread.currentThread(), invocation.getArgument(2), firstResponse.isDone());
+    when(client.prepareBatch(anyList())).thenAnswer(invocation -> {
+      preparedEvents = invocation.getArgument(0);
+      return BATCH_BODY;
+    });
+    when(client.postBatchWithoutRetries(BATCH_BODY)).thenAnswer(invocation -> {
+      var request = new PostedRequest(Thread.currentThread(), preparedEvents, firstResponse.isDone(), SonarLintLogger.get().getTargetForCopy());
       if (firstPost.complete(request)) {
         return firstResponse;
       }
       secondPost.complete(request);
       return CompletableFuture.completedFuture(accepted);
     });
-    var provider = mock(HttpClientProvider.class);
-    when(provider.getHttpClientWithXApiKey("key")).thenReturn(transport);
-    client = spy(new GessieHttpClient(provider, ENDPOINT, "key", mock(), mock()));
-
     var attributes = mock(TelemetryClientConstantAttributesDto.class);
     when(attributes.getProductKey()).thenReturn("vscode");
     when(attributes.getProductVersion()).thenAnswer(invocation -> {
@@ -130,11 +125,10 @@ class GessieIssueEventDispatchTests {
     assertThat(posted.firstAttemptFinished()).isTrue();
     assertThat(posted.thread()).isSameAs(worker);
     assertThat(constructionThreads).containsExactly(worker, worker);
-    var events = JsonParser.parseString(posted.body()).getAsJsonObject().getAsJsonArray("events");
-    assertThat(events).hasSize(1);
-    var event = events.get(0).getAsJsonObject();
-    assertThat(event.getAsJsonObject("event_payload").get("issue_key_from_ide").getAsString()).isEqualTo(nextChange.issueKeyFromIde().toString());
-    assertThat(event.getAsJsonObject("metadata").get("event_timestamp").getAsLong()).isBetween(before, after);
+    assertThat(posted.events()).singleElement().satisfies(event -> {
+      assertThat(event.eventPayload()).isEqualTo(new IssueStatusChangedPayload(nextChange.issueKeyFromIde(), null, nextChange.ruleKey(), RAISED, "version"));
+      assertThat(Long.parseLong(event.metadata().eventTimestamp())).isBetween(before, after);
+    });
   }
 
   @Test
@@ -152,32 +146,21 @@ class GessieIssueEventDispatchTests {
   }
 
   @Test
-  void should_log_each_payload_to_the_scope_captured_at_submission() throws Exception {
-    doReturn(true).when(client).isTelemetryLogEnabled();
-    var submittingOutput = mock(LogOutput.class);
+  void should_use_the_submitting_log_target_for_each_batch() throws Exception {
     var firstScope = mock(LogOutput.class);
     var secondScope = mock(LogOutput.class);
-    var currentScope = new AtomicReference<>(firstScope);
-    when(submittingOutput.snapshot()).thenAnswer(invocation -> currentScope.get());
-    SonarLintLogger.get().setTarget(submittingOutput);
+    var logger = SonarLintLogger.get();
 
-    var first = change();
-    var second = change();
-    service.issueStatusChanged(List.of(first));
-    firstPost.get(5, SECONDS);
-    currentScope.set(secondScope);
-    service.issueStatusChanged(List.of(second));
-    currentScope.set(firstScope);
+    logger.runWithTarget(firstScope, () -> service.issueStatusChanged(List.of(change())));
+    assertThat(firstPost.get(5, SECONDS).logTarget()).isSameAs(firstScope);
+    logger.runWithTarget(secondScope, () -> service.issueStatusChanged(List.of(change())));
     firstResponse.completeExceptionally(new IOException("upload failed"));
-    secondPost.get(5, SECONDS);
 
-    verify(firstScope).log(contains(first.issueKeyFromIde().toString()), eq(LogOutput.Level.INFO), isNull());
-    verify(secondScope).log(contains(second.issueKeyFromIde().toString()), eq(LogOutput.Level.INFO), isNull());
+    assertThat(secondPost.get(5, SECONDS).logTarget()).isSameAs(secondScope);
   }
 
   @Test
   void should_cancel_an_in_flight_request_and_isolate_submissions_after_shutdown() throws Exception {
-    doReturn(true).when(client).isTelemetryLogEnabled();
     SonarLintLogger.get().setTarget(null);
     service.issueStatusChanged(List.of(change()));
     firstPost.get(5, SECONDS);
@@ -185,13 +168,63 @@ class GessieIssueEventDispatchTests {
     service.shutdown();
     assertThat(firstResponse).isCancelled();
     assertThatCode(() -> service.issueStatusChanged(List.of(change()))).doesNotThrowAnyException();
+    var closedOutput = mock(LogOutput.class);
+    doThrow(new IllegalStateException("log destination closed")).when(closedOutput).log(any(), any(), any());
+    assertThatCode(() -> SonarLintLogger.get().runWithTarget(closedOutput, () -> service.issueStatusChanged(List.of(change()))))
+      .doesNotThrowAnyException();
     assertThat(secondPost).isNotDone();
+  }
+
+  @Test
+  void should_skip_post_if_shutdown_interrupts_batch_preparation() throws Exception {
+    var preparing = new CompletableFuture<Thread>();
+    var finishPreparation = new CompletableFuture<Void>();
+    when(client.prepareBatch(anyList())).thenAnswer(invocation -> {
+      preparing.complete(Thread.currentThread());
+      finishPreparation.join();
+      return BATCH_BODY;
+    });
+
+    service.issueStatusChanged(List.of(change()));
+    try {
+      var worker = preparing.get(5, SECONDS);
+      service.shutdown();
+      finishPreparation.complete(null);
+
+      assertThat(worker.join(Duration.ofSeconds(5))).isTrue();
+      assertThat(firstPost).isNotDone();
+    } finally {
+      finishPreparation.complete(null);
+    }
+  }
+
+  @Test
+  void should_cancel_a_request_registered_after_shutdown() throws Exception {
+    var starting = new CompletableFuture<Thread>();
+    var returnRequest = new CompletableFuture<Void>();
+    when(client.postBatchWithoutRetries(BATCH_BODY)).thenAnswer(invocation -> {
+      starting.complete(Thread.currentThread());
+      returnRequest.join();
+      return firstResponse;
+    });
+
+    service.issueStatusChanged(List.of(change()));
+    try {
+      var worker = starting.get(5, SECONDS);
+      service.shutdown();
+      returnRequest.complete(null);
+
+      assertThat(worker.join(Duration.ofSeconds(5))).isTrue();
+      assertThat(firstResponse).isCancelled();
+    } finally {
+      returnRequest.complete(null);
+    }
   }
 
   private static IssueStatusChange change() {
     return new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", RAISED);
   }
 
-  private record PostedRequest(Thread thread, String body, boolean firstAttemptFinished) {
+  private record PostedRequest(Thread thread, List<GessieEvent> events, boolean firstAttemptFinished, LogOutput logTarget) {
   }
 }

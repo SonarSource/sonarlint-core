@@ -26,37 +26,27 @@ import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.log.LogLevel;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.log.LogParams;
 
-class RpcClientLogOutput implements LogOutput {
+final class RpcClientLogOutput implements LogOutput {
 
   private final SonarLintRpcClient client;
-
-  private final InheritableThreadLocal<String> configScopeId = new InheritableThreadLocal<>();
+  @Nullable
+  private final String configScopeId;
 
   RpcClientLogOutput(SonarLintRpcClient client) {
+    this(client, null);
+  }
+
+  private RpcClientLogOutput(SonarLintRpcClient client, @Nullable String configScopeId) {
     this.client = client;
+    this.configScopeId = configScopeId;
+  }
+
+  RpcClientLogOutput forConfigScope(@Nullable String scopeId) {
+    return scopeId == null && configScopeId == null ? this : new RpcClientLogOutput(client, scopeId);
   }
 
   @Override
   public void log(@Nullable String msg, Level level, @Nullable String stacktrace) {
-    logToScope(configScopeId.get(), msg, level, stacktrace);
-  }
-
-  @Override
-  public LogOutput snapshot() {
-    var scopeId = configScopeId.get();
-    return new LogOutput() {
-      @Override
-      public void log(@Nullable String msg, Level level, @Nullable String stacktrace) {
-        logToScope(scopeId, msg, level, stacktrace);
-      }
-    };
-  }
-
-  private void logToScope(@Nullable String scopeId, @Nullable String msg, Level level, @Nullable String stacktrace) {
-    client.log(new LogParams(LogLevel.valueOf(level.name()), msg, scopeId, stacktrace, Instant.now()));
-  }
-
-  public void setConfigScopeId(@Nullable String configScopeId) {
-    this.configScopeId.set(configScopeId);
+    client.log(new LogParams(LogLevel.valueOf(level.name()), msg, configScopeId, stacktrace, Instant.now()));
   }
 }

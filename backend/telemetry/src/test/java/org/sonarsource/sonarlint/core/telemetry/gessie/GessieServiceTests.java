@@ -23,12 +23,14 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.ArgumentCaptor;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
+import org.sonarsource.sonarlint.core.http.HttpClient;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.ai.AiAgent;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.ai.AiAgentDetectionSource;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.ai.AiIntegrationHost;
@@ -50,6 +52,7 @@ import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSour
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -149,12 +152,15 @@ class GessieServiceTests {
     var reintroduced = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.REINTRODUCED);
     var accepted = new IssueStatusChange(UUID.randomUUID(), "another-server-issue", "java:S5678", Resolution.ACCEPTED);
     var falsePositive = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.FALSE_POSITIVE);
+    when(client.prepareBatch(anyList())).thenReturn("batch");
+    when(client.postBatchWithoutRetries("batch")).thenReturn(CompletableFuture.completedFuture(mock(HttpClient.Response.class)));
 
     service.issueStatusChanged(List.of(raised, fixed, reintroduced, accepted, falsePositive));
     service.shutdown();
 
     var captor = ArgumentCaptor.<List<GessieEvent>>captor();
-    verify(client).postEvents(captor.capture());
+    verify(client).prepareBatch(captor.capture());
+    verify(client).postBatchWithoutRetries("batch");
     verifyNoMoreInteractions(client);
     var events = captor.getValue();
     assertThat(events).extracting(GessieEvent::eventPayload).containsExactly(

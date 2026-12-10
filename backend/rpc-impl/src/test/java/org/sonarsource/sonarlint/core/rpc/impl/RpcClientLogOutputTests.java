@@ -32,14 +32,11 @@ import static org.mockito.Mockito.verify;
 
 class RpcClientLogOutputTests {
   @Test
-  void snapshot_should_keep_the_submitting_scope_after_the_rpc_context_changes() {
+  void should_create_independent_scoped_log_outputs() {
     var client = mock(SonarLintRpcClient.class);
     var output = new RpcClientLogOutput(client);
-    output.setConfigScopeId("first");
-    var first = output.snapshot();
-    output.setConfigScopeId("second");
-    var second = output.snapshot();
-    output.setConfigScopeId(null);
+    var first = output.forConfigScope("first");
+    var second = output.forConfigScope("second");
 
     first.log("first message", LogOutput.Level.INFO, null);
     second.log("second message", LogOutput.Level.INFO, null);
