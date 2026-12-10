@@ -169,9 +169,15 @@ public class HotspotsAvailabilityService {
     if (!hotspotCapabilityEnabled || connectionsWithoutHotspotApi.contains(connectionId)) {
       return Optional.of(false);
     }
-    // loads the plugins of the connection when they are not yet
-    if (rulesRepository.hasSecurityHotspotRules(connectionId)) {
-      return Optional.of(true);
+    try {
+      // loads the plugins of the connection when they are not yet
+      if (rulesRepository.hasSecurityHotspotRules(connectionId)) {
+        return Optional.of(true);
+      }
+    } catch (RuntimeException e) {
+      // the plugins can be unloaded while their rules are read; the reload publishes the statuses again, which evaluates again
+      LOG.debug("Could not read the rules of connection '" + connectionId + "', hotspots availability stays unknown", e);
+      return Optional.empty();
     }
     var plugins = pluginsRepository.getPlugins(connectionId);
     return plugins != null && !plugins.downloads().hasDownloads() ? Optional.of(false) : Optional.empty();
