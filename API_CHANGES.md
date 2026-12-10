@@ -1,3 +1,12 @@
+# 12.6
+
+## New features
+
+* Add the client notification `didChangeHotspotsAvailability` to `org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient`, with `org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.DidChangeHotspotsAvailabilityParams` and a default no-op method on `org.sonarsource.sonarlint.core.rpc.client.SonarLintRpcClientDelegate`.
+  * It tells, per configuration scope, whether Security Hotspots are still possible, so the client can hide its Hotspots UI. It is sent when the backend can tell and on each change, and clients should treat hotspots as available until then.
+  * The value is `false` for a scope that is not bound, when no analyzer loaded for the connection contributes a Security Hotspot rule, and when the server does not expose the hotspot API. It needs the `SECURITY_HOTSPOTS` backend capability and is always `false` without it.
+  * For a bound scope the plugins of its connection are loaded to tell, if they are not yet.
+
 # 12.5
 
 ## Breaking changes

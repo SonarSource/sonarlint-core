@@ -55,6 +55,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.GetBaseDirParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.GetBaseDirResponse;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.ListFilesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.ListFilesResponse;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.DidChangeHotspotsAvailabilityParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.RaiseHotspotsParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.ShowHotspotParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.http.CheckServerTrustedParams;
@@ -287,6 +288,16 @@ public interface SonarLintRpcClient {
    */
   @JsonNotification
   void didChangeAnalysisReadiness(DidChangeAnalysisReadinessParams params);
+
+  /**
+   * Called when it is determined whether Security Hotspots are still possible for a configuration scope, and each time that changes.
+   * The first notification for a scope is sent once the backend can tell (for a bound scope, after the analyzers of its connection are loaded),
+   * so clients should treat hotspots as available until they are told otherwise.
+   * It is {@code false} for a scope that is not bound, when none of the analyzers loaded for the connection contributes a Security Hotspot rule,
+   * and when the server does not expose the hotspot API. The IDE can use it to hide the Security Hotspots UI.
+   */
+  @JsonNotification
+  void didChangeHotspotsAvailability(DidChangeHotspotsAvailabilityParams params);
 
   /**
    * Called when clients should update the issues list in the UI. This can happen in several situations:
