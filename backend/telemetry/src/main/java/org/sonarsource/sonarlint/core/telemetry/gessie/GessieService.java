@@ -124,7 +124,7 @@ public class GessieService {
       return;
     }
     var events = issueEvents(changes, timestamp);
-    var request = client.postEventsWithoutRetries(events, this::maySendIssueEvents);
+    var request = client.postEvents(events, this::maySendIssueEvents);
     inFlightIssueRequest.set(request);
     try {
       // Shutdown may have started before the transport returned its future.

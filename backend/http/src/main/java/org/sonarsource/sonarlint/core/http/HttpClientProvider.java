@@ -176,13 +176,6 @@ public class HttpClientProvider {
       .build();
   }
 
-  public HttpClient getHttpClientWithXApiKey(String xApiKey) {
-    return ApacheHttpClientAdapter.builder()
-      .withInnerClient(sharedClient)
-      .withXApiKey(xApiKey)
-      .build();
-  }
-
   public HttpClient getHttpClientWithXApiKeyAndRetries(String xApiKey) {
     return ApacheHttpClientAdapter.builder()
       .withInnerClient(sharedClient)

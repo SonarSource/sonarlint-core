@@ -73,7 +73,7 @@ class GessieIssueEventDispatchTests {
   void setUp() {
     var accepted = mock(HttpClient.Response.class);
     when(accepted.isSuccessful()).thenReturn(true);
-    when(client.postEventsWithoutRetries(anyList(), any())).thenAnswer(invocation -> {
+    when(client.postEvents(anyList(), any())).thenAnswer(invocation -> {
       var request = new PostedRequest(Thread.currentThread(), invocation.getArgument(0), firstResponse.isDone(),
         SonarLintLogger.get().getTargetForCopy());
       if (firstPost.complete(request)) {
@@ -120,7 +120,7 @@ class GessieIssueEventDispatchTests {
     await().until(() -> System.currentTimeMillis() > after);
     firstResponse.completeExceptionally(new IOException("upload failed"));
     var posted = secondPost.get(5, SECONDS);
-    assertThat(posted.firstAttemptFinished()).isTrue();
+    assertThat(posted.firstRequestFinished()).isTrue();
     assertThat(posted.thread()).isSameAs(worker);
     assertThat(constructionThreads).containsExactly(worker, worker);
     assertThat(posted.events()).singleElement().satisfies(event -> {
@@ -186,7 +186,7 @@ class GessieIssueEventDispatchTests {
     var interrupted = new CompletableFuture<Void>();
     var finishPreparation = new CompletableFuture<Void>();
     var sendAllowed = new CompletableFuture<Boolean>();
-    when(client.postEventsWithoutRetries(anyList(), any())).thenAnswer(invocation -> {
+    when(client.postEvents(anyList(), any())).thenAnswer(invocation -> {
       BooleanSupplier maySend = invocation.getArgument(1);
       preparing.complete(null);
       try {
@@ -219,7 +219,7 @@ class GessieIssueEventDispatchTests {
   void should_cancel_a_request_registered_after_shutdown() throws Exception {
     var starting = new CompletableFuture<Thread>();
     var returnRequest = new CompletableFuture<Void>();
-    when(client.postEventsWithoutRetries(anyList(), any())).thenAnswer(invocation -> {
+    when(client.postEvents(anyList(), any())).thenAnswer(invocation -> {
       starting.complete(Thread.currentThread());
       returnRequest.join();
       return firstResponse;
@@ -243,6 +243,6 @@ class GessieIssueEventDispatchTests {
     return new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", RAISED);
   }
 
-  private record PostedRequest(Thread thread, List<GessieEvent> events, boolean firstAttemptFinished, LogOutput logTarget) {
+  private record PostedRequest(Thread thread, List<GessieEvent> events, boolean firstRequestFinished, LogOutput logTarget) {
   }
 }

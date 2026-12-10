@@ -45,7 +45,6 @@ public class GessieHttpClient {
 
   private final Gson gson = configureGson();
   private final HttpClient client;
-  private final HttpClient clientWithoutRetries;
   private final String endpoint;
   private final MachineIdProvider machineIdProvider;
   private final TelemetryLocalStorageManager telemetryLocalStorageManager;
@@ -56,7 +55,6 @@ public class GessieHttpClient {
     MachineIdProvider machineIdProvider,
     TelemetryLocalStorageManager telemetryLocalStorageManager) {
     this.client = httpClientProvider.getHttpClientWithXApiKeyAndRetries(gessieApiKey);
-    this.clientWithoutRetries = httpClientProvider.getHttpClientWithXApiKey(gessieApiKey);
     this.endpoint = gessieEndpoint;
     this.machineIdProvider = machineIdProvider;
     this.telemetryLocalStorageManager = telemetryLocalStorageManager;
@@ -64,10 +62,10 @@ public class GessieHttpClient {
 
   public void postEvent(GessieEvent event) {
     var json = gson.toJson(enrichEvents(List.of(event)).getFirst());
-    handleGessieResponse(post(client, json));
+    handleGessieResponse(post(json));
   }
 
-  CompletableFuture<HttpClient.Response> postEventsWithoutRetries(List<GessieEvent> events, BooleanSupplier maySend) {
+  CompletableFuture<HttpClient.Response> postEvents(List<GessieEvent> events, BooleanSupplier maySend) {
     if (events.isEmpty()) {
       throw new IllegalArgumentException("A Gessie batch must contain at least one event");
     }
@@ -75,12 +73,12 @@ public class GessieHttpClient {
     if (!maySend.getAsBoolean()) {
       return CompletableFuture.failedFuture(new CancellationException());
     }
-    return post(clientWithoutRetries, json);
+    return post(json);
   }
 
-  private CompletableFuture<HttpClient.Response> post(HttpClient httpClient, String json) {
+  private CompletableFuture<HttpClient.Response> post(String json) {
     logGessiePayload(json);
-    return httpClient.postAsync(endpoint + "/ide", HttpClient.JSON_CONTENT_TYPE, json);
+    return client.postAsync(endpoint + "/ide", HttpClient.JSON_CONTENT_TYPE, json);
   }
 
   private List<GessieEvent> enrichEvents(List<GessieEvent> events) {

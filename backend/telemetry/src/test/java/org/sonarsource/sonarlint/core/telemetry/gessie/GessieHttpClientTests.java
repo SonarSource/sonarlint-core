@@ -116,7 +116,7 @@ class GessieHttpClientTests {
       .map(issue -> new GessieEvent(issueEventMetadata(), issue))
       .toList();
 
-    tested.postEventsWithoutRetries(events, () -> true);
+    tested.postEvents(events, () -> true);
 
     var body = singlePostedEvent();
     assertThat(body.keySet()).containsExactly("events");
@@ -138,7 +138,7 @@ class GessieHttpClientTests {
     var issue = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED, "4.19.0");
     var event = new GessieEvent(issueEventMetadata(), issue);
 
-    tested.postEventsWithoutRetries(List.of(event), () -> true);
+    tested.postEvents(List.of(event), () -> true);
 
     var body = singlePostedEvent();
     assertThat(body.keySet()).containsExactly("events");
@@ -147,7 +147,7 @@ class GessieHttpClientTests {
 
   @Test
   void should_reject_an_empty_batch_without_resolving_identity() {
-    assertThatIllegalArgumentException().isThrownBy(() -> tested.postEventsWithoutRetries(List.of(), () -> true));
+    assertThatIllegalArgumentException().isThrownBy(() -> tested.postEvents(List.of(), () -> true));
 
     verifyNoInteractions(machineIdProvider, telemetryLocalStorageManager);
   }
@@ -162,19 +162,19 @@ class GessieHttpClientTests {
     var loggingClient = spy(tested);
     doReturn(true).when(loggingClient).isTelemetryLogEnabled();
 
-    assertThat(loggingClient.postEventsWithoutRetries(List.of(getPayload()), maySend::get)).isCancelled();
+    assertThat(loggingClient.postEvents(List.of(getPayload()), maySend::get)).isCancelled();
     mockGessie.verify(0, postRequestedFor(urlEqualTo(IDE_ENDPOINT)));
     assertThat(logTester.logs()).isEmpty();
   }
 
   @Test
-  void should_send_a_failed_issue_batch_only_once() throws Exception {
-    mockGessie.stubFor(post(IDE_ENDPOINT).willReturn(aResponse().withStatus(503)));
+  void should_send_an_invalid_issue_batch_only_once() throws Exception {
+    mockGessie.stubFor(post(IDE_ENDPOINT).willReturn(aResponse().withStatus(400)));
     var issue = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED, "4.19.0");
     var event = new GessieEvent(issueEventMetadata(), issue);
 
-    try (var response = tested.postEventsWithoutRetries(List.of(event), () -> true).get(15, TimeUnit.SECONDS)) {
-      assertThat(response.code()).isEqualTo(503);
+    try (var response = tested.postEvents(List.of(event), () -> true).get(15, TimeUnit.SECONDS)) {
+      assertThat(response.code()).isEqualTo(400);
     }
 
     mockGessie.verify(1, postRequestedFor(urlEqualTo(IDE_ENDPOINT))
