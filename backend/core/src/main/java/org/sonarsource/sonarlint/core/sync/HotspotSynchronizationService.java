@@ -28,6 +28,7 @@ import org.sonarsource.sonarlint.core.commons.Binding;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
+import org.sonarsource.sonarlint.core.hotspot.HotspotsAvailabilityService;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.serverapi.ServerApi;
 import org.sonarsource.sonarlint.core.serverapi.exception.NotFoundException;
@@ -42,11 +43,14 @@ public class HotspotSynchronizationService {
   private final StorageService storageService;
   private final LanguageSupportRepository languageSupportRepository;
   private final SonarQubeClientManager sonarQubeClientManager;
+  private final HotspotsAvailabilityService hotspotsAvailabilityService;
 
-  public HotspotSynchronizationService(StorageService storageService, LanguageSupportRepository languageSupportRepository, SonarQubeClientManager sonarQubeClientManager) {
+  public HotspotSynchronizationService(StorageService storageService, LanguageSupportRepository languageSupportRepository, SonarQubeClientManager sonarQubeClientManager,
+    HotspotsAvailabilityService hotspotsAvailabilityService) {
     this.storageService = storageService;
     this.languageSupportRepository = languageSupportRepository;
     this.sonarQubeClientManager = sonarQubeClientManager;
+    this.hotspotsAvailabilityService = hotspotsAvailabilityService;
   }
 
   public void syncServerHotspotsForProject(ServerApi serverApi, String connectionId, String projectKey, String branchName, SonarLintCancelMonitor cancelMonitor) {
@@ -56,14 +60,14 @@ public class HotspotSynchronizationService {
     var hotspotsUpdater = new ServerHotspotUpdater(storage, new HotspotDownloader(enabledLanguagesToSync));
     if (serverApi.hotspot().supportHotspotsPull()) {
       LOG.info("[SYNC] Synchronizing hotspots for project '{}' on branch '{}'", projectKey, branchName);
-      skipIfHotspotApiGone(projectKey, branchName, () -> hotspotsUpdater.sync(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor));
+      skipIfHotspotApiGone(connectionId, projectKey, branchName, () -> hotspotsUpdater.sync(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor));
     } else {
       LOG.debug("Incremental hotspot sync is not supported. Skipping.");
     }
   }
 
   public void fetchProjectHotspots(Binding binding, String activeBranch, SonarLintCancelMonitor cancelMonitor) {
-    skipIfHotspotApiGone(binding.sonarProjectKey(), activeBranch, () -> sonarQubeClientManager.withActiveClient(binding.connectionId(), serverApi ->
+    skipIfHotspotApiGone(binding.connectionId(), binding.sonarProjectKey(), activeBranch, () -> sonarQubeClientManager.withActiveClient(binding.connectionId(), serverApi ->
       downloadAllServerHotspots(binding.connectionId(), serverApi, binding.sonarProjectKey(), activeBranch, cancelMonitor)));
   }
 
@@ -76,21 +80,24 @@ public class HotspotSynchronizationService {
   }
 
   public void fetchFileHotspots(Binding binding, String activeBranch, Path serverFilePath, SonarLintCancelMonitor cancelMonitor) {
-    skipIfHotspotApiGone(binding.sonarProjectKey(), activeBranch, () -> sonarQubeClientManager.withActiveClient(binding.connectionId(), serverApi ->
+    skipIfHotspotApiGone(binding.connectionId(), binding.sonarProjectKey(), activeBranch, () -> sonarQubeClientManager.withActiveClient(binding.connectionId(), serverApi ->
       downloadAllServerHotspotsForFile(binding.connectionId(), serverApi, binding.sonarProjectKey(), serverFilePath, activeBranch, cancelMonitor)));
   }
 
   // the server may not expose the hotspot API (404/410): keep syncing the other findings and keep the hotspots already stored
-  private static void skipIfHotspotApiGone(String projectKey, String branchName, Runnable hotspotCall) {
+  private void skipIfHotspotApiGone(String connectionId, String projectKey, String branchName, Runnable hotspotCall) {
     try {
       hotspotCall.run();
+      hotspotsAvailabilityService.onHotspotApiFound(connectionId);
     } catch (NotFoundException e) {
       logHotspotApiGone(projectKey, branchName, e);
+      hotspotsAvailabilityService.onHotspotApiMissing(connectionId);
     } catch (UnexpectedServerResponseException e) {
       if (e.getStatusCode() != HttpURLConnection.HTTP_GONE) {
         throw e;
       }
       logHotspotApiGone(projectKey, branchName, e);
+      hotspotsAvailabilityService.onHotspotApiMissing(connectionId);
     }
   }
 

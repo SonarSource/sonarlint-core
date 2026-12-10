@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.rule.extractor.SonarLintRuleDefinition;
 import org.sonarsource.sonarlint.core.rules.RulesExtractionHelper;
@@ -67,6 +68,11 @@ public class RulesRepository {
     var connectionRules = rulesByKeyByConnectionId.get(connectionId);
     return Optional.ofNullable(connectionRules.get(ruleKey))
       .or(() -> Optional.ofNullable(connectionRules.get(ruleKeyReplacementsByConnectionId.get(connectionId).get(ruleKey))));
+  }
+
+  public synchronized boolean hasSecurityHotspotRules(String connectionId) {
+    lazyInit(connectionId);
+    return rulesByKeyByConnectionId.get(connectionId).values().stream().anyMatch(rule -> rule.getType() == RuleType.SECURITY_HOTSPOT);
   }
 
   private synchronized void lazyInit(String connectionId) {

@@ -24,6 +24,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -33,6 +34,7 @@ import org.sonarsource.sonarlint.core.SonarQubeClientManager;
 import org.sonarsource.sonarlint.core.commons.Binding;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
+import org.sonarsource.sonarlint.core.hotspot.HotspotsAvailabilityService;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.serverapi.ServerApi;
 import org.sonarsource.sonarlint.core.serverapi.exception.NotFoundException;
@@ -48,6 +50,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class HotspotSynchronizationServiceTests {
@@ -63,6 +67,7 @@ class HotspotSynchronizationServiceTests {
   private final SonarLintCancelMonitor cancelMonitor = new SonarLintCancelMonitor();
   private final ServerApi serverApi = mock(ServerApi.class);
   private final HotspotApi hotspotApi = mock(HotspotApi.class);
+  private final HotspotsAvailabilityService hotspotsAvailabilityService = mock(HotspotsAvailabilityService.class);
   private HotspotSynchronizationService underTest;
 
   @BeforeEach
@@ -78,7 +83,7 @@ class HotspotSynchronizationServiceTests {
       return null;
     }).when(sonarQubeClientManager).withActiveClient(anyString(), any());
     when(serverApi.hotspot()).thenReturn(hotspotApi);
-    underTest = new HotspotSynchronizationService(storageService, languageSupportRepository, sonarQubeClientManager);
+    underTest = new HotspotSynchronizationService(storageService, languageSupportRepository, sonarQubeClientManager, hotspotsAvailabilityService);
   }
 
   static Stream<Arguments> toleratedErrors() {
@@ -100,6 +105,15 @@ class HotspotSynchronizationServiceTests {
     failIncrementalSync(error);
 
     assertThatCode(() -> underTest.syncServerHotspotsForProject(serverApi, CONNECTION_ID, PROJECT_KEY, BRANCH, cancelMonitor)).doesNotThrowAnyException();
+    verify(hotspotsAvailabilityService).onHotspotApiMissing(CONNECTION_ID);
+  }
+
+  @Test
+  void it_should_report_the_hotspot_api_as_found_after_a_successful_hotspots_fetch() {
+    underTest.fetchProjectHotspots(BINDING, BRANCH, cancelMonitor);
+
+    verify(hotspotsAvailabilityService).onHotspotApiFound(CONNECTION_ID);
+    verify(hotspotsAvailabilityService, never()).onHotspotApiMissing(CONNECTION_ID);
   }
 
   @ParameterizedTest
@@ -108,6 +122,7 @@ class HotspotSynchronizationServiceTests {
     failProjectFetch(error);
 
     assertThatCode(() -> underTest.fetchProjectHotspots(BINDING, BRANCH, cancelMonitor)).doesNotThrowAnyException();
+    verify(hotspotsAvailabilityService).onHotspotApiMissing(CONNECTION_ID);
   }
 
   @ParameterizedTest
@@ -116,6 +131,7 @@ class HotspotSynchronizationServiceTests {
     failFileFetch(error);
 
     assertThatCode(() -> underTest.fetchFileHotspots(BINDING, BRANCH, Path.of("file/path"), cancelMonitor)).doesNotThrowAnyException();
+    verify(hotspotsAvailabilityService).onHotspotApiMissing(CONNECTION_ID);
   }
 
   @ParameterizedTest
