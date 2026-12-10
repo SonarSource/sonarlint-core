@@ -23,6 +23,7 @@ import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
@@ -747,6 +748,45 @@ class TelemetryMediumTests {
     assertThat(issuesAfter).hasSize(1);
 
     await().untilAsserted(() -> assertThat(backend.telemetryFileContent())
+      .extracting(TelemetryLocalStorage::getNewIssuesFoundCount, TelemetryLocalStorage::getIssuesFixedCount)
+      .containsExactly(2L, 1L));
+  }
+
+  @SonarLintTest
+  void it_should_count_a_disappeared_issue_as_fixed_only_once(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var filePath = createFile(baseDir, "sample.py", """
+      def empty_function1():
+        pass
+
+      def empty_function2():
+        pass
+      """);
+
+    var fileUri = filePath.toUri();
+    var configScope = "configScope";
+    var fakeClient = harness.newFakeClient()
+      .withInitialFs(configScope, baseDir, List.of(new ClientFileDto(fileUri, baseDir.relativize(filePath), configScope, false, null, filePath, null, Language.PYTHON, true)))
+      .build();
+    var backend = harness.newBackend()
+      .withConnectedEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
+      .withUnboundConfigScope(configScope)
+      .withTelemetryEnabled()
+      .start(fakeClient);
+
+    var issuesBefore = analyzeFileAndGetIssues(fileUri, fakeClient, backend, configScope);
+    assertThat(issuesBefore).hasSize(2);
+
+    var newContent = """
+      def empty_function2():
+        pass
+      """;
+    var updatedFile = new ClientFileDto(fileUri, baseDir.relativize(filePath), configScope, false, null, filePath, newContent, Language.PYTHON, true);
+    backend.getFileService().didUpdateFileSystem(new DidUpdateFileSystemParams(List.of(), List.of(updatedFile), List.of()));
+
+    assertThat(analyzeFileAndGetIssues(fileUri, fakeClient, backend, configScope)).hasSize(1);
+    assertThat(analyzeFileAndGetIssues(fileUri, fakeClient, backend, configScope)).hasSize(1);
+
+    await().during(Duration.ofMillis(500)).untilAsserted(() -> assertThat(backend.telemetryFileContent())
       .extracting(TelemetryLocalStorage::getNewIssuesFoundCount, TelemetryLocalStorage::getIssuesFixedCount)
       .containsExactly(2L, 1L));
   }
