@@ -30,6 +30,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
@@ -48,12 +49,14 @@ import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSour
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.MessagePayload;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.GESSIE_TELEMETRY;
 import static org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetadata.SonarLintDomain;
 
 public class GessieService {
 
   private static final SonarLintLogger LOG = SonarLintLogger.get();
+  private static final long ISSUE_REQUEST_TIMEOUT_SECONDS = 30;
   private static final long SHUTDOWN_PHASE_TIMEOUT_MS = 500;
 
   private final boolean isGessieFeatureEnabled;
@@ -129,20 +132,22 @@ public class GessieService {
     try {
       // Shutdown may have started before the transport returned its future.
       if (stopIssueSends) {
-        cancelInFlightIssueRequest();
-        request.thenAccept(HttpClient.Response::close);
+        abandonIssueRequest(request);
         return;
       }
-      try (var response = request.get()) {
+      try (var response = request.get(ISSUE_REQUEST_TIMEOUT_SECONDS, SECONDS)) {
         if (!response.isSuccessful()) {
           LOG.debugSafely("Failed to upload issue telemetry to Gessie (HTTP {})", response.code());
         }
       }
+    } catch (TimeoutException e) {
+      abandonIssueRequest(request);
+      LOG.debugSafely("Issue telemetry upload to Gessie timed out");
     } catch (CancellationException e) {
       // Expected when shutdown cancels the send.
     } catch (InterruptedException e) {
       try {
-        cancelInFlightIssueRequest();
+        abandonIssueRequest(request);
       } finally {
         Thread.currentThread().interrupt();
       }
@@ -151,6 +156,12 @@ public class GessieService {
     } finally {
       inFlightIssueRequest.set(null);
     }
+  }
+
+  private void abandonIssueRequest(CompletableFuture<HttpClient.Response> request) {
+    // The transport may finish before cancellation and deliver its response afterward.
+    request.thenAccept(HttpClient.Response::close);
+    cancelInFlightIssueRequest();
   }
 
   private boolean maySendIssueEvents() {

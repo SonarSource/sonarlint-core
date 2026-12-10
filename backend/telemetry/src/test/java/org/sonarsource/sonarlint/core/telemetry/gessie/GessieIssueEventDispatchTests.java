@@ -29,6 +29,8 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
@@ -52,6 +54,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.GESSIE_TELEMETRY;
 import static org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange.Resolution.RAISED;
@@ -63,7 +66,7 @@ class GessieIssueEventDispatchTests {
 
   private final AtomicBoolean consent = new AtomicBoolean(true);
   private final List<Thread> constructionThreads = new CopyOnWriteArrayList<>();
-  private final CompletableFuture<HttpClient.Response> firstResponse = new CompletableFuture<>();
+  private CompletableFuture<HttpClient.Response> firstResponse = new CompletableFuture<>();
   private final CompletableFuture<PostedRequest> firstPost = new CompletableFuture<>();
   private final CompletableFuture<PostedRequest> secondPost = new CompletableFuture<>();
   private final GessieHttpClient client = mock(GessieHttpClient.class);
@@ -170,6 +173,37 @@ class GessieIssueEventDispatchTests {
   }
 
   @Test
+  void should_cancel_a_timed_out_request_before_sending_the_next_batch() throws Exception {
+    firstResponse = new TimedOutRequest();
+
+    service.issueStatusChanged(List.of(change()));
+    service.issueStatusChanged(List.of(change()));
+
+    assertThat(secondPost.get(5, SECONDS).firstRequestFinished()).isTrue();
+    assertThat(firstResponse).isCancelled();
+    assertThat(logTester.logs()).contains("Issue telemetry upload to Gessie timed out");
+  }
+
+  @Test
+  void should_close_a_late_response_when_timeout_cancellation_loses_the_race() throws Exception {
+    firstResponse = new TimedOutRequest() {
+      @Override
+      public boolean cancel(boolean mayInterruptIfRunning) {
+        // The transport already finished, but its completion callback has not run yet.
+        return false;
+      }
+    };
+
+    service.issueStatusChanged(List.of(change()));
+    service.issueStatusChanged(List.of(change()));
+    secondPost.get(5, SECONDS);
+
+    var lateResponse = mock(HttpClient.Response.class);
+    firstResponse.complete(lateResponse);
+    verify(lateResponse).close();
+  }
+
+  @Test
   void should_isolate_submission_failure_when_log_output_is_unavailable() {
     SonarLintLogger.get().setTarget(null);
     assertThatCode(() -> service.issueStatusChanged(Collections.singletonList(null))).doesNotThrowAnyException();
@@ -241,6 +275,14 @@ class GessieIssueEventDispatchTests {
 
   private static IssueStatusChange change() {
     return new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", RAISED);
+  }
+
+  private static class TimedOutRequest extends CompletableFuture<HttpClient.Response> {
+    @Override
+    public HttpClient.Response get(long timeout, TimeUnit unit) throws TimeoutException {
+      assertThat(unit.toSeconds(timeout)).isEqualTo(30);
+      throw new TimeoutException();
+    }
   }
 
   private record PostedRequest(Thread thread, List<GessieEvent> events, boolean firstRequestFinished, LogOutput logTarget) {
