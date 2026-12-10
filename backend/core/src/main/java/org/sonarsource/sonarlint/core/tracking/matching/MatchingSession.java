@@ -167,7 +167,11 @@ public class MatchingSession {
     return newIssuesFound;
   }
 
-  public long countRemainingUnmatchedIssues() {
-    return issueMatchersByFile.values().stream().mapToLong(IssueMatcher::getUnmatchedIssuesCount).sum();
+  public List<KnownFinding> getUnmatchedActiveIssues() {
+    return issueMatchersByFile.values().stream()
+      .map(IssueMatcher::getUnmatchedIssues)
+      .flatMap(List::stream)
+      .filter(knownIssue -> knownIssue.getFixedAt() == null)
+      .toList();
   }
 }

@@ -107,8 +107,8 @@ public class IssueMatcher<LEFT, RIGHT> {
     });
   }
 
-  public int getUnmatchedIssuesCount() {
-    return rightIssues.size();
+  public List<RIGHT> getUnmatchedIssues() {
+    return List.copyOf(rightIssues);
   }
 
   private interface MatchingCriterion {

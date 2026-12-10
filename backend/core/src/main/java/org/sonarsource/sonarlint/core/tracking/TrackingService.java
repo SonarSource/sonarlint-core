@@ -199,8 +199,14 @@ public class TrackingService {
     }
     issuesToReport.forEach((clientRelativePath, trackedIssues) -> storeTrackedIssues(configurationScopeId, clientRelativePath, trackedIssues));
     hotspotsToReport.forEach((clientRelativePath, trackedHotspots) -> storeTrackedSecurityHotspots(configurationScopeId, clientRelativePath, trackedHotspots));
-    eventPublisher.publishEvent(new MatchingSessionEndedEvent(matchingSession.countNewIssues(), matchingSession.countRemainingUnmatchedIssues()));
+    var fixedIssuesCount = markUnmatchedIssuesAsFixed(matchingSession);
+    eventPublisher.publishEvent(new MatchingSessionEndedEvent(matchingSession.countNewIssues(), fixedIssuesCount));
     return new MatchingResult(issuesToReport, hotspotsToReport);
+  }
+
+  private int markUnmatchedIssuesAsFixed(MatchingSession matchingSession) {
+    var unmatchedIssueIds = matchingSession.getUnmatchedActiveIssues().stream().map(KnownFinding::getId).toList();
+    return knownFindingsRepository.markAsFixed(unmatchedIssueIds, Instant.now());
   }
 
   private void storeTrackedIssues(String configurationScopeId, Path clientRelativePath, Collection<TrackedIssue> newKnownIssues) {

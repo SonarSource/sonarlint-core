@@ -58,11 +58,11 @@ public class KnownFindingsRepository {
     return getKnownFindingsForFile(configurationScopeId, filePath, KnownFindingType.ISSUE);
   }
 
-  public void markAsFixed(Collection<UUID> ids, Instant fixedAt) {
+  public int markAsFixed(Collection<UUID> ids, Instant fixedAt) {
     if (ids.isEmpty()) {
-      return;
+      return 0;
     }
-    database.dsl()
+    return database.dsl()
       .update(KNOWN_FINDINGS)
       .set(KNOWN_FINDINGS.FIXED_AT, fixedAt)
       .where(KNOWN_FINDINGS.ID.in(ids).and(KNOWN_FINDINGS.FIXED_AT.isNull()))
