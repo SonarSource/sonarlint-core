@@ -20,9 +20,10 @@
 package org.sonarsource.sonarlint.core.serverconnection.issues;
 
 import java.nio.file.Path;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
+import java.util.UUID;
 import org.jooq.Configuration;
 import org.jooq.Record;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
@@ -57,6 +58,28 @@ public class KnownFindingsRepository {
     return getKnownFindingsForFile(configurationScopeId, filePath, KnownFindingType.ISSUE);
   }
 
+  public void markAsFixed(Collection<UUID> ids, Instant fixedAt) {
+    if (ids.isEmpty()) {
+      return;
+    }
+    database.dsl()
+      .update(KNOWN_FINDINGS)
+      .set(KNOWN_FINDINGS.FIXED_AT, fixedAt)
+      .where(KNOWN_FINDINGS.ID.in(ids).and(KNOWN_FINDINGS.FIXED_AT.isNull()))
+      .execute();
+  }
+
+  public void markRaisedEventSent(Collection<UUID> ids) {
+    if (ids.isEmpty()) {
+      return;
+    }
+    database.dsl()
+      .update(KNOWN_FINDINGS)
+      .set(KNOWN_FINDINGS.RAISED_EVENT_SENT, true)
+      .where(KNOWN_FINDINGS.ID.in(ids))
+      .execute();
+  }
+
   private void storeKnownFindings(String configurationScopeId, Path clientRelativePath, List<KnownFinding> newKnownFindings, KnownFindingType type) {
     database.dsl().transaction((Configuration trx) -> newKnownFindings.forEach(finding -> {
       var textRangeWithHash = finding.getTextRangeWithHash();
@@ -69,7 +92,7 @@ public class KnownFindingsRepository {
       var lineWithHash = finding.getLineWithHash();
       var line = lineWithHash == null ? null : lineWithHash.getNumber();
       var lineHash = lineWithHash == null ? null : lineWithHash.getHash();
-      var introDate = LocalDateTime.ofInstant(finding.getIntroductionDate(), ZoneOffset.UTC);
+      var introDate = finding.getIntroductionDate();
       trx.dsl().mergeInto(KNOWN_FINDINGS)
         .using(trx.dsl().selectOne())
         .on(KNOWN_FINDINGS.ID.eq(finding.getId()))
@@ -88,14 +111,18 @@ public class KnownFindingsRepository {
         .set(KNOWN_FINDINGS.TEXT_RANGE_HASH, textRangeHash)
         .set(KNOWN_FINDINGS.LINE, line)
         .set(KNOWN_FINDINGS.LINE_HASH, lineHash)
+        .setNull(KNOWN_FINDINGS.FIXED_AT)
+        .set(KNOWN_FINDINGS.LAST_SEEN_BLOB_ID, finding.getLastSeenBlobId())
         .whenNotMatchedThenInsert(KNOWN_FINDINGS.ID, KNOWN_FINDINGS.CONFIGURATION_SCOPE_ID, KNOWN_FINDINGS.IDE_RELATIVE_FILE_PATH, KNOWN_FINDINGS.SERVER_KEY,
           KNOWN_FINDINGS.RULE_KEY, KNOWN_FINDINGS.MESSAGE, KNOWN_FINDINGS.INTRODUCTION_DATE, KNOWN_FINDINGS.FINDING_TYPE,
           KNOWN_FINDINGS.START_LINE, KNOWN_FINDINGS.START_LINE_OFFSET, KNOWN_FINDINGS.END_LINE, KNOWN_FINDINGS.END_LINE_OFFSET, KNOWN_FINDINGS.TEXT_RANGE_HASH,
-          KNOWN_FINDINGS.LINE, KNOWN_FINDINGS.LINE_HASH)
+          KNOWN_FINDINGS.LINE, KNOWN_FINDINGS.LINE_HASH,
+          KNOWN_FINDINGS.LAST_SEEN_BLOB_ID)
         .values(finding.getId(), configurationScopeId, clientRelativePath.toString(), finding.getServerKey(), finding.getRuleKey(),
           finding.getMessage(), introDate, type.name(),
           startLine, startLineOffset, endLine, endLineOffset, textRangeHash,
-          line, lineHash)
+          line, lineHash,
+          finding.getLastSeenBlobId())
         .execute();
     }));
   }
@@ -114,16 +141,18 @@ public class KnownFindingsRepository {
 
   private static KnownFinding recordToKnownFinding(Record rec) {
     var id = rec.get(KNOWN_FINDINGS.ID);
-    var introductionDate = rec.get(KNOWN_FINDINGS.INTRODUCTION_DATE).toInstant(ZoneOffset.UTC);
     var textRangeWithHash = getTextRangeWithHash(rec);
     var lineWithHash = getLineWithHash(rec);
-    return new KnownFinding(
+    return KnownFinding.fromStorage(
       id,
       rec.get(KNOWN_FINDINGS.SERVER_KEY),
       textRangeWithHash, lineWithHash,
       rec.get(KNOWN_FINDINGS.RULE_KEY),
       rec.get(KNOWN_FINDINGS.MESSAGE),
-      introductionDate);
+      rec.get(KNOWN_FINDINGS.INTRODUCTION_DATE),
+      rec.get(KNOWN_FINDINGS.FIXED_AT),
+      rec.get(KNOWN_FINDINGS.LAST_SEEN_BLOB_ID),
+      rec.get(KNOWN_FINDINGS.RAISED_EVENT_SENT));
   }
 
   private static LineWithHash getLineWithHash(Record rec) {

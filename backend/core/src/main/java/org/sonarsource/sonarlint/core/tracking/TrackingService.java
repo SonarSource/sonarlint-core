@@ -205,15 +205,18 @@ public class TrackingService {
 
   private void storeTrackedIssues(String configurationScopeId, Path clientRelativePath, Collection<TrackedIssue> newKnownIssues) {
     knownFindingsRepository.storeKnownIssues(configurationScopeId, clientRelativePath,
-      newKnownIssues.stream().map(i -> new KnownFinding(i.getId(), i.getServerKey(), i.getTextRangeWithHash(), i.getLineWithHash(), i.getRuleKey(), i.getMessage(),
-        i.getIntroductionDate())).toList());
+      newKnownIssues.stream().map(TrackingService::toKnownFinding).toList());
   }
 
   private void storeTrackedSecurityHotspots(String configurationScopeId, Path clientRelativePath,
     Collection<TrackedIssue> newKnownSecurityHotspots) {
     knownFindingsRepository.storeKnownSecurityHotspots(configurationScopeId, clientRelativePath,
-      newKnownSecurityHotspots.stream().map(i -> new KnownFinding(i.getId(), i.getServerKey(), i.getTextRangeWithHash(), i.getLineWithHash(), i.getRuleKey(), i.getMessage(),
-        i.getIntroductionDate())).toList());
+      newKnownSecurityHotspots.stream().map(TrackingService::toKnownFinding).toList());
+  }
+
+  private static KnownFinding toKnownFinding(TrackedIssue issue) {
+    return KnownFinding.forStorage(issue.getId(), issue.getServerKey(), issue.getTextRangeWithHash(), issue.getLineWithHash(), issue.getRuleKey(), issue.getMessage(),
+      issue.getIntroductionDate(), null);
   }
 
   private List<TrackedIssue> matchWithServerIssues(Path serverRelativePath, List<ServerIssue<?>> serverIssues,
