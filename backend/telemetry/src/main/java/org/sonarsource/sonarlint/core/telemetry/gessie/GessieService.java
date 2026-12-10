@@ -108,7 +108,7 @@ public class GessieService {
   }
 
   public void issueStatusChanged(List<IssueStatusChange> changes) {
-    if (changes.isEmpty()) {
+    if (changes.isEmpty() || issueEventExecutor.isShutdown()) {
       return;
     }
     sendIfEnabled(() -> {
@@ -124,9 +124,6 @@ public class GessieService {
       return;
     }
     var events = issueEvents(changes, timestamp);
-    if (!maySendIssueEvents()) {
-      return;
-    }
     var request = client.postEventsWithoutRetries(events, this::maySendIssueEvents);
     inFlightIssueRequest.set(request);
     try {

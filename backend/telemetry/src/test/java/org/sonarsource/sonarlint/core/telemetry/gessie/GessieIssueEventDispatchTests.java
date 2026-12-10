@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core.telemetry.gessie;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -163,14 +164,20 @@ class GessieIssueEventDispatchTests {
 
     service.shutdown();
     assertThat(firstResponse).isCancelled();
-    assertThat(logTester.logs()).doesNotContain("Failed to submit Gessie telemetry event", "Failed to upload issue telemetry to Gessie");
-    SonarLintLogger.get().setTarget(null);
     assertThatCode(() -> service.issueStatusChanged(List.of(change()))).doesNotThrowAnyException();
+    assertThat(logTester.logs()).doesNotContain("Failed to submit Gessie telemetry event", "Failed to upload issue telemetry to Gessie");
+    assertThat(secondPost).isNotDone();
+  }
+
+  @Test
+  void should_isolate_submission_failure_when_log_output_is_unavailable() {
+    SonarLintLogger.get().setTarget(null);
+    assertThatCode(() -> service.issueStatusChanged(Collections.singletonList(null))).doesNotThrowAnyException();
     var closedOutput = mock(LogOutput.class);
     doThrow(new IllegalStateException("log destination closed")).when(closedOutput).log(any(), any(), any());
-    assertThatCode(() -> SonarLintLogger.get().runWithTarget(closedOutput, () -> service.issueStatusChanged(List.of(change()))))
+    assertThatCode(() -> SonarLintLogger.get().runWithTarget(closedOutput, () -> service.issueStatusChanged(Collections.singletonList(null))))
       .doesNotThrowAnyException();
-    assertThat(secondPost).isNotDone();
+    assertThat(firstPost).isNotDone();
   }
 
   @Test

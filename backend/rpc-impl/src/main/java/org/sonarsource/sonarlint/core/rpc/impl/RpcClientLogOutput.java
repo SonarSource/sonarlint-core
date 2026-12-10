@@ -20,6 +20,7 @@
 package org.sonarsource.sonarlint.core.rpc.impl;
 
 import java.time.Instant;
+import java.util.Objects;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
@@ -42,7 +43,7 @@ final class RpcClientLogOutput implements LogOutput {
   }
 
   RpcClientLogOutput forConfigScope(@Nullable String scopeId) {
-    return scopeId == null && configScopeId == null ? this : new RpcClientLogOutput(client, scopeId);
+    return Objects.equals(scopeId, configScopeId) ? this : new RpcClientLogOutput(client, scopeId);
   }
 
   @Override

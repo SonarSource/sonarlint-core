@@ -64,7 +64,6 @@ public class GessieHttpClient {
 
   public void postEvent(GessieEvent event) {
     var json = gson.toJson(enrichEvents(List.of(event)).getFirst());
-    logGessiePayload(json);
     handleGessieResponse(post(client, json));
   }
 
@@ -76,11 +75,11 @@ public class GessieHttpClient {
     if (!maySend.getAsBoolean()) {
       return CompletableFuture.failedFuture(new CancellationException());
     }
-    logGessiePayload(json);
     return post(clientWithoutRetries, json);
   }
 
   private CompletableFuture<HttpClient.Response> post(HttpClient httpClient, String json) {
+    logGessiePayload(json);
     return httpClient.postAsync(endpoint + "/ide", HttpClient.JSON_CONTENT_TYPE, json);
   }
 
