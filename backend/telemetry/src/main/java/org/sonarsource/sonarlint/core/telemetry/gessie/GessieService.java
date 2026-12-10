@@ -35,6 +35,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.telemetry.AiIntegratio
 import org.sonarsource.sonarlint.core.telemetry.common.TelemetryUserSetting;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieEvent;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetadata;
+import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetadata.GessieSource;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.BindingSourceObservedPayload;
 import org.sonarsource.sonarlint.core.telemetry.gessie.event.payload.MessagePayload;
 
@@ -93,22 +94,51 @@ public class GessieService {
     payloads.forEach(payload -> emit("Analytics.Editor.IdeBindingSourceObserved", payload));
   }
 
+  public void issueStatusChanged(List<IssueStatusChange> changes) {
+    if (changes.isEmpty()) {
+      return;
+    }
+    sendIfEnabled(() -> {
+      var productVersion = telemetryConstantAttributes.getProductVersion();
+      var source = eventSource();
+      var timestamp = currentTimestamp();
+      var events = changes.stream()
+        .map(change -> {
+          var payload = new IssueStatusChangedPayload(change.issueKeyFromIde(), change.issueKeyFromServer(),
+            change.ruleKey(), change.resolution(), productVersion);
+          return newEvent("Analytics.Editor.IdeIssueStatusChanged", payload, source, timestamp);
+        })
+        .toList();
+      client.postEvents(events);
+    });
+  }
+
   public boolean isEnabled() {
     return isGessieFeatureEnabled && userSetting.isTelemetryEnabledByUser();
   }
 
   private void emit(String eventType, Object payload) {
+    sendIfEnabled(() -> client.postEvent(newEvent(eventType, payload, eventSource(), currentTimestamp())));
+  }
+
+  private GessieSource eventSource() {
+    return new GessieSource(SonarLintDomain.fromProductKey(telemetryConstantAttributes.getProductKey()));
+  }
+
+  private static String currentTimestamp() {
+    return Long.toString(Instant.now().toEpochMilli());
+  }
+
+  private static GessieEvent newEvent(String eventType, Object payload, GessieSource source, String timestamp) {
+    return new GessieEvent(new GessieMetadata(UUID.randomUUID(), source, eventType, timestamp, "1"), payload);
+  }
+
+  private void sendIfEnabled(Runnable send) {
     if (!isEnabled()) {
       return;
     }
     try {
-      client.postEvent(new GessieEvent(
-        new GessieMetadata(UUID.randomUUID(),
-          new GessieMetadata.GessieSource(SonarLintDomain.fromProductKey(telemetryConstantAttributes.getProductKey())),
-          eventType,
-          Long.toString(Instant.now().toEpochMilli()),
-          "1"),
-        payload));
+      send.run();
     } catch (RuntimeException e) {
       // Do not log input or exception details, which may contain sensitive client data.
       LOG.debug("Failed to submit Gessie telemetry event");
