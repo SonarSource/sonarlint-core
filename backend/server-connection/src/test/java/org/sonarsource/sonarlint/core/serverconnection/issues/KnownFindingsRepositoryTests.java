@@ -189,6 +189,24 @@ class KnownFindingsRepositoryTests {
   }
 
   @Test
+  void should_return_the_number_of_findings_that_changed_when_marking_as_fixed() {
+    var path = Path.of("path");
+    var activeId = UUID.randomUUID();
+    var alreadyFixedId = UUID.randomUUID();
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(activeId), newFinding(alreadyFixedId)));
+    repo.markAsFixed(List.of(alreadyFixedId), FIXED_AT);
+
+    var updatedCount = repo.markAsFixed(List.of(activeId, alreadyFixedId, UUID.randomUUID()), FIXED_AT.plusSeconds(3600));
+
+    assertThat(updatedCount).isEqualTo(1);
+  }
+
+  @Test
+  void should_return_zero_when_marking_an_empty_list_as_fixed() {
+    assertThat(repo.markAsFixed(List.of(), FIXED_AT)).isZero();
+  }
+
+  @Test
   void should_not_change_anything_when_marking_an_empty_list_as_fixed() {
     var path = Path.of("path");
     var id = UUID.randomUUID();

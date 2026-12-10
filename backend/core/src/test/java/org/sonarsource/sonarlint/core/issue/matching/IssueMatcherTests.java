@@ -105,6 +105,26 @@ class IssueMatcherTests {
   }
 
   @Test
+  void should_return_all_issues_as_unmatched_when_nothing_was_matched() {
+    var first = new FakeIssueType().setRuleKey("ruleA");
+    var second = new FakeIssueType().setRuleKey("ruleB");
+    underTest = new IssueMatcher<>(new FakeIssueMatchingAttributeMapper(), List.of(first, second));
+
+    assertThat(underTest.getUnmatchedIssues()).containsExactlyInAnyOrder(first, second);
+  }
+
+  @Test
+  void should_not_return_matched_issues_as_unmatched() {
+    var matched = new FakeIssueType().setRuleKey("ruleA").setLine(7).setLineHash("hash");
+    var unmatched = new FakeIssueType().setRuleKey("ruleB").setLine(9).setLineHash("other hash");
+    underTest = new IssueMatcher<>(new FakeIssueMatchingAttributeMapper(), List.of(matched, unmatched));
+
+    underTest.matchWith(new FakeIssueMatchingAttributeMapper(), List.of(new FakeIssueType().setRuleKey("ruleA").setLine(7).setLineHash("hash")));
+
+    assertThat(underTest.getUnmatchedIssues()).containsExactly(unmatched);
+  }
+
+  @Test
   void should_not_match_issues_with_different_rule_key() {
     var issueForRuleA = new FakeIssueType().setRuleKey("ruleA");
     var issueForRuleB = new FakeIssueType().setRuleKey("ruleB");
