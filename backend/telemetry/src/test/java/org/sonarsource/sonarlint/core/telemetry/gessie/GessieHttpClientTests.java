@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,7 +56,9 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMoc
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -113,7 +116,7 @@ class GessieHttpClientTests {
       .map(issue -> new GessieEvent(issueEventMetadata(), issue))
       .toList();
 
-    tested.postBatchWithoutRetries(tested.prepareBatch(events));
+    tested.postEventsWithoutRetries(events, () -> true);
 
     var body = singlePostedEvent();
     assertThat(body.keySet()).containsExactly("events");
@@ -135,7 +138,7 @@ class GessieHttpClientTests {
     var issue = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED, "4.19.0");
     var event = new GessieEvent(issueEventMetadata(), issue);
 
-    tested.postBatchWithoutRetries(tested.prepareBatch(List.of(event)));
+    tested.postEventsWithoutRetries(List.of(event), () -> true);
 
     var body = singlePostedEvent();
     assertThat(body.keySet()).containsExactly("events");
@@ -144,9 +147,24 @@ class GessieHttpClientTests {
 
   @Test
   void should_reject_an_empty_batch_without_resolving_identity() {
-    assertThatIllegalArgumentException().isThrownBy(() -> tested.prepareBatch(List.of()));
+    assertThatIllegalArgumentException().isThrownBy(() -> tested.postEventsWithoutRetries(List.of(), () -> true));
 
     verifyNoInteractions(machineIdProvider, telemetryLocalStorageManager);
+  }
+
+  @Test
+  void should_skip_post_and_payload_log_if_cancelled_during_preparation() {
+    var maySend = new AtomicBoolean(true);
+    when(telemetryLocalStorageManager.ideInstallationId()).thenAnswer(invocation -> {
+      maySend.set(false);
+      return INSTALLATION_ID;
+    });
+    var loggingClient = spy(tested);
+    doReturn(true).when(loggingClient).isTelemetryLogEnabled();
+
+    assertThat(loggingClient.postEventsWithoutRetries(List.of(getPayload()), maySend::get)).isCancelled();
+    mockGessie.verify(0, postRequestedFor(urlEqualTo(IDE_ENDPOINT)));
+    assertThat(logTester.logs()).isEmpty();
   }
 
   @Test
@@ -155,7 +173,7 @@ class GessieHttpClientTests {
     var issue = new IssueStatusChangedPayload(UUID.randomUUID(), null, "java:S1234", Resolution.RAISED, "4.19.0");
     var event = new GessieEvent(issueEventMetadata(), issue);
 
-    try (var response = tested.postBatchWithoutRetries(tested.prepareBatch(List.of(event))).get(15, TimeUnit.SECONDS)) {
+    try (var response = tested.postEventsWithoutRetries(List.of(event), () -> true).get(15, TimeUnit.SECONDS)) {
       assertThat(response.code()).isEqualTo(503);
     }
 

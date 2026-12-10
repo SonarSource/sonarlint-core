@@ -26,7 +26,9 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.http.HttpClient;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
@@ -66,16 +68,15 @@ public class GessieHttpClient {
     handleGessieResponse(post(client, json));
   }
 
-  String prepareBatch(List<GessieEvent> events) {
+  CompletableFuture<HttpClient.Response> postEventsWithoutRetries(List<GessieEvent> events, BooleanSupplier maySend) {
     if (events.isEmpty()) {
       throw new IllegalArgumentException("A Gessie batch must contain at least one event");
     }
     var json = gson.toJson(new GessieEventBatch(enrichEvents(events)));
+    if (!maySend.getAsBoolean()) {
+      return CompletableFuture.failedFuture(new CancellationException());
+    }
     logGessiePayload(json);
-    return json;
-  }
-
-  CompletableFuture<HttpClient.Response> postBatchWithoutRetries(String json) {
     return post(clientWithoutRetries, json);
   }
 

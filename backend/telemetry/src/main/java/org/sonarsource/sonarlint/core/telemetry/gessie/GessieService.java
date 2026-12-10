@@ -26,6 +26,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -53,6 +54,7 @@ import static org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieMetada
 public class GessieService {
 
   private static final SonarLintLogger LOG = SonarLintLogger.get();
+  private static final long SHUTDOWN_PHASE_TIMEOUT_MS = 500;
 
   private final boolean isGessieFeatureEnabled;
   private final TelemetryClientConstantAttributesDto telemetryConstantAttributes;
@@ -118,25 +120,29 @@ public class GessieService {
   }
 
   private void sendIssueEvents(List<IssueStatusChange> changes, String timestamp) {
-    if (stopIssueSends) {
+    if (!maySendIssueEvents()) {
       return;
     }
-    var body = client.prepareBatch(issueEvents(changes, timestamp));
-    if (stopIssueSends || Thread.currentThread().isInterrupted()) {
+    var events = issueEvents(changes, timestamp);
+    if (!maySendIssueEvents()) {
       return;
     }
-    var request = client.postBatchWithoutRetries(body);
+    var request = client.postEventsWithoutRetries(events, this::maySendIssueEvents);
     inFlightIssueRequest.set(request);
     try {
       // Shutdown may have started before the transport returned its future.
       if (stopIssueSends) {
         cancelInFlightIssueRequest();
+        request.thenAccept(HttpClient.Response::close);
+        return;
       }
       try (var response = request.get()) {
         if (!response.isSuccessful()) {
           LOG.debugSafely("Failed to upload issue telemetry to Gessie (HTTP {})", response.code());
         }
       }
+    } catch (CancellationException e) {
+      // Expected when shutdown cancels the send.
     } catch (InterruptedException e) {
       try {
         cancelInFlightIssueRequest();
@@ -148,6 +154,10 @@ public class GessieService {
     } finally {
       inFlightIssueRequest.set(null);
     }
+  }
+
+  private boolean maySendIssueEvents() {
+    return !stopIssueSends && !Thread.currentThread().isInterrupted();
   }
 
   private List<GessieEvent> issueEvents(List<IssueStatusChange> changes, String timestamp) {
@@ -166,12 +176,20 @@ public class GessieService {
   public void shutdown() {
     issueEventExecutor.shutdown();
     try {
-      if (issueEventExecutor.awaitTermination(500, MILLISECONDS)) {
-        return;
+      if (!issueEventExecutor.awaitTermination(SHUTDOWN_PHASE_TIMEOUT_MS, MILLISECONDS)) {
+        stopIssueWorker();
+        issueEventExecutor.awaitTermination(SHUTDOWN_PHASE_TIMEOUT_MS, MILLISECONDS);
       }
     } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
+      try {
+        stopIssueWorker();
+      } finally {
+        Thread.currentThread().interrupt();
+      }
     }
+  }
+
+  private void stopIssueWorker() {
     stopIssueSends = true;
     try {
       cancelInFlightIssueRequest();

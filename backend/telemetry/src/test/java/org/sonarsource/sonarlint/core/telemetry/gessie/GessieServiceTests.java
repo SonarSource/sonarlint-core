@@ -152,15 +152,13 @@ class GessieServiceTests {
     var reintroduced = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.REINTRODUCED);
     var accepted = new IssueStatusChange(UUID.randomUUID(), "another-server-issue", "java:S5678", Resolution.ACCEPTED);
     var falsePositive = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.FALSE_POSITIVE);
-    when(client.prepareBatch(anyList())).thenReturn("batch");
-    when(client.postBatchWithoutRetries("batch")).thenReturn(CompletableFuture.completedFuture(mock(HttpClient.Response.class)));
+    when(client.postEventsWithoutRetries(anyList(), any())).thenReturn(CompletableFuture.completedFuture(mock(HttpClient.Response.class)));
 
     service.issueStatusChanged(List.of(raised, fixed, reintroduced, accepted, falsePositive));
     service.shutdown();
 
     var captor = ArgumentCaptor.<List<GessieEvent>>captor();
-    verify(client).prepareBatch(captor.capture());
-    verify(client).postBatchWithoutRetries("batch");
+    verify(client).postEventsWithoutRetries(captor.capture(), any());
     verifyNoMoreInteractions(client);
     var events = captor.getValue();
     assertThat(events).extracting(GessieEvent::eventPayload).containsExactly(

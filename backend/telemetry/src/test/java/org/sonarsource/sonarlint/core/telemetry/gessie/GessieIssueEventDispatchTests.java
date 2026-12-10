@@ -25,9 +25,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -58,26 +60,21 @@ class GessieIssueEventDispatchTests {
   @RegisterExtension
   private static final SonarLintLogTester logTester = new SonarLintLogTester();
 
-  private static final String BATCH_BODY = "batch";
   private final AtomicBoolean consent = new AtomicBoolean(true);
   private final List<Thread> constructionThreads = new CopyOnWriteArrayList<>();
   private final CompletableFuture<HttpClient.Response> firstResponse = new CompletableFuture<>();
   private final CompletableFuture<PostedRequest> firstPost = new CompletableFuture<>();
   private final CompletableFuture<PostedRequest> secondPost = new CompletableFuture<>();
   private final GessieHttpClient client = mock(GessieHttpClient.class);
-  private List<GessieEvent> preparedEvents;
   private GessieService service;
 
   @BeforeEach
   void setUp() {
     var accepted = mock(HttpClient.Response.class);
     when(accepted.isSuccessful()).thenReturn(true);
-    when(client.prepareBatch(anyList())).thenAnswer(invocation -> {
-      preparedEvents = invocation.getArgument(0);
-      return BATCH_BODY;
-    });
-    when(client.postBatchWithoutRetries(BATCH_BODY)).thenAnswer(invocation -> {
-      var request = new PostedRequest(Thread.currentThread(), preparedEvents, firstResponse.isDone(), SonarLintLogger.get().getTargetForCopy());
+    when(client.postEventsWithoutRetries(anyList(), any())).thenAnswer(invocation -> {
+      var request = new PostedRequest(Thread.currentThread(), invocation.getArgument(0), firstResponse.isDone(),
+        SonarLintLogger.get().getTargetForCopy());
       if (firstPost.complete(request)) {
         return firstResponse;
       }
@@ -161,12 +158,13 @@ class GessieIssueEventDispatchTests {
 
   @Test
   void should_cancel_an_in_flight_request_and_isolate_submissions_after_shutdown() throws Exception {
-    SonarLintLogger.get().setTarget(null);
     service.issueStatusChanged(List.of(change()));
     firstPost.get(5, SECONDS);
 
     service.shutdown();
     assertThat(firstResponse).isCancelled();
+    assertThat(logTester.logs()).doesNotContain("Failed to submit Gessie telemetry event", "Failed to upload issue telemetry to Gessie");
+    SonarLintLogger.get().setTarget(null);
     assertThatCode(() -> service.issueStatusChanged(List.of(change()))).doesNotThrowAnyException();
     var closedOutput = mock(LogOutput.class);
     doThrow(new IllegalStateException("log destination closed")).when(closedOutput).log(any(), any(), any());
@@ -176,33 +174,45 @@ class GessieIssueEventDispatchTests {
   }
 
   @Test
-  void should_skip_post_if_shutdown_interrupts_batch_preparation() throws Exception {
-    var preparing = new CompletableFuture<Thread>();
+  void should_wait_for_a_worker_interrupted_during_batch_preparation() throws Exception {
+    var preparing = new CompletableFuture<Void>();
+    var interrupted = new CompletableFuture<Void>();
     var finishPreparation = new CompletableFuture<Void>();
-    when(client.prepareBatch(anyList())).thenAnswer(invocation -> {
-      preparing.complete(Thread.currentThread());
-      finishPreparation.join();
-      return BATCH_BODY;
+    var sendAllowed = new CompletableFuture<Boolean>();
+    when(client.postEventsWithoutRetries(anyList(), any())).thenAnswer(invocation -> {
+      BooleanSupplier maySend = invocation.getArgument(1);
+      preparing.complete(null);
+      try {
+        finishPreparation.get();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        interrupted.complete(null);
+        finishPreparation.join();
+      }
+      sendAllowed.complete(maySend.getAsBoolean());
+      return CompletableFuture.failedFuture(new CancellationException());
     });
 
     service.issueStatusChanged(List.of(change()));
+    preparing.get(5, SECONDS);
+    var shutdown = CompletableFuture.runAsync(service::shutdown);
     try {
-      var worker = preparing.get(5, SECONDS);
-      service.shutdown();
-      finishPreparation.complete(null);
-
-      assertThat(worker.join(Duration.ofSeconds(5))).isTrue();
-      assertThat(firstPost).isNotDone();
+      interrupted.get(5, SECONDS);
+      await().pollInterval(Duration.ofMillis(10)).during(Duration.ofMillis(50)).atMost(Duration.ofMillis(250))
+        .untilAsserted(() -> assertThat(shutdown).isNotDone());
     } finally {
       finishPreparation.complete(null);
     }
+    shutdown.get(5, SECONDS);
+    assertThat(sendAllowed.resultNow()).isFalse();
+    assertThat(logTester.logs()).doesNotContain("Failed to submit Gessie telemetry event");
   }
 
   @Test
   void should_cancel_a_request_registered_after_shutdown() throws Exception {
     var starting = new CompletableFuture<Thread>();
     var returnRequest = new CompletableFuture<Void>();
-    when(client.postBatchWithoutRetries(BATCH_BODY)).thenAnswer(invocation -> {
+    when(client.postEventsWithoutRetries(anyList(), any())).thenAnswer(invocation -> {
       starting.complete(Thread.currentThread());
       returnRequest.join();
       return firstResponse;
@@ -216,6 +226,7 @@ class GessieIssueEventDispatchTests {
 
       assertThat(worker.join(Duration.ofSeconds(5))).isTrue();
       assertThat(firstResponse).isCancelled();
+      assertThat(logTester.logs()).doesNotContain("Failed to submit Gessie telemetry event");
     } finally {
       returnRequest.complete(null);
     }
