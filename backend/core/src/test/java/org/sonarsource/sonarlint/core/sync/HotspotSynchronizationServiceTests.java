@@ -109,6 +109,16 @@ class HotspotSynchronizationServiceTests {
   }
 
   @Test
+  void it_should_not_report_the_hotspot_api_as_found_when_the_client_of_the_connection_is_not_active() {
+    var inactiveClientManager = mock(SonarQubeClientManager.class);
+    var service = new HotspotSynchronizationService(mock(StorageService.class), mock(LanguageSupportRepository.class), inactiveClientManager, hotspotsAvailabilityService);
+
+    service.fetchProjectHotspots(BINDING, BRANCH, cancelMonitor);
+
+    verify(hotspotsAvailabilityService, never()).onHotspotApiFound(CONNECTION_ID);
+  }
+
+  @Test
   void it_should_report_the_hotspot_api_as_found_after_a_successful_hotspots_fetch() {
     underTest.fetchProjectHotspots(BINDING, BRANCH, cancelMonitor);
 

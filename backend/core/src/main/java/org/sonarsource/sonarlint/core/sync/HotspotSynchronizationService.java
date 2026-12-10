@@ -60,7 +60,10 @@ public class HotspotSynchronizationService {
     var hotspotsUpdater = new ServerHotspotUpdater(storage, new HotspotDownloader(enabledLanguagesToSync));
     if (serverApi.hotspot().supportHotspotsPull()) {
       LOG.info("[SYNC] Synchronizing hotspots for project '{}' on branch '{}'", projectKey, branchName);
-      skipIfHotspotApiGone(connectionId, projectKey, branchName, () -> hotspotsUpdater.sync(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor));
+      skipIfHotspotApiGone(connectionId, projectKey, branchName, () -> {
+        hotspotsUpdater.sync(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor);
+        hotspotsAvailabilityService.onHotspotApiFound(connectionId);
+      });
     } else {
       LOG.debug("Incremental hotspot sync is not supported. Skipping.");
     }
@@ -77,6 +80,7 @@ public class HotspotSynchronizationService {
       .collect(Collectors.toCollection(LinkedHashSet::new));
     var hotspotsUpdater = new ServerHotspotUpdater(storage, new HotspotDownloader(enabledLanguagesToSync));
     hotspotsUpdater.updateAll(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor);
+    hotspotsAvailabilityService.onHotspotApiFound(connectionId);
   }
 
   public void fetchFileHotspots(Binding binding, String activeBranch, Path serverFilePath, SonarLintCancelMonitor cancelMonitor) {
@@ -88,7 +92,6 @@ public class HotspotSynchronizationService {
   private void skipIfHotspotApiGone(String connectionId, String projectKey, String branchName, Runnable hotspotCall) {
     try {
       hotspotCall.run();
-      hotspotsAvailabilityService.onHotspotApiFound(connectionId);
     } catch (NotFoundException e) {
       logHotspotApiGone(projectKey, branchName, e);
       hotspotsAvailabilityService.onHotspotApiMissing(connectionId);

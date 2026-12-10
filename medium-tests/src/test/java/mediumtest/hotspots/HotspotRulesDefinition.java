@@ -1,5 +1,5 @@
 /*
- * SonarLint Core - RPC Protocol
+ * SonarLint Core - Medium Tests
  * Copyright (C) SonarSource Sàrl
  * mailto:info AT sonarsource DOT com
  *

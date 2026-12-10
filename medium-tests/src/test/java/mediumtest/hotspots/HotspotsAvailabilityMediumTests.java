@@ -1,5 +1,5 @@
 /*
- * SonarLint Core - RPC Protocol
+ * SonarLint Core - Medium Tests
  * Copyright (C) SonarSource Sàrl
  * mailto:info AT sonarsource DOT com
  *
@@ -150,6 +150,62 @@ class HotspotsAvailabilityMediumTests {
     backend.getConfigurationService().didUpdateBinding(new DidUpdateBindingParams(CONFIG_SCOPE_ID, new BindingConfigurationDto("migratedConnection", PROJECT_KEY, true)));
 
     await().untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope(CONFIG_SCOPE_ID)).containsExactly(true, false));
+  }
+
+  @SonarLintTest
+  void it_should_not_tell_it_is_unavailable_while_the_plugin_is_downloaded_for_a_scope_ready_for_analysis(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var plugin = javaPlugin(HotspotRulesDefinition.class, baseDir);
+    var server = harness.newFakeSonarQubeServer().withProject(PROJECT_KEY, project -> project.withBranch("main")).withPlugin(plugin).start();
+    var client = harness.newFakeClient().build();
+
+    harness.newBackend()
+      .withSonarQubeConnection(CONNECTION_ID, server, storage -> storage.withProject(PROJECT_KEY, project -> project.withMainBranch("main")))
+      .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)
+      .withExtraEnabledLanguagesInConnectedMode(Language.JAVA)
+      .withBackendCapability(SECURITY_HOTSPOTS)
+      .start(client);
+
+    await().atMost(20, SECONDS).untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope(CONFIG_SCOPE_ID)).containsExactly(true));
+  }
+
+  @SonarLintTest
+  void it_should_include_the_rules_of_the_plugins_disabled_for_analysis(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var plugin = javaPlugin(HotspotRulesDefinition.class, baseDir);
+    var server = harness.newFakeSonarQubeServer().withProject(PROJECT_KEY, project -> project.withBranch("main")).start();
+    var client = harness.newFakeClient().build();
+
+    harness.newBackend()
+      .withConnectedEmbeddedPluginAndEnabledLanguage(plugin)
+      .withDisabledPluginsForAnalysis("java")
+      .withSonarQubeConnection(CONNECTION_ID, server, storage -> storage.withPlugin(plugin))
+      .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)
+      .withBackendCapability(SECURITY_HOTSPOTS)
+      .start(client);
+
+    await().untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope(CONFIG_SCOPE_ID)).containsExactly(true));
+  }
+
+  @SonarLintTest
+  void it_should_update_the_scopes_inheriting_the_binding_of_a_rebound_scope(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var hotspotPlugin = javaPlugin(HotspotRulesDefinition.class, baseDir.resolve("hotspot"));
+    var migratedPlugin = javaPlugin(MigratedRulesDefinition.class, baseDir.resolve("migrated"));
+    var hotspotServer = harness.newFakeSonarQubeServer().withProject(PROJECT_KEY, project -> project.withBranch("main")).withPlugin(hotspotPlugin).start();
+    var migratedServer = harness.newFakeSonarQubeServer().withProject(PROJECT_KEY, project -> project.withBranch("main")).withPlugin(migratedPlugin).start();
+    var client = harness.newFakeClient().build();
+    var backend = harness.newBackend()
+      .withSonarQubeConnection("hotspotConnection", hotspotServer, storage -> storage.withPlugin(hotspotPlugin))
+      .withSonarQubeConnection("migratedConnection", migratedServer, storage -> storage.withPlugin(migratedPlugin))
+      .withBoundConfigScope("parent", "hotspotConnection", PROJECT_KEY)
+      .withChildConfigScope("child", "parent")
+      .withBoundConfigScope("other", "migratedConnection", PROJECT_KEY)
+      .withExtraEnabledLanguagesInConnectedMode(Language.JAVA)
+      .withBackendCapability(SECURITY_HOTSPOTS)
+      .start(client);
+    await().untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope("child")).containsExactly(true));
+
+    backend.getConfigurationService().didUpdateBinding(new DidUpdateBindingParams("parent", new BindingConfigurationDto("migratedConnection", PROJECT_KEY, true)));
+
+    await().untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope("child")).containsExactly(true, false));
   }
 
   private static Plugin javaPlugin(Class<? extends RulesDefinition> rulesDefinition, Path folder) {

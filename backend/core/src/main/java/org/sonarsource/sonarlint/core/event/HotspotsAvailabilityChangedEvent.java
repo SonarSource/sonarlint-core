@@ -1,5 +1,5 @@
 /*
- * SonarLint Core - RPC Protocol
+ * SonarLint Core - Implementation
  * Copyright (C) SonarSource Sàrl
  * mailto:info AT sonarsource DOT com
  *

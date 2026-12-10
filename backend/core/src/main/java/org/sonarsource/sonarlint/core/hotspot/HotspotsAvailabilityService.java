@@ -1,5 +1,5 @@
 /*
- * SonarLint Core - RPC Protocol
+ * SonarLint Core - Implementation
  * Copyright (C) SonarSource Sàrl
  * mailto:info AT sonarsource DOT com
  *
@@ -80,13 +80,16 @@ public class HotspotsAvailabilityService {
 
   @EventListener
   public void onConfigurationScopesAdded(ConfigurationScopesAddedWithBindingEvent event) {
-    var scopeIds = event.getConfigScopeIds();
-    executorService.execute(() -> scopeIds.forEach(this::evaluateScope));
+    event.getConfigScopeIds().forEach(scopeId -> executorService.execute(() -> evaluateScope(scopeId)));
   }
 
   @EventListener
   public void onBindingConfigChanged(BindingConfigChangedEvent event) {
-    executorService.execute(() -> evaluateScope(event.configScopeId()));
+    var scopeId = event.configScopeId();
+    executorService.execute(() -> {
+      evaluateScope(scopeId);
+      configurationRepository.getChildrenWithInheritedBinding(scopeId).forEach(this::evaluateScope);
+    });
   }
 
   /**
@@ -101,7 +104,8 @@ public class HotspotsAvailabilityService {
   }
 
   /**
-   * Published when the downloads of a connection ended. The analysis service reloads the plugins first (see its listener order), so the rules are the final ones.
+   * Published when the downloads of a connection ended. The analysis service runs first (see its listener order): without a scheduler it unloads the plugins,
+   * and this evaluation loads them again. With a scheduler the reload is asynchronous and publishes the statuses when done, which evaluates it again.
    */
   @EventListener
   public void onPluginsSynchronized(PluginsSynchronizedEvent event) {
@@ -158,8 +162,8 @@ public class HotspotsAvailabilityService {
   }
 
   /**
-   * @return empty when it cannot be told yet: plugins are still downloading and none of the loaded ones has a hotspot rule.
-   * The end of the downloads evaluates it again.
+   * @return empty when it cannot be told yet: the loaded plugins were loaded before some downloads and none of them has a hotspot rule.
+   * The reload that follows the downloads evaluates it again.
    */
   private Optional<Boolean> availability(String connectionId) {
     if (!hotspotCapabilityEnabled || connectionsWithoutHotspotApi.contains(connectionId)) {
@@ -170,7 +174,7 @@ public class HotspotsAvailabilityService {
       return Optional.of(true);
     }
     var plugins = pluginsRepository.getPlugins(connectionId);
-    return plugins != null && plugins.downloads().completion().isDone() ? Optional.of(false) : Optional.empty();
+    return plugins != null && !plugins.downloads().hasDownloads() ? Optional.of(false) : Optional.empty();
   }
 
   private void publishIfChanged(String scopeId, boolean available) {
