@@ -19,9 +19,11 @@
  */
 package org.sonarsource.sonarlint.core.hotspot;
 
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.sonarsource.sonarlint.core.commons.BoundScope;
 import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.plugin.PluginsRepository;
@@ -48,10 +50,12 @@ class HotspotsAvailabilityServiceTests {
   void it_should_stay_unknown_without_logging_an_error_when_the_rules_cannot_be_read() {
     var rulesRepository = mock(RulesRepository.class);
     when(rulesRepository.hasSecurityHotspotRules("connectionId")).thenThrow(new IllegalStateException("Unable to extract rules metadata"));
+    var configurationRepository = mock(ConfigurationRepository.class);
+    when(configurationRepository.getBoundScopesToConnection("connectionId")).thenReturn(List.of(new BoundScope("scopeId", "connectionId", "projectKey")));
     var client = mock(SonarLintRpcClient.class);
     var params = mock(InitializeParams.class);
     when(params.getBackendCapabilities()).thenReturn(Set.of(BackendCapability.SECURITY_HOTSPOTS));
-    var service = new HotspotsAvailabilityService(mock(PluginsRepository.class), rulesRepository, mock(ConfigurationRepository.class), client,
+    var service = new HotspotsAvailabilityService(mock(PluginsRepository.class), rulesRepository, configurationRepository, client,
       mock(ApplicationEventPublisher.class), params);
 
     service.onHotspotApiMissing("connectionId");
