@@ -111,6 +111,7 @@ class HotspotsAvailabilityMediumTests {
       .withBackendCapability(FULL_SYNCHRONIZATION, SECURITY_HOTSPOTS)
       .start(client);
 
+    client.waitForSynchronization();
     await().atMost(20, SECONDS).untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope(CONFIG_SCOPE_ID)).endsWith(false));
   }
 
