@@ -48,10 +48,9 @@ import org.sonarsource.sonarlint.core.serverconnection.issues.ServerTaintIssue;
 import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.SERVER_BRANCHES;
 import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.SERVER_DEPENDENCY_RISKS;
 import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.SERVER_FINDINGS;
+import static org.sonarsource.sonarlint.core.serverconnection.storage.InClauseChunks.forEachChunk;
 
 public class ServerFindingRepository implements ProjectServerIssueStore {
-
-  private static final int MAX_IN_CLAUSE_SIZE = 500;
 
   private final EntityMapper mapper = new EntityMapper();
   private final DSLContext database;
@@ -148,16 +147,6 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
         .execute();
       batchMergeIssues(branchName, connectionId, sonarProjectKey, trx, issues);
     });
-  }
-
-  /**
-   * H2 limits the number of bind parameters of a single statement, so large IN clauses must be split into chunks.
-   */
-  private static <T> void forEachChunk(Collection<T> values, Consumer<List<T>> action) {
-    var list = List.copyOf(values);
-    for (var from = 0; from < list.size(); from += MAX_IN_CLAUSE_SIZE) {
-      action.accept(list.subList(from, Math.min(from + MAX_IN_CLAUSE_SIZE, list.size())));
-    }
   }
 
   @Override

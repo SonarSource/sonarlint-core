@@ -44,7 +44,7 @@ class MatchingSessionTests {
     var active = knownIssue("rule:A", null);
     var session = sessionWithIssues(active);
 
-    assertThat(session.getUnmatchedActiveIssues()).containsExactly(active);
+    assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of(active)));
   }
 
   @Test
@@ -53,7 +53,7 @@ class MatchingSessionTests {
     var fixed = knownIssue("rule:B", FIXED_AT);
     var session = sessionWithIssues(active, fixed);
 
-    assertThat(session.getUnmatchedActiveIssues()).containsExactly(active);
+    assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of(active)));
   }
 
   @Test
@@ -64,7 +64,19 @@ class MatchingSessionTests {
 
     session.matchWithKnownFinding(FILE, rawIssue("rule:A"));
 
-    assertThat(session.getUnmatchedActiveIssues()).containsExactly(unmatched);
+    assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of(unmatched)));
+  }
+
+  @Test
+  void should_return_a_known_issue_whose_match_was_retracted() {
+    var retracted = knownIssue("rule:A", null);
+    var session = sessionWithIssues(retracted);
+    var rawIssue = rawIssue("rule:A");
+    session.matchWithKnownFinding(FILE, rawIssue);
+
+    session.removeMatching(rawIssue);
+
+    assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of(retracted)));
   }
 
   @Test
@@ -75,7 +87,20 @@ class MatchingSessionTests {
     var tracked = session.matchWithKnownFinding(FILE, rawIssue("rule:A"));
 
     assertThat(tracked.getId()).isEqualTo(fixed.getId());
-    assertThat(session.getUnmatchedActiveIssues()).isEmpty();
+    assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of()));
+    assertThat(session.countNewIssues()).isZero();
+  }
+
+  @Test
+  void should_match_an_active_known_issue_before_an_identical_fixed_one() {
+    var fixed = knownIssue("rule:A", FIXED_AT);
+    var active = knownIssue("rule:A", null);
+    var session = sessionWithIssues(fixed, active);
+
+    var tracked = session.matchWithKnownFinding(FILE, rawIssue("rule:A"));
+
+    assertThat(tracked.getId()).isEqualTo(active.getId());
+    assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of()));
   }
 
   @Test
@@ -83,7 +108,7 @@ class MatchingSessionTests {
     var hotspot = knownIssue("rule:H", null);
     var session = new MatchingSession(new KnownFindings(Map.of(FILE, List.of()), Map.of(FILE, List.of(hotspot))), (path, lines) -> INTRODUCTION_DATE);
 
-    assertThat(session.getUnmatchedActiveIssues()).isEmpty();
+    assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of()));
   }
 
   @Test
@@ -94,7 +119,7 @@ class MatchingSessionTests {
     var session = new MatchingSession(new KnownFindings(Map.of(FILE, List.of(inFile), otherFile, List.of(inOtherFile)), Map.of()),
       (path, lines) -> INTRODUCTION_DATE);
 
-    assertThat(session.getUnmatchedActiveIssues()).containsExactlyInAnyOrder(inFile, inOtherFile);
+    assertThat(session.getUnmatchedActiveIssuesByFile()).isEqualTo(Map.of(FILE, List.of(inFile), otherFile, List.of(inOtherFile)));
   }
 
   private static MatchingSession sessionWithIssues(KnownFinding... knownIssues) {
@@ -109,6 +134,7 @@ class MatchingSessionTests {
     var rawIssue = mock(RawIssue.class);
     when(rawIssue.getRuleKey()).thenReturn(ruleKey);
     when(rawIssue.getMessage()).thenReturn("message");
+    when(rawIssue.getIdeRelativePath()).thenReturn(FILE);
     return rawIssue;
   }
 }

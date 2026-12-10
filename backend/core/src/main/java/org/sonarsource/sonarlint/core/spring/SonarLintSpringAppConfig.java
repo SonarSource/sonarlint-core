@@ -131,6 +131,7 @@ import org.sonarsource.sonarlint.core.sync.SynchronizationService;
 import org.sonarsource.sonarlint.core.sync.TaintSynchronizationService;
 import org.sonarsource.sonarlint.core.telemetry.TelemetryLocalStorageManager;
 import org.sonarsource.sonarlint.core.tracking.LocalOnlyIssueRepository;
+import org.sonarsource.sonarlint.core.tracking.MatchingSessionPersister;
 import org.sonarsource.sonarlint.core.tracking.TaintVulnerabilityTrackingService;
 import org.sonarsource.sonarlint.core.tracking.TrackingService;
 import org.sonarsource.sonarlint.core.websocket.WebSocketService;
@@ -213,6 +214,7 @@ import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.Bac
   AnalysisSchedulerCache.class,
   StandaloneResourceFetcher.class,
   TrackingService.class,
+  MatchingSessionPersister.class,
   FindingsSynchronizationService.class,
   FindingReportingService.class,
   PreviouslyRaisedFindingsRepository.class,

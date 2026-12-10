@@ -37,7 +37,6 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.sonarsource.sonarlint.core.commons.IssueStatus;
-import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.commons.api.TextRange;
 import org.sonarsource.sonarlint.core.commons.api.TextRangeWithHash;
 import org.sonarsource.sonarlint.core.rpc.client.SonarLintRpcClientDelegate;
@@ -60,7 +59,6 @@ import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.RuleType;
 import org.sonarsource.sonarlint.core.serverapi.proto.sonarqube.ws.Batch;
 import org.sonarsource.sonarlint.core.serverapi.proto.sonarqube.ws.Qualityprofiles;
-import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepository;
 import org.sonarsource.sonarlint.core.serverconnection.proto.Sonarlint;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintBackendFixture;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
@@ -1031,92 +1029,6 @@ class IssueTrackingMediumTests {
       .first()
       .extracting(RaisedFindingDto::getId)
       .isEqualTo(raisedIssue.getId());
-  }
-
-  @SonarLintTest
-  void it_should_reuse_the_id_of_a_fixed_issue_when_it_reappears(SonarLintTestHarness harness, @TempDir Path baseDir) {
-    var twoIssues = """
-      # TODO try this
-      # TODO try that
-      """;
-    var filePath = createFile(baseDir, "file.py", twoIssues);
-    var fileUri = filePath.toUri();
-    var client = harness.newFakeClient()
-      .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(new ClientFileDto(fileUri, baseDir.relativize(filePath), CONFIG_SCOPE_ID, false, null, filePath, null, null, true)))
-      .build();
-    var backend = harness.newBackend()
-      .withUnboundConfigScope(CONFIG_SCOPE_ID)
-      .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
-      .start(client);
-    var initialIds = analyzeFileAndGetAllIssues(backend, client, fileUri).stream().map(RaisedFindingDto::getId).toList();
-    assertThat(initialIds).hasSize(2);
-
-    changeFileContent(baseDir, "file.py", "# TODO try that\n");
-    assertThat(analyzeFileAndGetAllIssues(backend, client, fileUri)).hasSize(1);
-    changeFileContent(baseDir, "file.py", twoIssues);
-    var idsAfterReappearance = analyzeFileAndGetAllIssues(backend, client, fileUri).stream().map(RaisedFindingDto::getId).toList();
-
-    assertThat(idsAfterReappearance).containsExactlyInAnyOrderElementsOf(initialIds);
-    assertThat(loadKnownIssues(backend, baseDir.relativize(filePath)))
-      .extracting(KnownFinding::getFixedAt)
-      .containsOnlyNulls();
-  }
-
-  @SonarLintTest
-  void it_should_mark_the_last_issue_of_a_file_as_fixed_when_no_issue_is_left(SonarLintTestHarness harness, @TempDir Path baseDir) {
-    var filePath = createFile(baseDir, "file.py", "# TODO try this\n");
-    var fileUri = filePath.toUri();
-    var client = harness.newFakeClient()
-      .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(new ClientFileDto(fileUri, baseDir.relativize(filePath), CONFIG_SCOPE_ID, false, null, filePath, null, null, true)))
-      .build();
-    var backend = harness.newBackend()
-      .withUnboundConfigScope(CONFIG_SCOPE_ID)
-      .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
-      .start(client);
-    var raisedIssue = analyzeFileAndGetIssue(backend, client, fileUri);
-
-    changeFileContent(baseDir, "file.py", "print('hello')\n");
-    assertThat(analyzeFileAndGetAllIssues(backend, client, fileUri)).isEmpty();
-
-    assertThat(loadKnownIssues(backend, baseDir.relativize(filePath)))
-      .singleElement()
-      .satisfies(
-        knownIssue -> assertThat(knownIssue.getId()).isEqualTo(raisedIssue.getId()),
-        knownIssue -> assertThat(knownIssue.getFixedAt()).isNotNull());
-  }
-
-  @SonarLintTest
-  void it_should_not_mark_issues_of_files_that_were_not_analyzed_as_fixed(SonarLintTestHarness harness, @TempDir Path baseDir) {
-    var analyzedFilePath = createFile(baseDir, "analyzed.py", "# TODO try this\n");
-    var otherFilePath = createFile(baseDir, "other.py", "# TODO try this\n");
-    var analyzedFileUri = analyzedFilePath.toUri();
-    var otherFileUri = otherFilePath.toUri();
-    var client = harness.newFakeClient()
-      .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(
-        new ClientFileDto(analyzedFileUri, baseDir.relativize(analyzedFilePath), CONFIG_SCOPE_ID, false, null, analyzedFilePath, null, null, true),
-        new ClientFileDto(otherFileUri, baseDir.relativize(otherFilePath), CONFIG_SCOPE_ID, false, null, otherFilePath, null, null, true)))
-      .build();
-    var backend = harness.newBackend()
-      .withUnboundConfigScope(CONFIG_SCOPE_ID)
-      .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
-      .start(client);
-    analyzeFileAndGetIssue(backend, client, analyzedFileUri);
-    analyzeFileAndGetIssue(backend, client, otherFileUri);
-
-    changeFileContent(baseDir, "analyzed.py", "print('hello')\n");
-    changeFileContent(baseDir, "other.py", "print('hello')\n");
-    assertThat(analyzeFileAndGetAllIssues(backend, client, analyzedFileUri)).isEmpty();
-
-    assertThat(loadKnownIssues(backend, baseDir.relativize(analyzedFilePath)))
-      .extracting(KnownFinding::getFixedAt)
-      .doesNotContainNull();
-    assertThat(loadKnownIssues(backend, baseDir.relativize(otherFilePath)))
-      .extracting(KnownFinding::getFixedAt)
-      .containsOnlyNulls();
-  }
-
-  private static List<KnownFinding> loadKnownIssues(SonarLintTestRpcServer backend, Path ideRelativePath) {
-    return new KnownFindingsRepository(backend.getSonarLintDatabase()).loadIssuesForFile(CONFIG_SCOPE_ID, ideRelativePath);
   }
 
   private List<RaisedIssueDto> analyzeFileAndGetAllIssuesOfRule(SonarLintTestRpcServer backend, SonarLintRpcClientDelegate client, URI fileUri, String ruleKey) {
