@@ -24,6 +24,12 @@ public enum AnalysisReportingType {
   ALL_FILES_ANALYSIS_TYPE("trigger_count_all_project_files"),
   PRE_COMMIT_ANALYSIS_TYPE("trigger_count_pre_commit"),
   CURRENT_FILE_ANALYSIS_TYPE("trigger_count_current_file_ignoring_exclusions"),
+  /**
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * Use {@link #ALL_FILES_ANALYSIS_TYPE} instead.
+   */
+  @Deprecated(since = "12.6")
   WHOLE_FOLDER_HOTSPOTS_SCAN_TYPE("trigger_count_whole_folder_hotspots_scan");
 
   private final String id;

@@ -19,6 +19,12 @@
  */
 package org.sonarsource.sonarlint.core.rpc.protocol.backend.hotspot;
 
+/**
+ * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+ * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+ * Use {@link org.sonarsource.sonarlint.core.rpc.protocol.backend.issue.CheckStatusChangePermittedParams} instead.
+ */
+@Deprecated(since = "12.6")
 public class CheckStatusChangePermittedParams {
   private final String connectionId;
   private final String hotspotKey;

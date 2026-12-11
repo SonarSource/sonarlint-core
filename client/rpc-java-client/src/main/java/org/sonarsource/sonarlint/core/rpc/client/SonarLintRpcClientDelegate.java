@@ -121,6 +121,12 @@ public interface SonarLintRpcClientDelegate {
    */
   String getClientLiveDescription();
 
+  /**
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * Use {@link #showIssue(String, IssueDetailsDto)} instead.
+   */
+  @Deprecated(since = "12.6")
   void showHotspot(String configurationScopeId, HotspotDetailsDto hotspotDetails);
 
   /**
@@ -180,6 +186,11 @@ public interface SonarLintRpcClientDelegate {
    */
   boolean checkServerTrusted(List<X509CertificateDto> chain, String authType);
 
+  /**
+   * @deprecated since 10.3, for removal when SonarQube Server 2028.1 ships.
+   * Should have no-op implementation until method is removed, since events are handled by the backend and
+   * security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   */
   @Deprecated(since = "10.3")
   default void didReceiveServerHotspotEvent(DidReceiveServerHotspotEvent params) {
     // no-op
@@ -221,6 +232,12 @@ public interface SonarLintRpcClientDelegate {
   default void raiseIssues(String configurationScopeId, Map<URI, List<RaisedIssueDto>> issuesByFileUri, boolean isIntermediatePublication, @Nullable UUID analysisId) {
   }
 
+  /**
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * Use {@link #raiseIssues(String, Map, boolean, UUID)} instead.
+   */
+  @Deprecated(since = "12.6")
   default void raiseHotspots(String configurationScopeId, Map<URI, List<RaisedHotspotDto>> hotspotsByFileUri, boolean isIntermediatePublication, @Nullable UUID analysisId) {
   }
 

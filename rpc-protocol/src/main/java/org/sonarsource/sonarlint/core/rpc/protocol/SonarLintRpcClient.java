@@ -149,6 +149,12 @@ public interface SonarLintRpcClient {
   @JsonRequest
   CompletableFuture<GetClientLiveInfoResponse> getClientLiveInfo();
 
+  /**
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * Use {@link #showIssue(ShowIssueParams)} instead.
+   */
+  @Deprecated(since = "12.6")
   @JsonNotification
   void showHotspot(ShowHotspotParams params);
 
@@ -223,7 +229,9 @@ public interface SonarLintRpcClient {
   CompletableFuture<CheckServerTrustedResponse> checkServerTrusted(CheckServerTrustedParams params);
 
   /**
-   * @deprecated Should have no-op implementation until method is removed, since event is fully handled by backend now
+   * @deprecated since 10.3, for removal when SonarQube Server 2028.1 ships.
+   * Should have no-op implementation until method is removed, since events are handled by the backend and
+   * security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
    */
   @Deprecated(since = "10.3")
   @JsonNotification
@@ -295,7 +303,8 @@ public interface SonarLintRpcClient {
    *   <li>in the middle of an analysis, when issues are raised (issue streaming)</li>
    *   <li>when an issue changes on the server, e.g. when it is resolved</li>
    * </ul>
-   * The parameters contain a Map of issues by file URI. This list doesn't include Security Hotspots.
+   * The parameters contain a Map of issues by file URI. On SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+,
+   * former security hotspots are reported as regular issues here; on older servers, legacy Security Hotspots are reported via {@link #raiseHotspots(RaiseHotspotsParams)}.
    * If a file does not have any issues, its URI is mapped to an empty list.
    * Files that were excluded prior to an analysis will not appear in the map.
    * The Map contains all known issues so far. It is up to the client to apply some filtering in the UI if needed, e.g. to display issues on open files only.
@@ -312,12 +321,17 @@ public interface SonarLintRpcClient {
    *   <li>in the middle of an analysis, when hotspots are raised (issue streaming)</li>
    *   <li>when a hotspot changes on the server, e.g. when it is resolved</li>
    * </ul>
-   * The parameters contain a Map of Security Hotspots by file URI. This list doesn't include Security Hotspots.
+   * The parameters contain a Map of Security Hotspots by file URI.
    * If a file does not have any hotspots, its URI is mapped to an empty list.
    * Files that were excluded prior to an analysis will not appear in the map.
    * The Map contains all known Security Hotspots so far. It is up to the client to apply some filtering in the UI if needed, e.g. to display Security Hotspots on open files only.
    * This method might be called in the context of issue streaming, so it might be called frequently.
+   *
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * Use {@link #raiseIssues(RaiseIssuesParams)} instead.
    */
+  @Deprecated(since = "12.6")
   @JsonNotification
   default void raiseHotspots(RaiseHotspotsParams params) {
   }

@@ -67,6 +67,12 @@ public interface SonarLintRpcServer {
   @JsonDelegate
   BindingRpcService getBindingService();
 
+  /**
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * Use {@link #getIssueService()} instead.
+   */
+  @Deprecated(since = "12.6")
   @JsonDelegate
   HotspotRpcService getHotspotService();
 

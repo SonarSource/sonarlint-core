@@ -23,6 +23,14 @@ public enum BackendCapability {
   SMART_NOTIFICATIONS,
   PROJECT_SYNCHRONIZATION,
   EMBEDDED_SERVER,
+  /**
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * No replacement capability is needed; security hotspots are reported as regular issues via
+   * {@link org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient#raiseIssues(org.sonarsource.sonarlint.core.rpc.protocol.client.issue.RaiseIssuesParams)}
+   * and managed via {@link org.sonarsource.sonarlint.core.rpc.protocol.backend.issue.IssueRpcService}.
+   */
+  @Deprecated(since = "12.6")
   SECURITY_HOTSPOTS,
   SERVER_SENT_EVENTS,
   DATAFLOW_BUG_DETECTION,
