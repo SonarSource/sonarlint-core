@@ -218,6 +218,12 @@ public interface SonarLintRpcClientDelegate {
 
   void didChangeAnalysisReadiness(Set<String> configurationScopeIds, boolean areReadyForAnalysis);
 
+  /**
+   * @see org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient#didChangeHotspotsAvailability
+   */
+  default void didChangeHotspotsAvailability(String configurationScopeId, boolean available) {
+  }
+
   default void raiseIssues(String configurationScopeId, Map<URI, List<RaisedIssueDto>> issuesByFileUri, boolean isIntermediatePublication, @Nullable UUID analysisId) {
   }
 

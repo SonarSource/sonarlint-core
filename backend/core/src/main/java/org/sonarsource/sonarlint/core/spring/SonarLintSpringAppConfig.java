@@ -70,6 +70,7 @@ import org.sonarsource.sonarlint.core.fs.ClientFileSystemService;
 import org.sonarsource.sonarlint.core.fs.FileExclusionService;
 import org.sonarsource.sonarlint.core.fs.OpenFilesRepository;
 import org.sonarsource.sonarlint.core.hotspot.HotspotService;
+import org.sonarsource.sonarlint.core.hotspot.HotspotsAvailabilityService;
 import org.sonarsource.sonarlint.core.http.AskClientCertificatePredicate;
 import org.sonarsource.sonarlint.core.http.ClientProxyCredentialsProvider;
 import org.sonarsource.sonarlint.core.http.ClientProxySelector;
@@ -186,6 +187,7 @@ import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.Bac
   SonarProjectBranchTrackingService.class,
   SynchronizationService.class,
   HotspotService.class,
+  HotspotsAvailabilityService.class,
   IssueService.class,
   AnalysisService.class,
   SmartNotifications.class,

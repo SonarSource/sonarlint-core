@@ -82,6 +82,7 @@ public class PluginsService {
   private final BinariesArtifactSource binariesArtifactSource;
   private final LanguageSupportRepository languageSupportRepository;
   private final ExecutorService pluginDownloadExecutor;
+  private final Object pluginsLoadLock = new Object();
 
   public PluginsService(PluginsRepository pluginsRepository, SkippedPluginsRepository skippedPluginsRepository,
     StorageService storageService, InitializeParams params, ConnectionConfigurationRepository connectionConfigurationRepository,
@@ -346,22 +347,39 @@ public class PluginsService {
 
   public PluginsConfiguration getEmbeddedPlugins() {
     var cached = pluginsRepository.getEmbeddedPlugins();
-    if (cached == null) {
-      cached = loadPlugins(null);
-      pluginsRepository.setEmbeddedPlugins(cached);
-      return publishStatusesAndStart(null, cached);
+    if (cached != null) {
+      return cached;
     }
-    return cached;
+    PluginsConfiguration loaded;
+    // Serialize the check-load-cache: without it two threads (e.g. the synchronizer and the hotspots availability evaluation) can both
+    // see an empty cache, both load a classloader, and the loser of setXxx is never cached and never closed, leaking its JAR handle.
+    synchronized (pluginsLoadLock) {
+      loaded = pluginsRepository.getEmbeddedPlugins();
+      if (loaded != null) {
+        return loaded;
+      }
+      loaded = loadPlugins(null);
+      pluginsRepository.setEmbeddedPlugins(loaded);
+    }
+    return publishStatusesAndStart(null, loaded);
   }
 
   public PluginsConfiguration getPlugins(String connectionId) {
     var cached = pluginsRepository.getPlugins(connectionId);
-    if (cached == null) {
-      cached = loadPlugins(connectionId);
-      pluginsRepository.setPlugins(connectionId, cached);
-      return publishStatusesAndStart(connectionId, cached);
+    if (cached != null) {
+      return cached;
     }
-    return cached;
+    PluginsConfiguration loaded;
+    // See getEmbeddedPlugins: loading the same plugins twice concurrently would orphan one classloader and leak its JAR handle.
+    synchronized (pluginsLoadLock) {
+      loaded = pluginsRepository.getPlugins(connectionId);
+      if (loaded != null) {
+        return loaded;
+      }
+      loaded = loadPlugins(connectionId);
+      pluginsRepository.setPlugins(connectionId, loaded);
+    }
+    return publishStatusesAndStart(connectionId, loaded);
   }
 
   private PluginsConfiguration publishStatusesAndStart(@Nullable String connectionId, PluginsConfiguration config) {
