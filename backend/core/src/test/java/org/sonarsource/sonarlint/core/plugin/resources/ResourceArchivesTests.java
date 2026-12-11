@@ -35,6 +35,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ResourceArchivesTests {
 
@@ -53,11 +55,20 @@ class ResourceArchivesTests {
 
     assertThat(ResourceArchives.isReadable("good.zip", zip)).isTrue();
     assertThat(ResourceArchives.isReadable("good.tar.gz", tarGz)).isTrue();
-    assertThat(ResourceArchives.isReadable("good.TGZ", tarGz)).isTrue();
     assertThat(ResourceArchives.isReadable("truncated.zip", truncatedZip)).isFalse();
     assertThat(ResourceArchives.isReadable("truncated.tar.gz", truncatedTarGz)).isFalse();
     assertThat(ResourceArchives.isReadable("page.tar.gz", html)).isFalse();
     assertThat(ResourceArchives.isReadable("missing.zip", directory.resolve("missing.zip"))).isFalse();
+  }
+
+  @Test
+  void tgz_resources_are_extractable_like_tar_gz_ignoring_case() {
+    assertThatCode(() -> ResourceArchives.requireExtractable("plugin", "tools/native.tgz")).doesNotThrowAnyException();
+    assertThatCode(() -> ResourceArchives.requireExtractable("plugin", "tools/NATIVE.TGZ")).doesNotThrowAnyException();
+    assertThatCode(() -> ResourceArchives.requireExtractable("plugin", "tools/native.tar.gz")).doesNotThrowAnyException();
+    assertThatThrownBy(() -> ResourceArchives.requireExtractable("plugin", "tools/native.gz"))
+      .isInstanceOf(IllegalArgumentException.class)
+      .hasMessageContaining("only zip, tar.gz and tgz");
   }
 
   private static byte[] zip() {
