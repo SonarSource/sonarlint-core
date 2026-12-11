@@ -26,6 +26,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
@@ -45,6 +46,7 @@ import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepos
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
+import org.sonarsource.sonarlint.core.test.utils.plugins.Plugin;
 import utils.TestPlugin;
 
 import static java.util.Collections.emptyMap;
@@ -56,11 +58,18 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.FULL_SYNCHRONIZATION;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.SECURITY_HOTSPOTS;
+import static org.sonarsource.sonarlint.core.test.utils.plugins.SonarPluginBuilder.newSonarPlugin;
 
 class IssueLifecycleMediumTests {
 
   private static final String CONFIG_SCOPE_ID = "CONFIG_SCOPE_ID";
   private static final String TODO_RULE_KEY = "python:S1135";
+  private static final String PHP_WITH_SYNTAX_ERROR = """
+    <?php
+    function writeMsg($fname) {
+        echo "Hello world!;
+    }
+    """;
 
   @SonarLintTest
   void it_should_reuse_the_id_of_a_fixed_issue_when_it_reappears(SonarLintTestHarness harness, @TempDir Path baseDir) {
@@ -207,16 +216,98 @@ class IssueLifecycleMediumTests {
       .containsExactly(tuple(raisedIssue.getId(), null));
   }
 
-  private static StandalonePython startStandalonePython(SonarLintTestHarness harness, Path baseDir, Path... filePaths) {
+  @SonarLintTest
+  void it_should_not_mark_known_issues_of_a_failed_file_as_fixed(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var filePath = createFile(baseDir, "file.php", "<?php\n// TODO try this\n");
+    var fileUri = filePath.toUri();
+    var workspace = startStandalonePhp(harness, baseDir, filePath);
+    var raisedIssueId = workspace.analyzeSingleIssue(fileUri).getId();
+
+    changeFileContent(baseDir, "file.php", PHP_WITH_SYNTAX_ERROR);
+    var outcome = workspace.analyzeFiles(fileUri);
+
+    assertThat(outcome.failedAnalysisFiles()).containsExactly(fileUri);
+    assertThat(outcome.raisedIssuesByFile()).isEqualTo(Map.of(fileUri, List.of()));
+    assertThat(workspace.loadKnownIssues(baseDir.relativize(filePath)))
+      .singleElement()
+      .satisfies(knownIssue -> assertKnownIssue(knownIssue, raisedIssueId, false));
+  }
+
+  @SonarLintTest
+  void it_should_still_mark_issues_of_other_files_as_fixed_when_one_file_failed(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var failedFilePath = createFile(baseDir, "failed.php", "<?php\n// TODO try this\n");
+    var fixedFilePath = createFile(baseDir, "fixed.php", "<?php\n// TODO try that\n");
+    var failedFileUri = failedFilePath.toUri();
+    var fixedFileUri = fixedFilePath.toUri();
+    var workspace = startStandalonePhp(harness, baseDir, failedFilePath, fixedFilePath);
+    var failedFileIssueId = workspace.analyzeSingleIssue(failedFileUri).getId();
+    var fixedFileIssueId = workspace.analyzeSingleIssue(fixedFileUri).getId();
+
+    changeFileContent(baseDir, "failed.php", PHP_WITH_SYNTAX_ERROR);
+    changeFileContent(baseDir, "fixed.php", "<?php\necho \"hello\";\n");
+    var outcome = workspace.analyzeFiles(failedFileUri, fixedFileUri);
+
+    assertThat(outcome.failedAnalysisFiles()).containsExactly(failedFileUri);
+    assertThat(workspace.loadKnownIssues(baseDir.relativize(failedFilePath)))
+      .singleElement()
+      .satisfies(knownIssue -> assertKnownIssue(knownIssue, failedFileIssueId, false));
+    assertThat(workspace.loadKnownIssues(baseDir.relativize(fixedFilePath)))
+      .singleElement()
+      .satisfies(knownIssue -> assertKnownIssue(knownIssue, fixedFileIssueId, true));
+  }
+
+  @SonarLintTest
+  void it_should_record_new_issues_and_keep_known_issues_active_for_a_failed_file(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var filePath = createFile(baseDir, "Foo.java", "ISSUE_1\n");
+    var fileUri = filePath.toUri();
+    var client = harness.newFakeClient()
+      .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(getClientFileDto(baseDir, filePath)))
+      .build();
+    var pluginPath = newSonarPlugin("java")
+      .withSensor(FailingFileSensor.class)
+      .withRulesDefinition(FailingFileRulesDefinition.class)
+      .generate(baseDir);
+    var backend = harness.newBackend()
+      .withUnboundConfigScope(CONFIG_SCOPE_ID)
+      .withStandaloneEmbeddedPlugin(pluginPath)
+      .withEnabledLanguageInStandaloneMode(Language.JAVA)
+      .start(client);
+    var initialIssueId = analyzeFileAndGetIssue(backend, client, fileUri).getId();
+
+    changeFileContent(baseDir, "Foo.java", "ISSUE_2\nFAIL\n");
+    var outcome = analyzeFiles(backend, client, List.of(fileUri));
+
+    assertThat(outcome.failedAnalysisFiles()).containsExactly(fileUri);
+    var raisedIssues = outcome.raisedIssuesByFile().get(fileUri);
+    assertThat(raisedIssues)
+      .extracting(RaisedFindingDto::getRuleKey)
+      .containsExactly("repo:rule2");
+    var newIssueId = raisedIssues.get(0).getId();
+    assertThat(newIssueId).isNotEqualTo(initialIssueId);
+    assertThat(loadKnownIssues(backend, baseDir.relativize(filePath)))
+      .satisfiesExactlyInAnyOrder(
+        knownIssue -> assertKnownIssue(knownIssue, initialIssueId, false),
+        knownIssue -> assertKnownIssue(knownIssue, newIssueId, false));
+  }
+
+  private static StandaloneWorkspace startStandalonePython(SonarLintTestHarness harness, Path baseDir, Path... filePaths) {
+    return startStandalone(harness, baseDir, TestPlugin.PYTHON, filePaths);
+  }
+
+  private static StandaloneWorkspace startStandalonePhp(SonarLintTestHarness harness, Path baseDir, Path... filePaths) {
+    return startStandalone(harness, baseDir, TestPlugin.PHP, filePaths);
+  }
+
+  private static StandaloneWorkspace startStandalone(SonarLintTestHarness harness, Path baseDir, Plugin plugin, Path... filePaths) {
     var clientFiles = Arrays.stream(filePaths).map(filePath -> getClientFileDto(baseDir, filePath)).toList();
     var client = harness.newFakeClient()
       .withInitialFs(CONFIG_SCOPE_ID, baseDir, clientFiles)
       .build();
     var backend = harness.newBackend()
       .withUnboundConfigScope(CONFIG_SCOPE_ID)
-      .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
+      .withStandaloneEmbeddedPluginAndEnabledLanguage(plugin)
       .start(client);
-    return new StandalonePython(client, backend);
+    return new StandaloneWorkspace(client, backend);
   }
 
   private static RaisedIssueDto findIssueByRuleKey(List<RaisedIssueDto> issues, String ruleKey) {
@@ -240,13 +331,17 @@ class IssueLifecycleMediumTests {
     }
   }
 
-  private record StandalonePython(SonarLintRpcClientDelegate client, SonarLintTestRpcServer backend) {
+  private record StandaloneWorkspace(SonarLintRpcClientDelegate client, SonarLintTestRpcServer backend) {
     List<RaisedIssueDto> analyzeAllIssues(URI fileUri) {
       return analyzeFileAndGetAllIssues(backend, client, fileUri);
     }
 
     RaisedIssueDto analyzeSingleIssue(URI fileUri) {
       return analyzeFileAndGetIssue(backend, client, fileUri);
+    }
+
+    AnalysisOutcome analyzeFiles(URI... fileUris) {
+      return IssueLifecycleMediumTests.analyzeFiles(backend, client, List.of(fileUris));
     }
 
     void setRuleEnabled(String ruleKey, boolean enabled) {
@@ -259,18 +354,26 @@ class IssueLifecycleMediumTests {
     }
   }
 
+  private record AnalysisOutcome(Set<URI> failedAnalysisFiles, Map<URI, List<RaisedIssueDto>> raisedIssuesByFile) {
+  }
+
   private static List<KnownFinding> loadKnownIssues(SonarLintTestRpcServer backend, Path ideRelativePath) {
     return new KnownFindingsRepository(backend.getSonarLintDatabase()).loadIssuesForFile(CONFIG_SCOPE_ID, ideRelativePath);
   }
 
-  private static List<RaisedIssueDto> analyzeFileAndGetAllIssues(SonarLintTestRpcServer backend, SonarLintRpcClientDelegate client, URI fileUri) {
+  private static AnalysisOutcome analyzeFiles(SonarLintTestRpcServer backend, SonarLintRpcClientDelegate client, List<URI> fileUris) {
     var analysisId = UUID.randomUUID();
     var analysisResult = backend.getAnalysisService().analyzeFilesAndTrack(
-      new AnalyzeFilesAndTrackParams(CONFIG_SCOPE_ID, analysisId, List.of(fileUri), Map.of(), true)).join();
-    var publishedIssuesByFile = getPublishedIssues(client, analysisId, 300);
-    assertThat(analysisResult.getFailedAnalysisFiles()).isEmpty();
-    assertThat(publishedIssuesByFile).containsOnlyKeys(fileUri);
-    return publishedIssuesByFile.get(fileUri);
+      new AnalyzeFilesAndTrackParams(CONFIG_SCOPE_ID, analysisId, fileUris, Map.of(), true)).join();
+    var publishedIssuesByFile = getPublishedIssues(client, analysisId, 5_000);
+    return new AnalysisOutcome(analysisResult.getFailedAnalysisFiles(), publishedIssuesByFile);
+  }
+
+  private static List<RaisedIssueDto> analyzeFileAndGetAllIssues(SonarLintTestRpcServer backend, SonarLintRpcClientDelegate client, URI fileUri) {
+    var outcome = analyzeFiles(backend, client, List.of(fileUri));
+    assertThat(outcome.failedAnalysisFiles()).isEmpty();
+    assertThat(outcome.raisedIssuesByFile()).containsOnlyKeys(fileUri);
+    return outcome.raisedIssuesByFile().get(fileUri);
   }
 
   private static RaisedIssueDto analyzeFileAndGetIssue(SonarLintTestRpcServer backend, SonarLintRpcClientDelegate client, URI fileUri) {
