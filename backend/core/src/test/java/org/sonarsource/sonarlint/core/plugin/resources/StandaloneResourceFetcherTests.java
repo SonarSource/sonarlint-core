@@ -40,6 +40,8 @@ import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.sonarsource.sonarlint.core.UserPaths;
 import org.sonarsource.sonarlint.core.http.HttpClient;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
@@ -267,13 +269,14 @@ class StandaloneResourceFetcherTests {
     assertThat(notes).hasContent("keep");
   }
 
-  @Test
-  void fetch_and_extract_unpacks_a_tar_gz() {
+  @ParameterizedTest
+  @ValueSource(strings = {"some/nested/native.tar.gz", "some/nested/native.tgz"})
+  void fetch_and_extract_unpacks_a_tar_gz(String resourcePath) {
     var fetcher = textFetcher(url -> tarGz("hello.txt", "hello"));
 
-    var extracted = fetcher.fetchAndExtract("text", "some/nested/native.tar.gz");
+    var extracted = fetcher.fetchAndExtract("text", resourcePath);
 
-    assertThat(extracted).isEqualTo(cached("some/nested/native.tar.gz.extracted"));
+    assertThat(extracted).isEqualTo(cached(resourcePath + ".extracted"));
     assertThat(extracted.resolve("hello.txt")).hasContent("hello");
     assertThat(extracted.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isEmptyFile();
   }
@@ -490,7 +493,7 @@ class StandaloneResourceFetcherTests {
 
     assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/file.txt"))
       .isInstanceOf(IllegalArgumentException.class)
-      .hasMessage("Cannot extract 'some/nested/file.txt' for plugin 'text' because only zip and tar.gz resources are supported");
+      .hasMessage("Cannot extract 'some/nested/file.txt' for plugin 'text' because only zip, tar.gz and tgz resources are supported");
   }
 
   private StandaloneResourceFetcher textFetcher(BodyDownloader downloader) {
