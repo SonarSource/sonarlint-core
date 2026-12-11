@@ -24,7 +24,9 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import javax.annotation.Nullable;
+import org.apache.commons.lang3.StringUtils;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
@@ -91,7 +93,7 @@ public class ConnectionService {
       initSonarQubeConnections.forEach(c -> repository.addOrReplace(adapt(c)));
     }
     if (initSonarCloudConnections != null) {
-      initSonarCloudConnections.forEach(c -> repository.addOrReplace(adapt(c)));
+      initSonarCloudConnections.forEach(c -> adapt(c).ifPresent(repository::addOrReplace));
     }
   }
 
@@ -99,10 +101,14 @@ public class ConnectionService {
     return new SonarQubeConnectionConfiguration(sqDto.getConnectionId(), sqDto.getServerUrl(), sqDto.getDisableNotifications());
   }
 
-  private SonarCloudConnectionConfiguration adapt(SonarCloudConnectionConfigurationDto scDto) {
+  private Optional<SonarCloudConnectionConfiguration> adapt(SonarCloudConnectionConfigurationDto scDto) {
+    if (StringUtils.isBlank(scDto.getOrganization())) {
+      LOG.warn("Ignoring SonarQube Cloud connection '{}' because its organization is missing", scDto.getConnectionId());
+      return Optional.empty();
+    }
     var region = SonarCloudRegion.valueOf(scDto.getRegion().toString());
-    return new SonarCloudConnectionConfiguration(sonarCloudActiveEnvironment.getUri(region), sonarCloudActiveEnvironment.getApiUri(region),
-      sonarCloudActiveEnvironment.getCdnUri(region), scDto.getConnectionId(), scDto.getOrganization(), region, scDto.isDisableNotifications());
+    return Optional.of(new SonarCloudConnectionConfiguration(sonarCloudActiveEnvironment.getUri(region), sonarCloudActiveEnvironment.getApiUri(region),
+      sonarCloudActiveEnvironment.getCdnUri(region), scDto.getConnectionId(), scDto.getOrganization(), region, scDto.isDisableNotifications()));
   }
 
   private static void putAndLogIfDuplicateId(Map<String, AbstractConnectionConfiguration> map, AbstractConnectionConfiguration config) {
@@ -115,7 +121,7 @@ public class ConnectionService {
     List<SonarCloudConnectionConfigurationDto> sonarCloudConnections) {
     var newConnectionsById = new HashMap<String, AbstractConnectionConfiguration>();
     sonarQubeConnections.forEach(config -> putAndLogIfDuplicateId(newConnectionsById, adapt(config)));
-    sonarCloudConnections.forEach(config -> putAndLogIfDuplicateId(newConnectionsById, adapt(config)));
+    sonarCloudConnections.forEach(config -> adapt(config).ifPresent(adapted -> putAndLogIfDuplicateId(newConnectionsById, adapted)));
 
     var previousConnectionsById = repository.getConnectionsById();
 

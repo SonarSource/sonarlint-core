@@ -42,6 +42,7 @@ public class SonarCloudConnectionConfiguration extends AbstractConnectionConfigu
   public SonarCloudConnectionConfiguration(URI uri, URI apiUri, @Nullable URI cdnUri, String connectionId, String organization, SonarCloudRegion region,
     boolean disableNotifications) {
     super(connectionId, ConnectionKind.SONARCLOUD, disableNotifications, uri.toString());
+    Objects.requireNonNull(organization, "Organization is mandatory");
     this.apiUri = apiUri;
     this.cdnUri = cdnUri;
     this.organization = organization;
