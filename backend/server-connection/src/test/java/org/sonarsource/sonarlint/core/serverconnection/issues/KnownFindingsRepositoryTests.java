@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,7 @@ import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.storage.SonarLintDatabase;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class KnownFindingsRepositoryTests {
 
@@ -43,6 +45,7 @@ class KnownFindingsRepositoryTests {
   static SonarLintLogTester logTester = new SonarLintLogTester();
   private static final Instant INTRODUCTION_DATE = Instant.parse("2026-01-01T10:00:00Z");
   private static final Instant FIXED_AT = Instant.parse("2026-02-03T04:05:06Z");
+  private static final int TOO_MANY_IDS_FOR_ONE_STATEMENT = 100_000;
   private SonarLintDatabase db;
   private KnownFindingsRepository repo;
 
@@ -189,6 +192,24 @@ class KnownFindingsRepositoryTests {
   }
 
   @Test
+  void should_return_the_number_of_findings_that_changed_when_marking_as_fixed() {
+    var path = Path.of("path");
+    var activeId = UUID.randomUUID();
+    var alreadyFixedId = UUID.randomUUID();
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(activeId), newFinding(alreadyFixedId)));
+    repo.markAsFixed(List.of(alreadyFixedId), FIXED_AT);
+
+    var updatedCount = repo.markAsFixed(List.of(activeId, alreadyFixedId, UUID.randomUUID()), FIXED_AT.plusSeconds(3600));
+
+    assertThat(updatedCount).isEqualTo(1);
+  }
+
+  @Test
+  void should_return_zero_when_marking_an_empty_list_as_fixed() {
+    assertThat(repo.markAsFixed(List.of(), FIXED_AT)).isZero();
+  }
+
+  @Test
   void should_not_change_anything_when_marking_an_empty_list_as_fixed() {
     var path = Path.of("path");
     var id = UUID.randomUUID();
@@ -248,6 +269,81 @@ class KnownFindingsRepositoryTests {
 
     var loaded = repo.loadIssuesForFile("configScope", path);
     assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(findingWith(knownId, null, true)));
+  }
+
+  @Test
+  void should_mark_as_fixed_across_chunks_when_there_are_too_many_ids_for_one_statement() {
+    var path = Path.of("path");
+    var firstId = UUID.randomUUID();
+    var lastId = UUID.randomUUID();
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(firstId), newFinding(lastId)));
+
+    var updatedCount = repo.markAsFixed(idsAround(firstId, lastId), FIXED_AT);
+
+    assertThat(updatedCount).isEqualTo(2);
+    var loaded = repo.loadIssuesForFile("configScope", path);
+    assertThat(loaded).usingRecursiveComparison().ignoringCollectionOrder()
+      .isEqualTo(List.of(findingWith(firstId, FIXED_AT, false), findingWith(lastId, FIXED_AT, false)));
+  }
+
+  @Test
+  void should_mark_raised_event_sent_across_chunks_when_there_are_too_many_ids_for_one_statement() {
+    var path = Path.of("path");
+    var firstId = UUID.randomUUID();
+    var lastId = UUID.randomUUID();
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(firstId), newFinding(lastId)));
+
+    repo.markRaisedEventSent(idsAround(firstId, lastId));
+
+    var loaded = repo.loadIssuesForFile("configScope", path);
+    assertThat(loaded).usingRecursiveComparison().ignoringCollectionOrder()
+      .isEqualTo(List.of(findingWith(firstId, null, true), findingWith(lastId, null, true)));
+  }
+
+  @Test
+  void should_apply_every_write_of_a_transaction_and_return_its_result() {
+    var path = Path.of("path");
+    var issueId = UUID.randomUUID();
+    var hotspotId = UUID.randomUUID();
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(issueId)));
+
+    var fixedCount = repo.inTransactionResult(tx -> storeHotspotAndMarkAsFixed(tx, path, hotspotId, issueId));
+
+    assertThat(fixedCount).isEqualTo(1);
+    assertThat(repo.loadIssuesForFile("configScope", path)).usingRecursiveComparison().isEqualTo(List.of(findingWith(issueId, FIXED_AT, false)));
+    assertThat(repo.loadSecurityHotspotsForFile("configScope", path)).usingRecursiveComparison().isEqualTo(List.of(findingWith(hotspotId, null, false)));
+  }
+
+  @Test
+  void should_roll_back_every_write_of_a_transaction_when_it_fails() {
+    var path = Path.of("path");
+    var alreadyKnownId = UUID.randomUUID();
+    var newId = UUID.randomUUID();
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(alreadyKnownId)));
+
+    assertThatThrownBy(() -> repo.inTransaction(tx -> markAsFixedStoreAndFail(tx, path, alreadyKnownId, newId)))
+      .isInstanceOf(IllegalStateException.class);
+
+    assertThat(repo.loadIssuesForFile("configScope", path)).usingRecursiveComparison().isEqualTo(List.of(findingWith(alreadyKnownId, null, false)));
+  }
+
+  private static int storeHotspotAndMarkAsFixed(KnownFindingsTransaction tx, Path path, UUID hotspotId, UUID issueId) {
+    tx.storeKnownSecurityHotspots("configScope", path, List.of(newFinding(hotspotId)));
+    return tx.markAsFixed(List.of(issueId), FIXED_AT);
+  }
+
+  private static void markAsFixedStoreAndFail(KnownFindingsTransaction tx, Path path, UUID toMarkAsFixed, UUID toStore) {
+    tx.markAsFixed(List.of(toMarkAsFixed), FIXED_AT);
+    tx.storeKnownIssues("configScope", path, List.of(newFinding(toStore)));
+    throw new IllegalStateException("failure after writes");
+  }
+
+  private static List<UUID> idsAround(UUID first, UUID last) {
+    var ids = new ArrayList<UUID>();
+    ids.add(first);
+    Stream.generate(UUID::randomUUID).limit(TOO_MANY_IDS_FOR_ONE_STATEMENT).forEach(ids::add);
+    ids.add(last);
+    return ids;
   }
 
   private static KnownFinding newFinding(UUID id) {

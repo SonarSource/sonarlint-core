@@ -21,13 +21,17 @@ package mediumtest;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import org.apache.commons.lang3.SystemUtils;
 import org.junit.jupiter.api.AfterAll;
@@ -36,11 +40,15 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.sonarsource.sonarlint.core.commons.KnownFinding;
+import org.sonarsource.sonarlint.core.commons.LineWithHash;
+import org.sonarsource.sonarlint.core.commons.api.TextRangeWithHash;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.binding.BindingSuggestionOrigin;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.file.DidUpdateFileSystemParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.hotspot.OpenHotspotInBrowserParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.TelemetryMigrationDto;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.issue.RaisedIssueDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.log.LogParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.telemetry.AcceptedBindingSuggestionParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.telemetry.AddQuickFixAppliedForRuleParams;
@@ -61,9 +69,11 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.telemetry.TelemetryCli
 import org.sonarsource.sonarlint.core.rpc.protocol.client.telemetry.ToolCalledParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.ClientFileDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
+import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepository;
 import org.sonarsource.sonarlint.core.telemetry.InternalDebug;
 import org.sonarsource.sonarlint.core.telemetry.TelemetryLocalStorage;
 import org.sonarsource.sonarlint.core.telemetry.TelemetryLocalStorageManager;
+import org.sonarsource.sonarlint.core.test.utils.SonarLintBackendFixture;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
@@ -90,8 +100,11 @@ import static org.mockito.Mockito.when;
 import static org.sonarsource.sonarlint.core.telemetry.TelemetrySpringConfig.PROPERTY_TELEMETRY_ENDPOINT;
 import static utils.AnalysisUtils.analyzeFileAndGetIssue;
 import static utils.AnalysisUtils.analyzeFileAndGetIssues;
+import static utils.AnalysisUtils.analyzeFilesAndVerifyNoIssues;
 
 class TelemetryMediumTests {
+
+  private static final String CONFIG_SCOPE = "configScope";
 
   @RegisterExtension
   static WireMockExtension telemetryEndpointMock = WireMockExtension.newInstance()
@@ -722,33 +735,62 @@ class TelemetryMediumTests {
         pass
       """);
 
-    var fileUri = filePath.toUri();
-    var configScope = "configScope";
-    var fakeClient = harness.newFakeClient()
-      .withInitialFs(configScope, baseDir, List.of(new ClientFileDto(fileUri, baseDir.relativize(filePath), configScope, false, null, filePath, null, Language.PYTHON, true)))
-      .build();
-    var backend = harness.newBackend()
-      .withConnectedEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
-      .withUnboundConfigScope(configScope)
-      .withTelemetryEnabled()
-      .start(fakeClient);
+    var pythonFile = startBackendWithPythonFile(harness, baseDir, filePath);
 
-    var issuesBefore = analyzeFileAndGetIssues(fileUri, fakeClient, backend, configScope);
-    assertThat(issuesBefore).hasSize(2);
+    assertThat(pythonFile.analyze()).hasSize(2);
 
     var newContent = """
       def empty_function2():
         pass
       """;
-    var updatedFile = new ClientFileDto(fileUri, baseDir.relativize(filePath), configScope, false, null, filePath, newContent, Language.PYTHON, true);
-    backend.getFileService().didUpdateFileSystem(new DidUpdateFileSystemParams(List.of(), List.of(updatedFile), List.of()));
+    var updatedFile = new ClientFileDto(pythonFile.uri(), baseDir.relativize(filePath), CONFIG_SCOPE, false, null, filePath, newContent, Language.PYTHON, true);
+    pythonFile.backend().getFileService().didUpdateFileSystem(new DidUpdateFileSystemParams(List.of(), List.of(updatedFile), List.of()));
 
-    var issuesAfter = analyzeFileAndGetIssues(fileUri, fakeClient, backend, configScope);
-    assertThat(issuesAfter).hasSize(1);
+    assertThat(pythonFile.analyze()).hasSize(1);
+    assertThat(pythonFile.analyze()).hasSize(1);
 
-    await().untilAsserted(() -> assertThat(backend.telemetryFileContent())
+    await().during(Duration.ofMillis(500)).untilAsserted(() -> assertThat(pythonFile.backend().telemetryFileContent())
       .extracting(TelemetryLocalStorage::getNewIssuesFoundCount, TelemetryLocalStorage::getIssuesFixedCount)
       .containsExactly(2L, 1L));
+  }
+
+  @SonarLintTest
+  void it_should_count_a_known_issue_stored_before_the_upgrade_as_fixed_only_once(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var filePath = createFile(baseDir, "sample.py", "print('hello')\n");
+    var pythonFile = startBackendWithPythonFile(harness, baseDir, filePath);
+    var staleIssue = KnownFinding.forStorage(UUID.randomUUID(), null, new TextRangeWithHash(1, 0, 1, 14, "hash"), new LineWithHash(1, "hash"), "python:S1135", "message",
+      Instant.now(), null);
+    new KnownFindingsRepository(pythonFile.backend().getSonarLintDatabase()).storeKnownIssues(CONFIG_SCOPE, baseDir.relativize(filePath), List.of(staleIssue));
+
+    pythonFile.analyzeAndVerifyNoIssues();
+    pythonFile.analyzeAndVerifyNoIssues();
+
+    await().during(Duration.ofMillis(500)).untilAsserted(() -> assertThat(pythonFile.backend().telemetryFileContent())
+      .extracting(TelemetryLocalStorage::getNewIssuesFoundCount, TelemetryLocalStorage::getIssuesFixedCount)
+      .containsExactly(0L, 1L));
+  }
+
+  private static PythonFile startBackendWithPythonFile(SonarLintTestHarness harness, Path baseDir, Path filePath) {
+    var fileUri = filePath.toUri();
+    var fakeClient = harness.newFakeClient()
+      .withInitialFs(CONFIG_SCOPE, baseDir, List.of(new ClientFileDto(fileUri, baseDir.relativize(filePath), CONFIG_SCOPE, false, null, filePath, null, Language.PYTHON, true)))
+      .build();
+    var backend = harness.newBackend()
+      .withConnectedEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
+      .withUnboundConfigScope(CONFIG_SCOPE)
+      .withTelemetryEnabled()
+      .start(fakeClient);
+    return new PythonFile(fakeClient, backend, fileUri);
+  }
+
+  private record PythonFile(SonarLintBackendFixture.FakeSonarLintRpcClient client, SonarLintTestRpcServer backend, URI uri) {
+    List<RaisedIssueDto> analyze() {
+      return analyzeFileAndGetIssues(uri, client, backend, CONFIG_SCOPE);
+    }
+
+    void analyzeAndVerifyNoIssues() {
+      analyzeFilesAndVerifyNoIssues(List.of(uri), client, backend, CONFIG_SCOPE);
+    }
   }
 
   @SonarLintTest

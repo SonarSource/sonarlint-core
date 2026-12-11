@@ -54,11 +54,9 @@ public class IssueMatcher<LEFT, RIGHT> {
 
   private final Map<MatchingCriterionFactory, Map<MatchingCriterion, List<RIGHT>>> rightIssuesByCriterion = new HashMap<>();
   private final MatchingAttributesMapper<RIGHT> rightMapper;
-  private final Collection<RIGHT> rightIssues;
 
   public IssueMatcher(MatchingAttributesMapper<RIGHT> rightMapper, Collection<RIGHT> rightIssues) {
     this.rightMapper = rightMapper;
-    this.rightIssues = new ArrayList<>(rightIssues);
     for (var matchingCriterion : MATCHING_CRITERIA) {
       var issuesByCriterion = new HashMap<MatchingCriterion, List<RIGHT>>();
       for (RIGHT right : rightIssues) {
@@ -98,17 +96,12 @@ public class IssueMatcher<LEFT, RIGHT> {
   }
 
   private void removeRight(RIGHT right) {
-    rightIssues.remove(right);
     MATCHING_CRITERIA.forEach(criterion -> {
       var rights = rightIssuesByCriterion.get(criterion).get(criterion.build(right, rightMapper));
       if (rights != null) {
         rights.remove(right);
       }
     });
-  }
-
-  public int getUnmatchedIssuesCount() {
-    return rightIssues.size();
   }
 
   private interface MatchingCriterion {
