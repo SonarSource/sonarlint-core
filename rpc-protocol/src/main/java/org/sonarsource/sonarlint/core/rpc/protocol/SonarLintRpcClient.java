@@ -297,7 +297,8 @@ public interface SonarLintRpcClient {
    * and when the server does not expose the hotspot API. The IDE can use it to hide the Security Hotspots UI.
    */
   @JsonNotification
-  void didChangeHotspotsAvailability(DidChangeHotspotsAvailabilityParams params);
+  default void didChangeHotspotsAvailability(DidChangeHotspotsAvailabilityParams params) {
+  }
 
   /**
    * Called when clients should update the issues list in the UI. This can happen in several situations:

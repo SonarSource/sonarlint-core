@@ -30,7 +30,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.analysis.NodeJsService;
@@ -82,7 +85,8 @@ public class PluginsService {
   private final BinariesArtifactSource binariesArtifactSource;
   private final LanguageSupportRepository languageSupportRepository;
   private final ExecutorService pluginDownloadExecutor;
-  private final Object pluginsLoadLock = new Object();
+  private final Object embeddedPluginsLoadLock = new Object();
+  private final Map<String, Object> pluginsLoadLocks = new ConcurrentHashMap<>();
 
   public PluginsService(PluginsRepository pluginsRepository, SkippedPluginsRepository skippedPluginsRepository,
     StorageService storageService, InitializeParams params, ConnectionConfigurationRepository connectionConfigurationRepository,
@@ -346,38 +350,28 @@ public class PluginsService {
   }
 
   public PluginsConfiguration getEmbeddedPlugins() {
-    var cached = pluginsRepository.getEmbeddedPlugins();
-    if (cached != null) {
-      return cached;
-    }
-    PluginsConfiguration loaded;
-    // Serialize the check-load-cache: without it two threads (e.g. the synchronizer and the hotspots availability evaluation) can both
-    // see an empty cache, both load a classloader, and the loser of setXxx is never cached and never closed, leaking its JAR handle.
-    synchronized (pluginsLoadLock) {
-      loaded = pluginsRepository.getEmbeddedPlugins();
-      if (loaded != null) {
-        return loaded;
-      }
-      loaded = loadPlugins(null);
-      pluginsRepository.setEmbeddedPlugins(loaded);
-    }
-    return publishStatusesAndStart(null, loaded);
+    return getOrLoad(null, pluginsRepository::getEmbeddedPlugins, pluginsRepository::setEmbeddedPlugins);
   }
 
   public PluginsConfiguration getPlugins(String connectionId) {
-    var cached = pluginsRepository.getPlugins(connectionId);
+    return getOrLoad(connectionId, () -> pluginsRepository.getPlugins(connectionId), config -> pluginsRepository.setPlugins(connectionId, config));
+  }
+
+  private PluginsConfiguration getOrLoad(@Nullable String connectionId, Supplier<PluginsConfiguration> cache, Consumer<PluginsConfiguration> store) {
+    var cached = cache.get();
     if (cached != null) {
       return cached;
     }
     PluginsConfiguration loaded;
-    // See getEmbeddedPlugins: loading the same plugins twice concurrently would orphan one classloader and leak its JAR handle.
-    synchronized (pluginsLoadLock) {
-      loaded = pluginsRepository.getPlugins(connectionId);
+    // Loading fetches the plugin list from the server, so the lock is per connection (and one for the embedded plugins): a slow server must not block the others.
+    // Without it, two threads can both see an empty cache and both load a classloader; the loser of the store is never cached and never closed, leaking its JAR handle.
+    synchronized (connectionId == null ? embeddedPluginsLoadLock : pluginsLoadLocks.computeIfAbsent(connectionId, key -> new Object())) {
+      loaded = cache.get();
       if (loaded != null) {
         return loaded;
       }
       loaded = loadPlugins(connectionId);
-      pluginsRepository.setPlugins(connectionId, loaded);
+      store.accept(loaded);
     }
     return publishStatusesAndStart(connectionId, loaded);
   }

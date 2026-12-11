@@ -115,6 +115,7 @@ public class HotspotSynchronizationService {
       .collect(Collectors.toCollection(LinkedHashSet::new));
     var hotspotsUpdater = new ServerHotspotUpdater(storage, new HotspotDownloader(enabledLanguagesToSync));
     hotspotsUpdater.updateForFile(serverApi.hotspot(), projectKey, serverRelativeFilePath, branchName, cancelMonitor);
+    hotspotsAvailabilityService.onHotspotApiFound(connectionId);
   }
 
 }

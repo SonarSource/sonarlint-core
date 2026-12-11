@@ -87,9 +87,14 @@ public class HotspotsAvailabilityService {
   public void onBindingConfigChanged(BindingConfigChangedEvent event) {
     var scopeId = event.configScopeId();
     executorService.execute(() -> {
-      evaluateScope(scopeId);
-      configurationRepository.getChildrenWithInheritedBinding(scopeId).forEach(this::evaluateScope);
+      evaluateScopeAndDescendants(scopeId);
     });
+  }
+
+  private void evaluateScopeAndDescendants(String scopeId) {
+    evaluateScope(scopeId);
+    // only the children that inherit the binding follow it, at any depth
+    configurationRepository.getChildrenWithInheritedBinding(scopeId).forEach(this::evaluateScopeAndDescendants);
   }
 
   /**
@@ -117,7 +122,8 @@ public class HotspotsAvailabilityService {
 
   @EventListener
   public void onConfigurationScopeRemoved(ConfigurationScopeRemovedEvent event) {
-    lastPublishedByScopeId.remove(event.getRemovedConfigurationScopeId());
+    // on the executor, so that it cannot interleave with an evaluation of that scope that is already running
+    executorService.execute(() -> lastPublishedByScopeId.remove(event.getRemovedConfigurationScopeId()));
   }
 
   @EventListener
