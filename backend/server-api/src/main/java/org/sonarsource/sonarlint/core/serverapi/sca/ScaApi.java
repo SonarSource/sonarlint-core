@@ -54,6 +54,7 @@ public class ScaApi {
 
     var allIssuesReleases = new ArrayList<GetIssuesReleasesResponse.IssuesRelease>();
 
+    var pagination = new ServerApiHelper.PaginationParams("pageIndex", "pageSize", false);
     if (serverApiHelper.isSonarCloud()) {
       serverApiHelper.apiGetPaginated(
         url,
@@ -61,10 +62,8 @@ public class ScaApi {
         r -> r.page().total(),
         RawIssuesReleasesPage::issuesReleases,
         item -> allIssuesReleases.add(parseIssueRelease(item)),
-        false,
-        cancelMonitor,
-        "pageIndex",
-        "pageSize");
+        pagination,
+        cancelMonitor);
     } else {
       serverApiHelper.getPaginated(
         url,
@@ -72,10 +71,8 @@ public class ScaApi {
         r -> r.page().total(),
         RawIssuesReleasesPage::issuesReleases,
         item -> allIssuesReleases.add(parseIssueRelease(item)),
-        false,
-        cancelMonitor,
-        "pageIndex",
-        "pageSize");
+        pagination,
+        cancelMonitor);
     }
     return new GetIssuesReleasesResponse(allIssuesReleases, new GetIssuesReleasesResponse.Page(allIssuesReleases.size()));
   }

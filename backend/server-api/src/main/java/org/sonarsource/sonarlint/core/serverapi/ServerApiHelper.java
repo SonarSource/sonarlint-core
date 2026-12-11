@@ -298,49 +298,46 @@ public class ServerApiHelper {
 
   public <G, F> boolean getPaginated(String relativeUrlWithoutPaginationParams, CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal,
     Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, boolean limitToTwentyPages, SonarLintCancelMonitor cancelChecker) {
-    return getPaginated(relativeUrlWithoutPaginationParams, responseParser, getPagingTotal, itemExtractor, itemConsumer, limitToTwentyPages, cancelChecker, "p", "ps");
+    return getPaginated(relativeUrlWithoutPaginationParams, responseParser, getPagingTotal, itemExtractor, itemConsumer,
+      new PaginationParams("p", "ps", limitToTwentyPages), cancelChecker);
   }
 
   public <G, F> boolean getPaginated(String relativeUrlWithoutPaginationParams, CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal,
-    Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, boolean limitToTwentyPages, SonarLintCancelMonitor cancelChecker, String pageFieldName,
-    String pageSizeFieldName) {
+    Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, PaginationParams pagination, SonarLintCancelMonitor cancelChecker) {
     var baseUrl = buildEndpointUrl(relativeUrlWithoutPaginationParams);
-    return getPaginatedBaseUrl(baseUrl, responseParser, getPagingTotal, itemExtractor,
-      itemConsumer, limitToTwentyPages, cancelChecker, pageFieldName,
-      pageSizeFieldName);
+    return getPaginatedBaseUrl(baseUrl, responseParser, getPagingTotal, itemExtractor, itemConsumer, pagination, cancelChecker);
   }
 
   public <G, F> boolean apiGetPaginated(String relativeUrlWithoutPaginationParams, CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal,
-    Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, boolean limitToTwentyPages, SonarLintCancelMonitor cancelChecker, String pageFieldName,
-    String pageSizeFieldName) {
+    Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, PaginationParams pagination, SonarLintCancelMonitor cancelChecker) {
     var baseUrl = buildApiEndpointUrl(relativeUrlWithoutPaginationParams);
-    return getPaginatedBaseUrl(baseUrl, responseParser, getPagingTotal, itemExtractor,
-      itemConsumer, limitToTwentyPages, cancelChecker, pageFieldName,
-      pageSizeFieldName);
+    return getPaginatedBaseUrl(baseUrl, responseParser, getPagingTotal, itemExtractor, itemConsumer, pagination, cancelChecker);
   }
 
   private <G, F> boolean getPaginatedBaseUrl(String baseUrl, CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal,
-    Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, boolean limitToTwentyPages, SonarLintCancelMonitor cancelChecker, String pageFieldName,
-    String pageSizeFieldName) {
+    Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, PaginationParams pagination, SonarLintCancelMonitor cancelChecker) {
     var page = 0;
     do {
       page++;
       var currentPage = page;
       var fullUrl = baseUrl + (baseUrl.contains("?") ? "&" : "?") +
-        pageSizeFieldName + "=" + PAGE_SIZE + "&" + pageFieldName + "=" + currentPage;
-      var isLastPage = ServerApiHelper.processTimed(
+        pagination.pageSizeFieldName() + "=" + PAGE_SIZE + "&" + pagination.pageFieldName() + "=" + currentPage;
+      var isLastPage = Boolean.TRUE.equals(ServerApiHelper.processTimed(
         () -> rawGetUrl(fullUrl, cancelChecker),
         response -> processPage(responseParser, getPagingTotal, itemExtractor, itemConsumer, currentPage, response),
-        duration -> LOG.debug("Page downloaded in {}ms", duration));
+        duration -> LOG.debug("Page downloaded in {}ms", duration)));
       if (isLastPage) {
         return true;
       }
-      if (limitToTwentyPages && page >= MAX_PAGES) {
+      if (pagination.limitToTwentyPages() && page >= MAX_PAGES) {
         LOG.debug("Limiting number of requested pages from '{}' to {}. Some of the data won't be fetched", baseUrl, MAX_PAGES);
         return false;
       }
     } while (!cancelChecker.isCanceled());
     return false;
+  }
+
+  public record PaginationParams(String pageFieldName, String pageSizeFieldName, boolean limitToTwentyPages) {
   }
 
   private static <F, G> boolean processPage(CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal, Function<G, List<F>> itemExtractor,
