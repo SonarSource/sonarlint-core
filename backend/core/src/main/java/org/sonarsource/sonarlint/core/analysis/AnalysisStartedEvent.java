@@ -23,12 +23,14 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
 import org.sonarsource.sonarlint.core.analysis.api.ClientInputFile;
 
 import static java.util.stream.Collectors.toSet;
+import static java.util.stream.Collectors.toUnmodifiableMap;
 
 public class AnalysisStartedEvent {
   private final String configurationScopeId;
@@ -61,6 +63,14 @@ public class AnalysisStartedEvent {
 
   public Set<URI> getFileUris() {
     return files.stream().map(ClientInputFile::uri).collect(toSet());
+  }
+
+  public Map<URI, Path> getFileRelativePathsByUri() {
+    return files.stream().collect(toUnmodifiableMap(ClientInputFile::uri, AnalysisStartedEvent::toRelativePath));
+  }
+
+  private static Path toRelativePath(ClientInputFile clientInputFile) {
+    return Path.of(clientInputFile.relativePath());
   }
 
   public UnaryOperator<String> getFileContentProvider() {

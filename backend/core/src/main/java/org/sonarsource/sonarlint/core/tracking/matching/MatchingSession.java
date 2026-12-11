@@ -19,6 +19,7 @@
  */
 package org.sonarsource.sonarlint.core.tracking.matching;
 
+import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -45,16 +46,19 @@ public class MatchingSession {
   private final Map<Path, List<KnownFinding>> previousActiveIssuesByFile = new HashMap<>();
 
   private final IntroductionDateProvider introductionDateProvider;
+  private final Map<URI, Path> relativePathsByUri;
   private final ConcurrentHashMap<Path, List<TrackedIssue>> issuesPerFile = new ConcurrentHashMap<>();
   private final ConcurrentHashMap<Path, List<TrackedIssue>> securityHotspotsPerFile = new ConcurrentHashMap<>();
   private final Set<Path> relativePathsInvolved = new HashSet<>();
   private final Set<UUID> newlyFoundIssueIds = ConcurrentHashMap.newKeySet();
   private long newIssuesFound = 0;
 
-  public MatchingSession(KnownFindings previousFindings, IntroductionDateProvider introductionDateProvider, Set<String> activeRuleKeys) {
+  public MatchingSession(KnownFindings previousFindings, IntroductionDateProvider introductionDateProvider, Set<String> activeRuleKeys,
+    Map<URI, Path> relativePathsByUri) {
     previousFindings.getIssuesPerFile().forEach((path, issues) -> initFileIssues(path, issues, activeRuleKeys));
     previousFindings.getSecurityHotspotsPerFile().forEach(this::initFileHotspots);
     this.introductionDateProvider = introductionDateProvider;
+    this.relativePathsByUri = Map.copyOf(relativePathsByUri);
   }
 
   private void initFileIssues(Path path, List<KnownFinding> issues, Set<String> activeRuleKeys) {
@@ -192,9 +196,22 @@ public class MatchingSession {
     return newIssuesFound;
   }
 
-  public Map<Path, List<KnownFinding>> getUnmatchedActiveIssuesByFile() {
+  public Map<Path, List<KnownFinding>> getUnmatchedActiveIssuesByFile(Set<URI> failedFileUris) {
+    var failedPaths = resolveFailedPaths(failedFileUris);
     return previousActiveIssuesByFile.entrySet().stream()
+      .filter(entry -> !isFailedFile(entry, failedPaths))
       .collect(Collectors.toMap(Map.Entry::getKey, entry -> unmatchedIssues(entry.getKey(), entry.getValue())));
+  }
+
+  private Set<Path> resolveFailedPaths(Set<URI> failedFileUris) {
+    return failedFileUris.stream()
+      .map(relativePathsByUri::get)
+      .filter(Objects::nonNull)
+      .collect(Collectors.toSet());
+  }
+
+  private static boolean isFailedFile(Map.Entry<Path, List<KnownFinding>> entry, Set<Path> failedPaths) {
+    return failedPaths.contains(entry.getKey());
   }
 
   private List<KnownFinding> unmatchedIssues(Path relativePath, List<KnownFinding> previousActiveIssues) {

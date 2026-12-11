@@ -171,7 +171,7 @@ public class TrackingService {
       findingsSynchronizationService.refreshServerFindings(configurationScopeId, matchingSession.getRelativePathsInvolved());
     }
     var result = matchWithServerFindings(configurationScopeId, matchingSession);
-    persistSessionResults(configurationScopeId, matchingSession, result);
+    persistSessionResults(configurationScopeId, matchingSession, result, event.getFailedAnalysisFiles());
     reportingService.reportTrackedFindings(configurationScopeId, analysisId, result.issuesToReport, result.hotspotsToReport);
   }
 
@@ -204,9 +204,9 @@ public class TrackingService {
     return new MatchingResult(issuesToReport, hotspotsToReport);
   }
 
-  private void persistSessionResults(String configurationScopeId, MatchingSession matchingSession, MatchingResult result) {
+  private void persistSessionResults(String configurationScopeId, MatchingSession matchingSession, MatchingResult result, Set<URI> failedAnalysisFiles) {
     var fixedIssuesCount = matchingSessionPersister.persist(configurationScopeId, result.issuesToReport, result.hotspotsToReport,
-      matchingSession.getUnmatchedActiveIssuesByFile(), Instant.now());
+      matchingSession.getUnmatchedActiveIssuesByFile(failedAnalysisFiles), Instant.now());
     eventPublisher.publishEvent(new MatchingSessionEndedEvent(matchingSession.countNewIssues(), fixedIssuesCount));
   }
 
@@ -294,7 +294,7 @@ public class TrackingService {
       .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadSecurityHotspotsForFile(configurationScopeId, relativePath)));
     var introductionDateProvider = getIntroductionDateProvider(configurationScopeId, fileRelativePaths, fileUris, event.getFileContentProvider());
     var previousFindings = new KnownFindings(issuesByRelativePath, hotspotsByRelativePath);
-    return new MatchingSession(previousFindings, introductionDateProvider, event.getActiveRuleKeys());
+    return new MatchingSession(previousFindings, introductionDateProvider, event.getActiveRuleKeys(), event.getFileRelativePathsByUri());
   }
 
   private IntroductionDateProvider getIntroductionDateProvider(String configurationScopeId, Set<Path> fileRelativePaths, Set<URI> fileUris,

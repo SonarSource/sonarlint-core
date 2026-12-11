@@ -43,6 +43,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.commons.LineWithHash;
 import org.sonarsource.sonarlint.core.commons.api.TextRangeWithHash;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.analysis.AnalyzeFilesAndTrackParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.binding.BindingSuggestionOrigin;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.file.DidUpdateFileSystemParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.hotspot.OpenHotspotInBrowserParams;
@@ -79,6 +80,7 @@ import org.sonarsource.sonarlint.core.test.utils.SonarLintBackendFixture;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
+import org.sonarsource.sonarlint.core.test.utils.plugins.Plugin;
 import utils.TestPlugin;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -773,6 +775,28 @@ class TelemetryMediumTests {
   }
 
   @SonarLintTest
+  void it_should_not_count_an_issue_as_fixed_when_the_file_fails_to_analyze(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var validContent = "<?php\n// TODO try this\n";
+    var brokenContent = """
+      <?php
+      function writeMsg($fname) {
+          echo "Hello world!;
+      }
+      """;
+    var filePath = createFile(baseDir, "sample.php", validContent);
+    var phpFile = startBackendWithPhpFile(harness, baseDir, filePath);
+    assertThat(phpFile.analyze()).hasSize(1);
+
+    phpFile.updateContent(baseDir, filePath, brokenContent);
+    phpFile.analyzeExpectingFailure();
+    phpFile.updateContent(baseDir, filePath, validContent);
+    assertThat(phpFile.analyze()).hasSize(1);
+
+    var backend = phpFile.backend();
+    await().during(Duration.ofMillis(500)).untilAsserted(() -> assertTelemetryIssueCounts(backend, 1L, 0L));
+  }
+
+  @SonarLintTest
   void it_should_count_a_known_issue_stored_before_the_upgrade_as_fixed_only_once(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var filePath = createFile(baseDir, "sample.py", "print('hello')\n");
     var pythonFile = startBackendWithPythonFile(harness, baseDir, filePath);
@@ -788,26 +812,51 @@ class TelemetryMediumTests {
       .containsExactly(0L, 1L));
   }
 
-  private static PythonFile startBackendWithPythonFile(SonarLintTestHarness harness, Path baseDir, Path filePath) {
+  private static void assertTelemetryIssueCounts(SonarLintTestRpcServer backend, long expectedNew, long expectedFixed) {
+    assertThat(backend.telemetryFileContent())
+      .extracting(TelemetryLocalStorage::getNewIssuesFoundCount, TelemetryLocalStorage::getIssuesFixedCount)
+      .containsExactly(expectedNew, expectedFixed);
+  }
+
+  private static AnalyzedFile startBackendWithPythonFile(SonarLintTestHarness harness, Path baseDir, Path filePath) {
+    return startBackendWithFile(harness, baseDir, filePath, Language.PYTHON, TestPlugin.PYTHON);
+  }
+
+  private static AnalyzedFile startBackendWithPhpFile(SonarLintTestHarness harness, Path baseDir, Path filePath) {
+    return startBackendWithFile(harness, baseDir, filePath, Language.PHP, TestPlugin.PHP);
+  }
+
+  private static AnalyzedFile startBackendWithFile(SonarLintTestHarness harness, Path baseDir, Path filePath, Language language, Plugin plugin) {
     var fileUri = filePath.toUri();
     var fakeClient = harness.newFakeClient()
-      .withInitialFs(CONFIG_SCOPE, baseDir, List.of(new ClientFileDto(fileUri, baseDir.relativize(filePath), CONFIG_SCOPE, false, null, filePath, null, Language.PYTHON, true)))
+      .withInitialFs(CONFIG_SCOPE, baseDir, List.of(new ClientFileDto(fileUri, baseDir.relativize(filePath), CONFIG_SCOPE, false, null, filePath, null, language, true)))
       .build();
     var backend = harness.newBackend()
-      .withConnectedEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
+      .withConnectedEmbeddedPluginAndEnabledLanguage(plugin)
       .withUnboundConfigScope(CONFIG_SCOPE)
       .withTelemetryEnabled()
       .start(fakeClient);
-    return new PythonFile(fakeClient, backend, fileUri);
+    return new AnalyzedFile(fakeClient, backend, fileUri, language);
   }
 
-  private record PythonFile(SonarLintBackendFixture.FakeSonarLintRpcClient client, SonarLintTestRpcServer backend, URI uri) {
+  private record AnalyzedFile(SonarLintBackendFixture.FakeSonarLintRpcClient client, SonarLintTestRpcServer backend, URI uri, Language language) {
     List<RaisedIssueDto> analyze() {
       return analyzeFileAndGetIssues(uri, client, backend, CONFIG_SCOPE);
     }
 
     void analyzeAndVerifyNoIssues() {
       analyzeFilesAndVerifyNoIssues(List.of(uri), client, backend, CONFIG_SCOPE);
+    }
+
+    void analyzeExpectingFailure() {
+      var analysisResult = backend.getAnalysisService().analyzeFilesAndTrack(
+        new AnalyzeFilesAndTrackParams(CONFIG_SCOPE, UUID.randomUUID(), List.of(uri), Map.of(), true)).join();
+      assertThat(analysisResult.getFailedAnalysisFiles()).containsExactly(uri);
+    }
+
+    void updateContent(Path baseDir, Path filePath, String newContent) {
+      var updatedFile = new ClientFileDto(uri, baseDir.relativize(filePath), CONFIG_SCOPE, false, null, filePath, newContent, language, true);
+      backend.getFileService().didUpdateFileSystem(new DidUpdateFileSystemParams(List.of(), List.of(updatedFile), List.of()));
     }
 
     void setRuleEnabled(String ruleKey, boolean enabled) {
