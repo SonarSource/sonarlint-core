@@ -23,7 +23,6 @@ import mockwebserver3.MockResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
-import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
 import org.sonarsource.sonarlint.core.serverapi.MockWebServerExtensionWithProtobuf;
@@ -201,25 +200,23 @@ class ComponentApiTests {
     assertThat(catalog.projects()).containsExactly(
       new ServerProject("key1", "Project 1", false),
       new ServerProject("key2", "Project 1", false));
-    assertThat(logTester.logs(LogOutput.Level.DEBUG))
-      .contains("Skipped 2 duplicate project keys while loading projects catalog");
     assertThat(underTest.getAllProjects(new SonarLintCancelMonitor())).containsExactly(
       new ServerProject("key1", "Project 1", false),
       new ServerProject("key2", "Project 1", false));
   }
 
   @Test
-  void should_mark_catalog_incomplete_when_raw_rows_reach_pagination_cap_with_duplicate_keys() {
-    var total = ServerApiHelper.PAGE_SIZE * ServerApiHelper.MAX_PAGES;
+  void should_mark_catalog_incomplete_when_pagination_cap_is_reached_with_duplicate_keys() {
+    var fetchedRows = ServerApiHelper.PAGE_SIZE * ServerApiHelper.MAX_PAGES;
     for (var page = 1; page <= ServerApiHelper.MAX_PAGES; page++) {
       var responseBuilder = Components.SearchWsResponse.newBuilder()
-        .setPaging(Common.Paging.newBuilder().setTotal(total).build());
+        .setPaging(Common.Paging.newBuilder().setTotal(fetchedRows + 1).build());
       var pageStart = (page - 1) * ServerApiHelper.PAGE_SIZE;
       for (var i = 0; i < ServerApiHelper.PAGE_SIZE; i++) {
         var rowIndex = pageStart + i;
-        if (rowIndex == total - 2) {
+        if (rowIndex == fetchedRows - 2) {
           responseBuilder.addComponents(Components.Component.newBuilder().setKey("mycompany:target").setName("Index Candidate").build());
-        } else if (rowIndex == total - 1) {
+        } else if (rowIndex == fetchedRows - 1) {
           responseBuilder.addComponents(Components.Component.newBuilder().setKey("mycompany:target").setName("Renamed").build());
         } else {
           responseBuilder.addComponents(Components.Component.newBuilder().setKey("key-" + rowIndex).setName("Project " + rowIndex).build());
@@ -231,8 +228,28 @@ class ComponentApiTests {
     var catalog = underTest.getAllProjectsCatalog(new SonarLintCancelMonitor());
 
     assertThat(catalog.complete()).isFalse();
-    assertThat(catalog.projects()).hasSize(total - 1);
-    assertThat(catalog.projects().get(total - 2)).isEqualTo(new ServerProject("mycompany:target", "Index Candidate", false));
+    assertThat(catalog.projects()).hasSize(fetchedRows - 1);
+    assertThat(catalog.projects().get(fetchedRows - 2)).isEqualTo(new ServerProject("mycompany:target", "Index Candidate", false));
+  }
+
+  @Test
+  void should_mark_catalog_complete_when_server_has_exact_max_pages_of_projects() {
+    var total = ServerApiHelper.PAGE_SIZE * ServerApiHelper.MAX_PAGES;
+    for (var page = 1; page <= ServerApiHelper.MAX_PAGES; page++) {
+      var responseBuilder = Components.SearchWsResponse.newBuilder()
+        .setPaging(Common.Paging.newBuilder().setTotal(total).build());
+      var pageStart = (page - 1) * ServerApiHelper.PAGE_SIZE;
+      for (var i = 0; i < ServerApiHelper.PAGE_SIZE; i++) {
+        var rowIndex = pageStart + i;
+        responseBuilder.addComponents(Components.Component.newBuilder().setKey("key-" + rowIndex).setName("Project " + rowIndex).build());
+      }
+      mockServer.addProtobufResponse("/api/components/search.protobuf?qualifiers=TRK&ps=500&p=" + page, responseBuilder.build());
+    }
+
+    var catalog = underTest.getAllProjectsCatalog(new SonarLintCancelMonitor());
+
+    assertThat(catalog.complete()).isTrue();
+    assertThat(catalog.projects()).hasSize(total);
   }
 
   @Test

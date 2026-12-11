@@ -173,13 +173,9 @@ public class SonarProjectsCache {
     try {
       catalog = sonarQubeClientManager.withActiveClientAndReturn(connectionId,
           s -> s.component().getAllProjectsCatalog(cancelMonitor))
-        .orElse(null);
+        .orElseGet(() -> new ServerProjectsCatalog(List.of(), false));
     } catch (Exception e) {
       LOG.error("Error while querying projects from connection '{}'", connectionId, e);
-      return CachedProjectIndex.incomplete();
-    }
-    if (catalog == null || catalog.projects().isEmpty()) {
-      LOG.debug("No projects found for connection '{}'", connectionId);
       return CachedProjectIndex.incomplete();
     }
 
@@ -195,10 +191,7 @@ public class SonarProjectsCache {
     }
 
     private Set<ServerProject> searchIfComplete(String query) {
-      if (!complete || index.isEmpty()) {
-        return Set.of();
-      }
-      return index.search(query).keySet();
+      return complete ? index.search(query).keySet() : Set.of();
     }
   }
 
