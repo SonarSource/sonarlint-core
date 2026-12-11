@@ -39,8 +39,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongConsumer;
@@ -298,50 +296,52 @@ public class ServerApiHelper {
     return endpointParams.getCdnBaseUrl();
   }
 
-  public <G, F> void getPaginated(String relativeUrlWithoutPaginationParams, CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal,
+  public <G, F> boolean getPaginated(String relativeUrlWithoutPaginationParams, CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal,
     Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, boolean limitToTwentyPages, SonarLintCancelMonitor cancelChecker) {
-    getPaginated(relativeUrlWithoutPaginationParams, responseParser, getPagingTotal, itemExtractor, itemConsumer, limitToTwentyPages, cancelChecker, "p", "ps");
+    return getPaginated(relativeUrlWithoutPaginationParams, responseParser, getPagingTotal, itemExtractor, itemConsumer,
+      new PaginationParams("p", "ps", limitToTwentyPages), cancelChecker);
   }
 
-  public <G, F> void getPaginated(String relativeUrlWithoutPaginationParams, CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal,
-    Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, boolean limitToTwentyPages, SonarLintCancelMonitor cancelChecker, String pageFieldName,
-    String pageSizeFieldName) {
+  public <G, F> boolean getPaginated(String relativeUrlWithoutPaginationParams, CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal,
+    Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, PaginationParams pagination, SonarLintCancelMonitor cancelChecker) {
     var baseUrl = buildEndpointUrl(relativeUrlWithoutPaginationParams);
-    getPaginatedBaseUrl(baseUrl, responseParser, getPagingTotal, itemExtractor,
-      itemConsumer, limitToTwentyPages, cancelChecker, pageFieldName,
-      pageSizeFieldName);
+    return getPaginatedBaseUrl(baseUrl, responseParser, getPagingTotal, itemExtractor, itemConsumer, pagination, cancelChecker);
   }
 
-  public <G, F> void apiGetPaginated(String relativeUrlWithoutPaginationParams, CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal,
-    Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, boolean limitToTwentyPages, SonarLintCancelMonitor cancelChecker, String pageFieldName,
-    String pageSizeFieldName) {
+  public <G, F> boolean apiGetPaginated(String relativeUrlWithoutPaginationParams, CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal,
+    Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, PaginationParams pagination, SonarLintCancelMonitor cancelChecker) {
     var baseUrl = buildApiEndpointUrl(relativeUrlWithoutPaginationParams);
-    getPaginatedBaseUrl(baseUrl, responseParser, getPagingTotal, itemExtractor,
-      itemConsumer, limitToTwentyPages, cancelChecker, pageFieldName,
-      pageSizeFieldName);
+    return getPaginatedBaseUrl(baseUrl, responseParser, getPagingTotal, itemExtractor, itemConsumer, pagination, cancelChecker);
   }
 
-  private <G, F> void getPaginatedBaseUrl(String baseUrl, CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal,
-    Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, boolean limitToTwentyPages, SonarLintCancelMonitor cancelChecker, String pageFieldName,
-    String pageSizeFieldName) {
-    var page = new AtomicInteger(0);
-    var stop = new AtomicBoolean(false);
-    var loaded = new AtomicInteger(0);
+  private <G, F> boolean getPaginatedBaseUrl(String baseUrl, CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal,
+    Function<G, List<F>> itemExtractor, Consumer<F> itemConsumer, PaginationParams pagination, SonarLintCancelMonitor cancelChecker) {
+    var page = 0;
     do {
-      page.incrementAndGet();
+      page++;
+      var currentPage = page;
       var fullUrl = baseUrl + (baseUrl.contains("?") ? "&" : "?") +
-        pageSizeFieldName + "=" + PAGE_SIZE + "&" + pageFieldName + "=" + page;
-      ServerApiHelper.consumeTimed(
+        pagination.pageSizeFieldName() + "=" + PAGE_SIZE + "&" + pagination.pageFieldName() + "=" + currentPage;
+      var isLastPage = Boolean.TRUE.equals(ServerApiHelper.processTimed(
         () -> rawGetUrl(fullUrl, cancelChecker),
-        response -> processPage(baseUrl, responseParser, getPagingTotal, itemExtractor, itemConsumer, limitToTwentyPages, page, stop, loaded,
-          response),
-        duration -> LOG.debug("Page downloaded in {}ms", duration));
-    } while (!stop.get() && !cancelChecker.isCanceled());
+        response -> processPage(responseParser, getPagingTotal, itemExtractor, itemConsumer, currentPage, response),
+        duration -> LOG.debug("Page downloaded in {}ms", duration)));
+      if (isLastPage) {
+        return true;
+      }
+      if (pagination.limitToTwentyPages() && page >= MAX_PAGES) {
+        LOG.debug("Limiting number of requested pages from '{}' to {}. Some of the data won't be fetched", baseUrl, MAX_PAGES);
+        return false;
+      }
+    } while (!cancelChecker.isCanceled());
+    return false;
   }
 
-  private static <F, G> void processPage(String baseUrl, CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal, Function<G, List<F>> itemExtractor,
-    Consumer<F> itemConsumer, boolean limitToTwentyPages, AtomicInteger page, AtomicBoolean stop, AtomicInteger loaded,
-    HttpClient.Response response)
+  public record PaginationParams(String pageFieldName, String pageSizeFieldName, boolean limitToTwentyPages) {
+  }
+
+  private static <F, G> boolean processPage(CheckedFunction<InputStream, G> responseParser, Function<G, Number> getPagingTotal, Function<G, List<F>> itemExtractor,
+    Consumer<F> itemConsumer, int page, HttpClient.Response response)
     throws IOException {
     if (!response.isSuccessful()) {
       throw handleError(response);
@@ -359,16 +359,11 @@ public class ServerApiHelper {
         LOG.warn("Skipping malformed server item", e);
         Sentry.captureException(e);
       }
-      loaded.incrementAndGet();
     }
     var isEmpty = items.isEmpty();
     var pagingTotal = getPagingTotal.apply(protoBufResponse).longValue();
     // SONAR-9150 Some WS used to miss the paging information, so iterate until response is empty
-    stop.set(isEmpty || (pagingTotal > 0 && (long) page.get() * PAGE_SIZE >= pagingTotal));
-    if (!stop.get() && limitToTwentyPages && page.get() >= MAX_PAGES) {
-      stop.set(true);
-      LOG.debug("Limiting number of requested pages from '{}' to {}. Some of the data won't be fetched", baseUrl, MAX_PAGES);
-    }
+    return isEmpty || (pagingTotal > 0 && (long) page * PAGE_SIZE >= pagingTotal);
   }
 
   public HttpClient.AsyncRequest getEventStream(String path, HttpConnectionListener connectionListener, Consumer<String> messageConsumer) {

@@ -82,7 +82,7 @@ class ServerApiHelperTests {
     var cause = new IllegalArgumentException("invalid input");
     var rejected = new InvalidServerItemException("bad item", cause);
 
-    mockServer.serverApiHelper().getPaginated("/items",
+    var complete = mockServer.serverApiHelper().getPaginated("/items",
       body -> List.of(new String(body.readAllBytes(), StandardCharsets.UTF_8).split(",")),
       page -> 501, page -> page, item -> {
         if ("bad".equals(item)) {
@@ -91,6 +91,7 @@ class ServerApiHelperTests {
         accepted.add(item);
       }, false, new SonarLintCancelMonitor());
 
+    assertThat(complete).isTrue();
     assertThat(accepted).containsExactly("first", "last");
     sentry.verify(() -> Sentry.captureException(rejected), times(2));
     assertThat(rejected).hasCause(cause);
@@ -102,10 +103,29 @@ class ServerApiHelperTests {
       mockServer.addStringResponse("/items?ps=500&p=" + page, "bad");
     }
     var rejected = new InvalidServerItemException("bad item");
-    mockServer.serverApiHelper().getPaginated("/items", body -> List.of("bad"), page -> 0, page -> page,
+    var complete = mockServer.serverApiHelper().getPaginated("/items", body -> List.of("bad"), page -> 0, page -> page,
       item -> { throw rejected; }, true, new SonarLintCancelMonitor());
 
+    assertThat(complete).isFalse();
     sentry.verify(() -> Sentry.captureException(rejected), times(ServerApiHelper.MAX_PAGES));
+  }
+
+  @Test
+  void should_return_false_when_pagination_is_cancelled_before_completion() {
+    mockServer.addStringResponse("/items?ps=500&p=1", "first");
+    mockServer.addStringResponse("/items?ps=500&p=2", "second");
+    var cancelMonitor = new SonarLintCancelMonitor();
+    var accepted = new ArrayList<String>();
+
+    var complete = mockServer.serverApiHelper().getPaginated("/items",
+      body -> List.of(new String(body.readAllBytes(), StandardCharsets.UTF_8)),
+      page -> 501, page -> page, item -> {
+        accepted.add(item);
+        cancelMonitor.cancel();
+      }, false, cancelMonitor);
+
+    assertThat(complete).isFalse();
+    assertThat(accepted).containsExactly("first");
   }
 
   @ParameterizedTest
