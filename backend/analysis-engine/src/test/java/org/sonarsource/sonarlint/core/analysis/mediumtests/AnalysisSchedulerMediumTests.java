@@ -75,7 +75,7 @@ import static org.awaitility.Awaitility.await;
 class AnalysisSchedulerMediumTests {
   @RegisterExtension
   private static final SonarLintLogTester logTester = new SonarLintLogTester(true);
-  private static final Consumer<List<ClientInputFile>> NO_OP_ANALYSIS_STARTED_CONSUMER = inputFiles -> {
+  private static final Consumer<AnalysisConfiguration> NO_OP_ANALYSIS_STARTED_CONSUMER = configuration -> {
   };
   private static final Supplier<Boolean> ANALYSIS_READY_SUPPLIER = () -> true;
   private static final Consumer<Issue> NO_OP_ISSUE_LISTENER = issue -> {
@@ -164,7 +164,7 @@ class AnalysisSchedulerMediumTests {
       .setBaseDir(baseDir)
       .build();
     var analyzeCommand = new AnalyzeCommand("moduleKey", UUID.randomUUID(), TriggerType.FORCED, () -> analysisConfig, NO_OP_ISSUE_LISTENER, null, progressMonitor, TASK_MANAGER,
-      inputFiles -> pause(300), ANALYSIS_READY_SUPPLIER, Set.of(), Map.of());
+      configuration -> pause(300), ANALYSIS_READY_SUPPLIER, Set.of(), Map.of());
     analysisScheduler.post(analyzeCommand);
     // let the engine run the first command
     Thread.sleep(100);
@@ -191,7 +191,7 @@ class AnalysisSchedulerMediumTests {
       .setBaseDir(baseDir)
       .build();
     var analyzeCommand = new AnalyzeCommand("moduleKey", UUID.randomUUID(), TriggerType.FORCED, () -> analysisConfig, NO_OP_ISSUE_LISTENER, null, progressMonitor, TASK_MANAGER,
-      inputFiles -> pause(300), ANALYSIS_READY_SUPPLIER, Set.of(), Map.of());
+      configuration -> pause(300), ANALYSIS_READY_SUPPLIER, Set.of(), Map.of());
     var secondAnalyzeCommand = new AnalyzeCommand("moduleKey", UUID.randomUUID(), TriggerType.FORCED, () -> analysisConfig, NO_OP_ISSUE_LISTENER, null, progressMonitor,
       TASK_MANAGER, NO_OP_ANALYSIS_STARTED_CONSUMER, ANALYSIS_READY_SUPPLIER, Set.of(), Map.of());
     analysisScheduler.post(analyzeCommand);
@@ -279,7 +279,7 @@ class AnalysisSchedulerMediumTests {
       .build();
     var threadTermination = new AtomicReference<String>();
     var analyzeCommand = new AnalyzeCommand("moduleKey", UUID.randomUUID(), TriggerType.FORCED, () -> analysisConfig, NO_OP_ISSUE_LISTENER, null, progressMonitor, TASK_MANAGER,
-      inputFiles -> {
+      configuration -> {
         try {
           Thread.sleep(3000);
         } catch (InterruptedException e) {
@@ -315,7 +315,7 @@ class AnalysisSchedulerMediumTests {
     var analysisStarted = new CountDownLatch(1);
     var commandReturned = new AtomicBoolean(false);
     var analyzeCommand = new AnalyzeCommand("moduleKey", UUID.randomUUID(), TriggerType.FORCED, () -> analysisConfig, NO_OP_ISSUE_LISTENER, null, progressMonitor, TASK_MANAGER,
-      inputFiles -> {
+      configuration -> {
         analysisStarted.countDown();
         try {
           Thread.sleep(3000);

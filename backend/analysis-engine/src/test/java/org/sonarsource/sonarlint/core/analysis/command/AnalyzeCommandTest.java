@@ -23,15 +23,23 @@ import java.net.URI;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.sonar.api.batch.rule.ActiveRule;
+import org.sonar.api.rule.RuleKey;
 import org.sonarsource.sonarlint.core.analysis.api.AnalysisConfiguration;
 import org.sonarsource.sonarlint.core.analysis.api.TriggerType;
+import org.sonarsource.sonarlint.core.analysis.container.global.ModuleRegistry;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
 import org.sonarsource.sonarlint.core.commons.progress.TaskManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class AnalyzeCommandTest {
   @RegisterExtension
@@ -79,17 +87,60 @@ class AnalyzeCommandTest {
     assertThat(cmd.shouldCancelQueue()).isFalse();
   }
 
+  @Test
+  void it_should_notify_analysis_started_with_the_configuration_of_the_analysis() {
+    var configuration = configurationWithRules(activeRule("java:S1"));
+    var notifiedConfiguration = new AtomicReference<AnalysisConfiguration>();
+    var cmd = newAnalyzeCommand(() -> configuration, notifiedConfiguration::set);
+
+    cmd.execute(mock(ModuleRegistry.class));
+
+    assertThat(notifiedConfiguration).hasValue(configuration);
+  }
+
+  @Test
+  void it_should_notify_analysis_started_with_the_merged_configuration_when_merging_commands() {
+    var olderRule = activeRule("java:S1");
+    var newerRule = activeRule("java:S2");
+    var notifiedConfiguration = new AtomicReference<AnalysisConfiguration>();
+    var olderCmd = newAnalyzeCommand(() -> configurationWithRules(olderRule), notifiedConfiguration::set);
+    var newerCmd = newAnalyzeCommand(() -> configurationWithRules(newerRule), configuration -> {});
+
+    olderCmd.mergeWith(newerCmd).execute(mock(ModuleRegistry.class));
+
+    assertThat(notifiedConfiguration.get().activeRules()).containsExactly(newerRule);
+  }
+
+  private static ActiveRule activeRule(String ruleKey) {
+    var rule = mock(ActiveRule.class);
+    when(rule.ruleKey()).thenReturn(RuleKey.parse(ruleKey));
+    return rule;
+  }
+
+  private static AnalysisConfiguration configurationWithRules(ActiveRule... rules) {
+    return AnalysisConfiguration.builder().addActiveRules(rules).build();
+  }
+
   private static AnalyzeCommand newAnalyzeCommand(Set<URI> files, Map<String, String> extraProps) {
+    return newAnalyzeCommand(() -> AnalysisConfiguration.builder().addInputFiles().build(), configuration -> {}, files, extraProps);
+  }
+
+  private static AnalyzeCommand newAnalyzeCommand(Supplier<AnalysisConfiguration> configurationSupplier, Consumer<AnalysisConfiguration> analysisStarted) {
+    return newAnalyzeCommand(configurationSupplier, analysisStarted, Set.of(), Map.of());
+  }
+
+  private static AnalyzeCommand newAnalyzeCommand(Supplier<AnalysisConfiguration> configurationSupplier, Consumer<AnalysisConfiguration> analysisStarted, Set<URI> files,
+    Map<String, String> extraProps) {
     return new AnalyzeCommand(
       "moduleKey",
       UUID.randomUUID(),
       TriggerType.FORCED,
-      () -> AnalysisConfiguration.builder().addInputFiles().build(),
+      configurationSupplier,
       issue -> {},
       null,
       new SonarLintCancelMonitor(),
       new TaskManager(),
-      inputFiles -> {},
+      analysisStarted,
       () -> true,
       files,
       extraProps

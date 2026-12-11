@@ -115,10 +115,11 @@ public class TrackingService {
   @EventListener
   public void onAnalysisStarted(AnalysisStartedEvent event) {
     var configurationScopeId = event.getConfigurationScopeId();
-    var matchingSession = startMatchingSession(configurationScopeId, event.getFileRelativePaths(), event.getFileUris(), event.getFileContentProvider());
+    var fileUris = event.getFileUris();
+    var matchingSession = startMatchingSession(event, fileUris);
     matchingSessionByAnalysisId.put(event.getAnalysisId(), matchingSession);
-    reportingService.resetFindingsForFiles(configurationScopeId, event.getFileUris());
-    reportingService.initFilesToAnalyze(event.getAnalysisId(), event.getFileUris());
+    reportingService.resetFindingsForFiles(configurationScopeId, fileUris);
+    reportingService.initFilesToAnalyze(event.getAnalysisId(), fileUris);
   }
 
   @EventListener
@@ -284,14 +285,16 @@ public class TrackingService {
       trackedIssue.getCleanCodeAttribute(), trackedIssue.getFileUri());
   }
 
-  private MatchingSession startMatchingSession(String configurationScopeId, Set<Path> fileRelativePaths, Set<URI> fileUris, UnaryOperator<String> fileContentProvider) {
+  private MatchingSession startMatchingSession(AnalysisStartedEvent event, Set<URI> fileUris) {
+    var configurationScopeId = event.getConfigurationScopeId();
+    var fileRelativePaths = event.getFileRelativePaths();
     var issuesByRelativePath = fileRelativePaths.stream()
       .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadIssuesForFile(configurationScopeId, relativePath)));
     var hotspotsByRelativePath = fileRelativePaths.stream()
       .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadSecurityHotspotsForFile(configurationScopeId, relativePath)));
-    var introductionDateProvider = getIntroductionDateProvider(configurationScopeId, fileRelativePaths, fileUris, fileContentProvider);
+    var introductionDateProvider = getIntroductionDateProvider(configurationScopeId, fileRelativePaths, fileUris, event.getFileContentProvider());
     var previousFindings = new KnownFindings(issuesByRelativePath, hotspotsByRelativePath);
-    return new MatchingSession(previousFindings, introductionDateProvider);
+    return new MatchingSession(previousFindings, introductionDateProvider, event.getActiveRuleKeys());
   }
 
   private IntroductionDateProvider getIntroductionDateProvider(String configurationScopeId, Set<Path> fileRelativePaths, Set<URI> fileUris,

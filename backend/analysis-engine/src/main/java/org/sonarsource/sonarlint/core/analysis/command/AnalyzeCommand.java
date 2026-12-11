@@ -24,7 +24,6 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -67,13 +66,13 @@ public class AnalyzeCommand extends Command {
   private final CompletableFuture<AnalysisResults> futureResult;
   private final SonarLintCancelMonitor cancelMonitor;
   private final TaskManager taskManager;
-  private final Consumer<List<ClientInputFile>> analysisStarted;
+  private final Consumer<AnalysisConfiguration> analysisStarted;
   private final Supplier<Boolean> isReadySupplier;
   private final Set<URI> files;
   private final Map<String, String> extraProperties;
 
   public AnalyzeCommand(String moduleKey, UUID analysisId, TriggerType triggerType, Supplier<AnalysisConfiguration> configurationSupplier, Consumer<Issue> issueListener,
-    @Nullable Trace trace, SonarLintCancelMonitor cancelMonitor, TaskManager taskManager, Consumer<List<ClientInputFile>> analysisStarted, Supplier<Boolean> isReadySupplier,
+    @Nullable Trace trace, SonarLintCancelMonitor cancelMonitor, TaskManager taskManager, Consumer<AnalysisConfiguration> analysisStarted, Supplier<Boolean> isReadySupplier,
     Set<URI> files, Map<String, String> extraProperties) {
     this(moduleKey, analysisId, triggerType, configurationSupplier, issueListener, trace, cancelMonitor, taskManager, analysisStarted, isReadySupplier, files, extraProperties,
       issue -> {
@@ -81,14 +80,14 @@ public class AnalyzeCommand extends Command {
   }
 
   public AnalyzeCommand(String moduleKey, UUID analysisId, TriggerType triggerType, Supplier<AnalysisConfiguration> configurationSupplier, Consumer<Issue> issueListener,
-    @Nullable Trace trace, SonarLintCancelMonitor cancelMonitor, TaskManager taskManager, Consumer<List<ClientInputFile>> analysisStarted, Supplier<Boolean> isReadySupplier,
+    @Nullable Trace trace, SonarLintCancelMonitor cancelMonitor, TaskManager taskManager, Consumer<AnalysisConfiguration> analysisStarted, Supplier<Boolean> isReadySupplier,
     Set<URI> files, Map<String, String> extraProperties, Consumer<Issue> issueRetractListener) {
     this(moduleKey, analysisId, triggerType, configurationSupplier, issueListener, trace, cancelMonitor, taskManager, analysisStarted, isReadySupplier, files, extraProperties,
       issueRetractListener, new CompletableFuture<>());
   }
 
   public AnalyzeCommand(String moduleKey, UUID analysisId, TriggerType triggerType, Supplier<AnalysisConfiguration> configurationSupplier, Consumer<Issue> issueListener,
-    @Nullable Trace trace, SonarLintCancelMonitor cancelMonitor, TaskManager taskManager, Consumer<List<ClientInputFile>> analysisStarted, Supplier<Boolean> isReadySupplier,
+    @Nullable Trace trace, SonarLintCancelMonitor cancelMonitor, TaskManager taskManager, Consumer<AnalysisConfiguration> analysisStarted, Supplier<Boolean> isReadySupplier,
     Set<URI> files, Map<String, String> extraProperties, Consumer<Issue> issueRetractListener, CompletableFuture<AnalysisResults> futureResult) {
     this.moduleKey = moduleKey;
     this.analysisId = analysisId;
@@ -171,7 +170,7 @@ public class AnalyzeCommand extends Command {
 
   private AnalysisResults doRunAnalysis(ModuleRegistry moduleRegistry, ProgressIndicator progressIndicator, AnalysisConfiguration configuration) {
     var startTime = System.currentTimeMillis();
-    analysisStarted.accept(configuration.inputFiles());
+    analysisStarted.accept(configuration);
     if (configuration.inputFiles().isEmpty()) {
       LOG.info("No file to analyze");
       futureResult.complete(new AnalysisResults());
