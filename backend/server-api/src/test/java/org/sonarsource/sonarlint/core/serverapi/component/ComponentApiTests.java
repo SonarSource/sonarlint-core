@@ -19,14 +19,17 @@
  */
 package org.sonarsource.sonarlint.core.serverapi.component;
 
+import mockwebserver3.MockResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
-import mockwebserver3.MockResponse;
+import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
 import org.sonarsource.sonarlint.core.serverapi.MockWebServerExtensionWithProtobuf;
+import org.sonarsource.sonarlint.core.serverapi.ServerApiHelper;
 import org.sonarsource.sonarlint.core.serverapi.exception.ServerErrorException;
+import org.sonarsource.sonarlint.core.serverapi.proto.sonarqube.ws.Common;
 import org.sonarsource.sonarlint.core.serverapi.proto.sonarqube.ws.Components;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -177,6 +180,74 @@ class ComponentApiTests {
     assertThat(projects)
       .extracting("key", "name")
       .containsOnly(tuple("projectKey", "projectName"));
+  }
+
+  @Test
+  void should_deduplicate_projects_by_key_keeping_first_occurrence_and_preserving_same_name_projects() {
+    mockServer.addProtobufResponse("/api/components/search.protobuf?qualifiers=TRK&ps=500&p=1", Components.SearchWsResponse.newBuilder()
+      .setPaging(Common.Paging.newBuilder().setTotal(502).build())
+      .addComponents(Components.Component.newBuilder().setKey("key1").setName("Project 1").setIsAiCodeFixEnabled(false).build())
+      .addComponents(Components.Component.newBuilder().setKey("key1").setName("Project 1").setIsAiCodeFixEnabled(false).build())
+      .build());
+    mockServer.addProtobufResponse("/api/components/search.protobuf?qualifiers=TRK&ps=500&p=2", Components.SearchWsResponse.newBuilder()
+      .setPaging(Common.Paging.newBuilder().setTotal(502).build())
+      .addComponents(Components.Component.newBuilder().setKey("key1").setName("Renamed").setIsAiCodeFixEnabled(true).build())
+      .addComponents(Components.Component.newBuilder().setKey("key2").setName("Project 1").setIsAiCodeFixEnabled(false).build())
+      .build());
+
+    var catalog = underTest.getAllProjectsCatalog(new SonarLintCancelMonitor());
+
+    assertThat(catalog.complete()).isTrue();
+    assertThat(catalog.projects()).containsExactly(
+      new ServerProject("key1", "Project 1", false),
+      new ServerProject("key2", "Project 1", false));
+    assertThat(logTester.logs(LogOutput.Level.DEBUG))
+      .contains("Skipped 2 duplicate project keys while loading projects catalog");
+    assertThat(underTest.getAllProjects(new SonarLintCancelMonitor())).containsExactly(
+      new ServerProject("key1", "Project 1", false),
+      new ServerProject("key2", "Project 1", false));
+  }
+
+  @Test
+  void should_mark_catalog_incomplete_when_raw_rows_reach_pagination_cap_with_duplicate_keys() {
+    var total = ServerApiHelper.PAGE_SIZE * ServerApiHelper.MAX_PAGES;
+    for (var page = 1; page <= ServerApiHelper.MAX_PAGES; page++) {
+      var responseBuilder = Components.SearchWsResponse.newBuilder()
+        .setPaging(Common.Paging.newBuilder().setTotal(total).build());
+      var pageStart = (page - 1) * ServerApiHelper.PAGE_SIZE;
+      for (var i = 0; i < ServerApiHelper.PAGE_SIZE; i++) {
+        var rowIndex = pageStart + i;
+        if (rowIndex == total - 2) {
+          responseBuilder.addComponents(Components.Component.newBuilder().setKey("mycompany:target").setName("Index Candidate").build());
+        } else if (rowIndex == total - 1) {
+          responseBuilder.addComponents(Components.Component.newBuilder().setKey("mycompany:target").setName("Renamed").build());
+        } else {
+          responseBuilder.addComponents(Components.Component.newBuilder().setKey("key-" + rowIndex).setName("Project " + rowIndex).build());
+        }
+      }
+      mockServer.addProtobufResponse("/api/components/search.protobuf?qualifiers=TRK&ps=500&p=" + page, responseBuilder.build());
+    }
+
+    var catalog = underTest.getAllProjectsCatalog(new SonarLintCancelMonitor());
+
+    assertThat(catalog.complete()).isFalse();
+    assertThat(catalog.projects()).hasSize(total - 1);
+    assertThat(catalog.projects().get(total - 2)).isEqualTo(new ServerProject("mycompany:target", "Index Candidate", false));
+  }
+
+  @Test
+  void should_mark_catalog_incomplete_when_max_pages_reached_with_smaller_pages() {
+    for (var page = 1; page <= ServerApiHelper.MAX_PAGES; page++) {
+      mockServer.addProtobufResponse("/api/components/search.protobuf?qualifiers=TRK&ps=500&p=" + page, Components.SearchWsResponse.newBuilder()
+        .setPaging(Common.Paging.newBuilder().setTotal(ServerApiHelper.PAGE_SIZE * ServerApiHelper.MAX_PAGES + 1).build())
+        .addComponents(Components.Component.newBuilder().setKey("key-" + page).setName("Project " + page).build())
+        .build());
+    }
+
+    var catalog = underTest.getAllProjectsCatalog(new SonarLintCancelMonitor());
+
+    assertThat(catalog.complete()).isFalse();
+    assertThat(catalog.projects()).hasSize(ServerApiHelper.MAX_PAGES);
   }
 
   @Test

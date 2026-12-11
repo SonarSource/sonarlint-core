@@ -21,8 +21,10 @@ package org.sonarsource.sonarlint.core.serverapi.component;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import javax.annotation.CheckForNull;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
@@ -33,6 +35,8 @@ import org.sonarsource.sonarlint.core.serverapi.exception.ForbiddenException;
 import org.sonarsource.sonarlint.core.serverapi.exception.NotFoundException;
 import org.sonarsource.sonarlint.core.serverapi.exception.UnexpectedBodyException;
 import org.sonarsource.sonarlint.core.serverapi.proto.sonarqube.ws.Components;
+
+import static org.sonarsource.sonarlint.core.commons.log.SonarLintLogger.singlePlural;
 
 public class ComponentApi {
   private static final SonarLintLogger LOG = SonarLintLogger.get();
@@ -69,15 +73,28 @@ public class ComponentApi {
   }
 
   public List<ServerProject> getAllProjects(SonarLintCancelMonitor cancelMonitor) {
-    List<ServerProject> serverProjects = new ArrayList<>();
-    helper.getPaginated(getAllProjectsUrl(),
+    return getAllProjectsCatalog(cancelMonitor).projects();
+  }
+
+  public ServerProjectsCatalog getAllProjectsCatalog(SonarLintCancelMonitor cancelMonitor) {
+    var projectsByKey = new LinkedHashMap<String, ServerProject>();
+    var rawCount = new AtomicInteger();
+    var paginationComplete = helper.getPaginated(getAllProjectsUrl(),
       Components.SearchWsResponse::parseFrom,
       r -> r.getPaging().getTotal(),
       Components.SearchWsResponse::getComponentsList,
-      project -> serverProjects.add(new ServerProject(project.getKey(), project.getName(), project.getIsAiCodeFixEnabled())),
+      project -> {
+        rawCount.incrementAndGet();
+        projectsByKey.putIfAbsent(project.getKey(), new ServerProject(project.getKey(), project.getName(), project.getIsAiCodeFixEnabled()));
+      },
       true,
       cancelMonitor);
-    return serverProjects;
+    var skippedDuplicates = rawCount.get() - projectsByKey.size();
+    if (skippedDuplicates > 0) {
+      LOG.debug("Skipped {} duplicate project {} while loading projects catalog", skippedDuplicates, singlePlural(skippedDuplicates, "key"));
+    }
+    var complete = paginationComplete && rawCount.get() < ServerApiHelper.PAGE_SIZE * ServerApiHelper.MAX_PAGES;
+    return new ServerProjectsCatalog(List.copyOf(projectsByKey.values()), complete);
   }
 
   public List<ServerProject> searchProjectsByNameOrKey(String searchText, SonarLintCancelMonitor cancelMonitor) {

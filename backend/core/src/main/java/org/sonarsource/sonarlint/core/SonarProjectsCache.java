@@ -22,11 +22,11 @@ package org.sonarsource.sonarlint.core;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import java.time.Duration;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
@@ -37,6 +37,7 @@ import org.sonarsource.sonarlint.core.event.ConnectionConfigurationUpdatedEvent;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcErrorCode;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.projects.SonarProjectDto;
 import org.sonarsource.sonarlint.core.serverapi.component.ServerProject;
+import org.sonarsource.sonarlint.core.serverapi.component.ServerProjectsCatalog;
 import org.sonarsource.sonarlint.core.serverapi.exception.UnauthorizedException;
 import org.springframework.context.event.EventListener;
 
@@ -45,7 +46,6 @@ import static org.sonarsource.sonarlint.core.commons.log.SonarLintLogger.singleP
 public class SonarProjectsCache {
 
   private static final SonarLintLogger LOG = SonarLintLogger.get();
-  private static final int MAX_CACHED_PROJECTS_FOR_LOCAL_SEARCH = 10_000;
   private final SonarQubeClientManager sonarQubeClientManager;
 
   private final Cache<String, CachedProjectIndex> textSearchIndexCacheByConnectionId = CacheBuilder.newBuilder()
@@ -82,9 +82,9 @@ public class SonarProjectsCache {
         exactProject.ifPresent(project -> projectsByKey.put(project.key(), project));
         projects.forEach(project -> projectsByKey.putIfAbsent(project.key(), project));
         var cachedIndex = textSearchIndexCacheByConnectionId.getIfPresent(connectionId);
-        // A capped index may omit projects; only reuse a cached catalog that is known to be complete.
-        if (cachedIndex != null && !cachedIndex.capped() && projectsByKey.size() < 10) {
-          cachedIndex.index().search(trimmedSearchText).keySet()
+        // Only reuse a cached catalog that is known to be complete.
+        if (cachedIndex != null && projectsByKey.size() < 10) {
+          cachedIndex.searchIfComplete(trimmedSearchText)
             .forEach(project -> projectsByKey.putIfAbsent(project.key(), project));
         }
         return projectsByKey.values().stream()
@@ -161,38 +161,45 @@ public class SonarProjectsCache {
 
   public TextSearchIndex<ServerProject> getTextSearchIndex(String connectionId, SonarLintCancelMonitor cancelMonitor) {
     try {
-      return textSearchIndexCacheByConnectionId.get(connectionId, () -> {
-        LOG.debug("Load projects from connection '{}'...", connectionId);
-        var index = new TextSearchIndex<ServerProject>();
-        List<ServerProject> projects;
-        try {
-          projects = sonarQubeClientManager.withActiveClientAndReturn(connectionId,
-              s -> s.component().getAllProjects(cancelMonitor))
-            .orElse(List.of());
-        } catch (Exception e) {
-          LOG.error("Error while querying projects from connection '{}'", connectionId, e);
-          return new CachedProjectIndex(index, false);
-        }
-        if (projects.isEmpty()) {
-          LOG.debug("No projects found for connection '{}'", connectionId);
-          return new CachedProjectIndex(index, false);
-        }
-
-        var indexedKeys = new HashSet<String>();
-        for (var project : projects) {
-          if (indexedKeys.add(project.key())) {
-            index.index(project, project.key() + " " + project.name());
-          }
-        }
-        LOG.debug("Created index for {} {}", index.size(), singlePlural(index.size(), "project"));
-        return new CachedProjectIndex(index, projects.size() >= MAX_CACHED_PROJECTS_FOR_LOCAL_SEARCH);
-      }).index();
+      return textSearchIndexCacheByConnectionId.get(connectionId, () -> loadProjectIndex(connectionId, cancelMonitor)).index();
     } catch (ExecutionException e) {
       throw new IllegalStateException(e.getCause());
     }
   }
 
-  private record CachedProjectIndex(TextSearchIndex<ServerProject> index, boolean capped) {
+  private CachedProjectIndex loadProjectIndex(String connectionId, SonarLintCancelMonitor cancelMonitor) {
+    LOG.debug("Load projects from connection '{}'...", connectionId);
+    ServerProjectsCatalog catalog;
+    try {
+      catalog = sonarQubeClientManager.withActiveClientAndReturn(connectionId,
+          s -> s.component().getAllProjectsCatalog(cancelMonitor))
+        .orElse(null);
+    } catch (Exception e) {
+      LOG.error("Error while querying projects from connection '{}'", connectionId, e);
+      return CachedProjectIndex.incomplete();
+    }
+    if (catalog == null || catalog.projects().isEmpty()) {
+      LOG.debug("No projects found for connection '{}'", connectionId);
+      return CachedProjectIndex.incomplete();
+    }
+
+    var index = new TextSearchIndex<ServerProject>();
+    catalog.projects().forEach(p -> index.index(p, p.key() + " " + p.name()));
+    LOG.debug("Created index for {} {}", index.size(), singlePlural(index.size(), "project"));
+    return new CachedProjectIndex(index, catalog.complete());
+  }
+
+  private record CachedProjectIndex(TextSearchIndex<ServerProject> index, boolean complete) {
+    private static CachedProjectIndex incomplete() {
+      return new CachedProjectIndex(new TextSearchIndex<>(), false);
+    }
+
+    private Set<ServerProject> searchIfComplete(String query) {
+      if (!complete || index.isEmpty()) {
+        return Set.of();
+      }
+      return index.search(query).keySet();
+    }
   }
 
 }
