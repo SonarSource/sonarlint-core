@@ -19,9 +19,11 @@
  */
 package org.sonarsource.sonarlint.core;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -169,6 +171,18 @@ class SonarProjectsCacheTests {
   }
 
   @Test
+  void getTextSearchIndex_should_index_first_project_per_key() {
+    var renamedProject = new ServerProject(PROJECT_KEY_1, "Renamed", true);
+    var sameNameProject = new ServerProject(PROJECT_KEY_2, PROJECT_NAME_1, false);
+    when(serverApi.component().getAllProjects(any())).thenReturn(List.of(PROJECT_1, PROJECT_1, renamedProject, sameNameProject));
+
+    var index = underTest.getTextSearchIndex(SQ_1, new SonarLintCancelMonitor());
+
+    assertThat(index.search(PROJECT_NAME_1)).containsOnlyKeys(PROJECT_1, sameNameProject);
+    assertThat(index.search(renamedProject.name())).isEmpty();
+  }
+
+  @Test
   void getTextSearchIndex_should_return_empty_index_if_no_projects() {
     when(serverApi.component().getAllProjects(any()))
       .thenReturn(List.of())
@@ -209,7 +223,7 @@ class SonarProjectsCacheTests {
 
   @Test
   void fuzzySearchProjects_should_preserve_server_order_promote_exact_key_deduplicate_and_limit_results() {
-    var serverResults = new java.util.ArrayList<ServerProject>();
+    var serverResults = new ArrayList<ServerProject>();
     for (var i = 0; i < 10; i++) {
       serverResults.add(new ServerProject("key" + i, "Project " + i, false));
     }
@@ -297,17 +311,23 @@ class SonarProjectsCacheTests {
   }
 
   @Test
-  void fuzzySearchProjects_should_not_use_capped_catalog_for_partial_key() {
-    var projects = java.util.stream.IntStream.range(0, 10_000)
+  void fuzzySearchProjects_should_not_use_capped_catalog_with_duplicate_keys() {
+    var cachedProject = new ServerProject("mycompany:target", "Index Candidate", false);
+    var projects = new ArrayList<>(IntStream.range(0, 9_998)
       .mapToObj(i -> new ServerProject("key-" + i, "Project " + i, false))
-      .toList();
+      .toList());
+    projects.add(cachedProject);
+    projects.add(new ServerProject(cachedProject.key(), "Renamed", false));
     when(serverApi.component().getAllProjects(any())).thenReturn(projects);
-    underTest.getTextSearchIndex(SQ_1, new SonarLintCancelMonitor());
-    when(serverApi.component().searchProjectsByNameOrKey(eq("key-9999"), any())).thenReturn(List.of());
-    when(serverApi.component().getProjectByExactKey(eq("key-9999"), any())).thenReturn(Optional.empty());
+    var index = underTest.getTextSearchIndex(SQ_1, new SonarLintCancelMonitor());
+    var searchText = "target";
+    when(serverApi.component().searchProjectsByNameOrKey(eq(searchText), any())).thenReturn(List.of());
+    when(serverApi.component().getProjectByExactKey(eq(searchText), any())).thenReturn(Optional.empty());
 
-    var actual = underTest.fuzzySearchProjects(SQ_1, "key-9999", new SonarLintCancelMonitor());
+    var actual = underTest.fuzzySearchProjects(SQ_1, searchText, new SonarLintCancelMonitor());
 
+    assertThat(index.size()).isEqualTo(9_999);
+    assertThat(index.search(searchText)).containsOnlyKeys(cachedProject);
     assertThat(actual).isEmpty();
     verify(serverApi.component(), times(1)).getAllProjects(any());
   }

@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
@@ -47,7 +48,7 @@ public class SonarProjectsCache {
   private static final int MAX_CACHED_PROJECTS_FOR_LOCAL_SEARCH = 10_000;
   private final SonarQubeClientManager sonarQubeClientManager;
 
-  private final Cache<String, TextSearchIndex<ServerProject>> textSearchIndexCacheByConnectionId = CacheBuilder.newBuilder()
+  private final Cache<String, CachedProjectIndex> textSearchIndexCacheByConnectionId = CacheBuilder.newBuilder()
     .expireAfterWrite(Duration.ofHours(1))
     .build();
 
@@ -82,8 +83,8 @@ public class SonarProjectsCache {
         projects.forEach(project -> projectsByKey.putIfAbsent(project.key(), project));
         var cachedIndex = textSearchIndexCacheByConnectionId.getIfPresent(connectionId);
         // A capped index may omit projects; only reuse a cached catalog that is known to be complete.
-        if (cachedIndex != null && cachedIndex.size() < MAX_CACHED_PROJECTS_FOR_LOCAL_SEARCH && projectsByKey.size() < 10) {
-          cachedIndex.search(trimmedSearchText).keySet()
+        if (cachedIndex != null && !cachedIndex.capped() && projectsByKey.size() < 10) {
+          cachedIndex.index().search(trimmedSearchText).keySet()
             .forEach(project -> projectsByKey.putIfAbsent(project.key(), project));
         }
         return projectsByKey.values().stream()
@@ -162,6 +163,7 @@ public class SonarProjectsCache {
     try {
       return textSearchIndexCacheByConnectionId.get(connectionId, () -> {
         LOG.debug("Load projects from connection '{}'...", connectionId);
+        var index = new TextSearchIndex<ServerProject>();
         List<ServerProject> projects;
         try {
           projects = sonarQubeClientManager.withActiveClientAndReturn(connectionId,
@@ -169,21 +171,28 @@ public class SonarProjectsCache {
             .orElse(List.of());
         } catch (Exception e) {
           LOG.error("Error while querying projects from connection '{}'", connectionId, e);
-          return new TextSearchIndex<>();
+          return new CachedProjectIndex(index, false);
         }
         if (projects.isEmpty()) {
           LOG.debug("No projects found for connection '{}'", connectionId);
-          return new TextSearchIndex<>();
-        } else {
-          LOG.debug("Creating index for {} {}", projects.size(), singlePlural(projects.size(), "project"));
-          var index = new TextSearchIndex<ServerProject>();
-          projects.forEach(p -> index.index(p, p.key() + " " + p.name()));
-          return index;
+          return new CachedProjectIndex(index, false);
         }
-      });
+
+        var indexedKeys = new HashSet<String>();
+        for (var project : projects) {
+          if (indexedKeys.add(project.key())) {
+            index.index(project, project.key() + " " + project.name());
+          }
+        }
+        LOG.debug("Created index for {} {}", index.size(), singlePlural(index.size(), "project"));
+        return new CachedProjectIndex(index, projects.size() >= MAX_CACHED_PROJECTS_FOR_LOCAL_SEARCH);
+      }).index();
     } catch (ExecutionException e) {
       throw new IllegalStateException(e.getCause());
     }
+  }
+
+  private record CachedProjectIndex(TextSearchIndex<ServerProject> index, boolean capped) {
   }
 
 }
