@@ -279,6 +279,17 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
+  void fetch_and_extract_unpacks_a_tgz() {
+    var fetcher = textFetcher(url -> tarGz("hello.txt", "hello"));
+
+    var extracted = fetcher.fetchAndExtract("text", "some/nested/native.tgz");
+
+    assertThat(extracted).isEqualTo(cached("some/nested/native.tgz.extracted"));
+    assertThat(extracted.resolve("hello.txt")).hasContent("hello");
+    assertThat(extracted.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isEmptyFile();
+  }
+
+  @Test
   void fetch_and_extract_fails_when_the_archive_cannot_be_unpacked() throws IOException {
     var fetcher = textFetcher(url -> "not-a-zip".getBytes(StandardCharsets.UTF_8));
 
@@ -490,7 +501,7 @@ class StandaloneResourceFetcherTests {
 
     assertThatThrownBy(() -> fetcher.fetchAndExtract("text", "some/nested/file.txt"))
       .isInstanceOf(IllegalArgumentException.class)
-      .hasMessage("Cannot extract 'some/nested/file.txt' for plugin 'text' because only zip and tar.gz resources are supported");
+      .hasMessage("Cannot extract 'some/nested/file.txt' for plugin 'text' because only zip, tar.gz and tgz resources are supported");
   }
 
   private StandaloneResourceFetcher textFetcher(BodyDownloader downloader) {

@@ -53,6 +53,7 @@ class ResourceArchivesTests {
 
     assertThat(ResourceArchives.isReadable("good.zip", zip)).isTrue();
     assertThat(ResourceArchives.isReadable("good.tar.gz", tarGz)).isTrue();
+    assertThat(ResourceArchives.isReadable("good.TGZ", tarGz)).isTrue();
     assertThat(ResourceArchives.isReadable("truncated.zip", truncatedZip)).isFalse();
     assertThat(ResourceArchives.isReadable("truncated.tar.gz", truncatedTarGz)).isFalse();
     assertThat(ResourceArchives.isReadable("page.tar.gz", html)).isFalse();

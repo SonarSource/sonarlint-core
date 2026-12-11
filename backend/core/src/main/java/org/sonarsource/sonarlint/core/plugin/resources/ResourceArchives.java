@@ -32,7 +32,7 @@ import org.sonar.api.utils.ZipUtils;
 import org.sonarsource.sonarlint.core.serverconnection.storage.TarGzUtils;
 
 /**
- * Archive handling shared by the connected and standalone resource fetchers: only zip and tar.gz resources can be
+ * Archive handling shared by the connected and standalone resource fetchers: only zip, tar.gz and tgz resources can be
  * extracted, and both are unpacked the same way.
  */
 final class ResourceArchives {
@@ -41,12 +41,12 @@ final class ResourceArchives {
   }
 
   /**
-   * Fails when {@code resourcePath} is neither a zip nor a tar.gz archive.
+   * Fails when {@code resourcePath} is neither a zip, a tar.gz nor a tgz archive.
    */
   static void requireExtractable(String pluginKey, String resourcePath) {
     if (!isZip(resourcePath) && !isTarGz(resourcePath)) {
       throw new IllegalArgumentException(
-        "Cannot extract '" + resourcePath + "' for plugin '" + pluginKey + "' because only zip and tar.gz resources are supported");
+        "Cannot extract '" + resourcePath + "' for plugin '" + pluginKey + "' because only zip, tar.gz and tgz resources are supported");
     }
   }
 
@@ -110,7 +110,8 @@ final class ResourceArchives {
   }
 
   private static boolean isTarGz(String resourcePath) {
-    return resourcePath.toLowerCase(Locale.ROOT).endsWith(".tar.gz");
+    var lowerCasePath = resourcePath.toLowerCase(Locale.ROOT);
+    return lowerCasePath.endsWith(".tar.gz") || lowerCasePath.endsWith(".tgz");
   }
 
 }
