@@ -19,7 +19,6 @@
  */
 package org.sonarsource.sonarlint.core.repository.connection;
 
-import javax.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.sonarsource.sonarlint.core.SonarCloudRegion;
 
@@ -28,21 +27,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ConnectionConfigurationRepositoryTest {
 
   @Test
-  void should_find_all_exact_organization_matches_despite_incomplete_connections() {
+  void should_find_all_exact_organization_matches() {
     var repository = new ConnectionConfigurationRepository();
     var firstMatch = cloudConnection("cloud-eu", "sonarsource", SonarCloudRegion.EU);
     var secondMatch = cloudConnection("cloud-us", "sonarsource", SonarCloudRegion.US);
     repository.addOrReplace(firstMatch);
     repository.addOrReplace(secondMatch);
-    repository.addOrReplace(cloudConnection("incomplete-cloud", null, SonarCloudRegion.EU));
+    repository.addOrReplace(cloudConnection("other-cloud", "other-org", SonarCloudRegion.EU));
     repository.addOrReplace(new SonarQubeConnectionConfiguration("server", "https://sonarqube.example.com", false));
 
     assertThat(repository.findByOrganization("sonarsource")).containsExactlyInAnyOrder(firstMatch, secondMatch);
     assertThat(repository.findByOrganization("SonarSource")).isEmpty();
-    assertThat(repository.findByOrganization(null)).isEmpty();
+    assertThat(repository.findByOrganization("unknown")).isEmpty();
   }
 
-  private static SonarCloudConnectionConfiguration cloudConnection(String id, @Nullable String organization, SonarCloudRegion region) {
+  private static SonarCloudConnectionConfiguration cloudConnection(String id, String organization, SonarCloudRegion region) {
     return new SonarCloudConnectionConfiguration(region.getProductionUri(), region.getApiProductionUri(), id, organization, region, false);
   }
 

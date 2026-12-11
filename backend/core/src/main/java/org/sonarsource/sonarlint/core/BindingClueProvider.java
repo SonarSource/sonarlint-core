@@ -338,6 +338,7 @@ public class BindingClueProvider {
   public static class SonarCloudBindingClue implements BindingClue {
 
     private final String sonarProjectKey;
+    @Nullable
     private final String organization;
     private final SonarCloudRegion region;
     BindingSuggestionOrigin origin;
@@ -360,6 +361,7 @@ public class BindingClueProvider {
       return origin;
     }
 
+    @CheckForNull
     public String getOrganization() {
       return organization;
     }

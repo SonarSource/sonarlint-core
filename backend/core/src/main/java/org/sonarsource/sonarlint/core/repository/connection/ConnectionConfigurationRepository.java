@@ -24,8 +24,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.CheckForNull;
-import javax.annotation.Nullable;
-import org.sonarsource.sonarlint.core.commons.ConnectionKind;
 import org.sonarsource.sonarlint.core.serverapi.EndpointParams;
 
 public class ConnectionConfigurationRepository {
@@ -86,13 +84,10 @@ public class ConnectionConfigurationRepository {
       .toList();
   }
 
-  public List<AbstractConnectionConfiguration> findByOrganization(@Nullable String organization) {
-    if (organization == null) {
-      return List.of();
-    }
+  public List<AbstractConnectionConfiguration> findByOrganization(String organization) {
     return connectionsById.values().stream()
-      .filter(connection -> connection.getKind() == ConnectionKind.SONARCLOUD)
-      .filter(scConnection -> organization.equals(((SonarCloudConnectionConfiguration) scConnection).getOrganization()))
+      .filter(connection -> connection instanceof SonarCloudConnectionConfiguration scConnection
+        && scConnection.getOrganization().equals(organization))
       .toList();
   }
 }
