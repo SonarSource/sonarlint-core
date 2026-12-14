@@ -23,6 +23,7 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -48,8 +49,14 @@ public class MatchingSessionPersister {
       .flatMap(List::stream)
       .map(KnownFinding::getId)
       .toList();
+    var localPathsByFile = getLocalPathsByFile(issuesByFile);
+    var blobIds = GitService.getCommittedBlobIds(localPathsByFile.values());
     var knownIssuesByFile = issuesByFile.entrySet().stream()
-      .collect(Collectors.toMap(Map.Entry::getKey, entry -> toKnownIssues(entry.getValue())));
+      .collect(Collectors.toMap(Map.Entry::getKey, entry -> {
+        var localPath = localPathsByFile.get(entry.getKey());
+        var blobId = localPath == null ? null : blobIds.get(localPath);
+        return entry.getValue().stream().map(issue -> toKnownFinding(issue, blobId)).toList();
+      }));
     return knownFindingsRepository.inTransactionResult(tx -> persistInTransaction(tx, configurationScopeId, knownIssuesByFile, hotspotsByFile, unmatchedIssueIds, fixedAt));
   }
 
@@ -60,21 +67,26 @@ public class MatchingSessionPersister {
     return tx.markAsFixed(unmatchedIssueIds, fixedAt);
   }
 
-  private static List<KnownFinding> toKnownIssues(List<TrackedIssue> trackedIssues) {
-    if (trackedIssues.isEmpty()) {
-      return List.of();
-    }
-    var blobId = getCommittedBlobId(trackedIssues.get(0).getFileUri());
-    return trackedIssues.stream().map(issue -> toKnownFinding(issue, blobId)).toList();
+  private static Map<Path, Path> getLocalPathsByFile(Map<Path, List<TrackedIssue>> issuesByFile) {
+    var localPaths = new HashMap<Path, Path>();
+    issuesByFile.forEach((clientRelativePath, issues) -> {
+      if (!issues.isEmpty()) {
+        var localPath = getLocalPath(issues.get(0).getFileUri());
+        if (localPath != null) {
+          localPaths.put(clientRelativePath, localPath);
+        }
+      }
+    });
+    return localPaths;
   }
 
   @CheckForNull
-  private static String getCommittedBlobId(@Nullable URI fileUri) {
+  private static Path getLocalPath(@Nullable URI fileUri) {
     if (fileUri == null || !"file".equalsIgnoreCase(fileUri.getScheme())) {
       return null;
     }
     try {
-      return GitService.getCommittedBlobId(Path.of(fileUri));
+      return Path.of(fileUri);
     } catch (IllegalArgumentException e) {
       return null;
     }

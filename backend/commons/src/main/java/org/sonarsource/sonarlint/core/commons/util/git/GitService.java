@@ -28,7 +28,11 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -50,6 +54,7 @@ import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.ObjectLoader;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.lib.RepositoryBuilder;
+import org.eclipse.jgit.revwalk.RevTree;
 import org.eclipse.jgit.revwalk.RevWalk;
 import org.eclipse.jgit.transport.URIish;
 import org.eclipse.jgit.treewalk.TreeWalk;
@@ -111,23 +116,71 @@ public class GitService {
 
   @CheckForNull
   public static String getCommittedBlobId(Path file) {
-    var absoluteFile = file.toAbsolutePath().normalize();
-    var parent = absoluteFile.getParent();
-    if (parent == null) {
-      return null;
-    }
-    try (var repository = buildGitRepository(parent)) {
-      if (repository.isBare()) {
-        return null;
+    return getCommittedBlobIds(List.of(file)).get(file);
+  }
+
+  public static Map<Path, String> getCommittedBlobIds(Collection<Path> files) {
+    var gitDirsByParent = new HashMap<Path, Optional<File>>();
+    var filesByGitDir = new HashMap<File, List<Path>>();
+    for (var file : files) {
+      try {
+        var parent = file.toAbsolutePath().normalize().getParent();
+        if (parent != null) {
+          gitDirsByParent.computeIfAbsent(parent, GitService::findGitDirectory)
+            .ifPresent(gitDir -> filesByGitDir.computeIfAbsent(gitDir, ignored -> new ArrayList<>()).add(file));
+        }
+      } catch (RuntimeException e) {
+        LOG.debug("Unable to locate the Git repository for {}", file, e);
       }
-      var relativePath = getRelativePath(repository, absoluteFile);
-      var blobId = findCommittedBlobId(repository, FilenameUtils.separatorsToUnix(relativePath.toString()));
-      return blobId == null ? null : blobId.name();
-    } catch (GitRepoNotFoundException e) {
-      return null;
+    }
+
+    var blobIds = new HashMap<Path, String>();
+    filesByGitDir.forEach((gitDir, paths) -> readCommittedBlobIds(gitDir, paths, blobIds));
+    return blobIds;
+  }
+
+  private static Optional<File> findGitDirectory(Path parent) {
+    try {
+      var gitDir = new RepositoryBuilder().findGitDir(parent.toFile()).getGitDir();
+      return gitDir == null ? Optional.empty() : Optional.of(gitDir.toPath().toAbsolutePath().normalize().toFile());
+    } catch (RuntimeException e) {
+      LOG.debug("Unable to locate the Git repository for {}", parent, e);
+      return Optional.empty();
+    }
+  }
+
+  private static void readCommittedBlobIds(File gitDir, List<Path> files, Map<Path, String> blobIds) {
+    try (var repository = new RepositoryBuilder().setGitDir(gitDir).setMustExist(true).build();
+         var revWalk = new RevWalk(repository)) {
+      if (repository.isBare()) {
+        return;
+      }
+      var headId = repository.resolve(Constants.HEAD);
+      if (headId == null) {
+        return;
+      }
+      var tree = revWalk.parseCommit(headId).getTree();
+      var workTree = repository.getWorkTree().toPath().toAbsolutePath().normalize();
+      for (var file : files) {
+        readCommittedBlobId(repository, tree, workTree, file, blobIds);
+      }
+    } catch (IOException | RuntimeException e) {
+      LOG.debug("Unable to read committed blobs from {}", gitDir, e);
+    }
+  }
+
+  private static void readCommittedBlobId(Repository repository, RevTree tree, Path workTree, Path file, Map<Path, String> blobIds) {
+    try {
+      var absoluteFile = file.toAbsolutePath().normalize();
+      if (absoluteFile.startsWith(workTree) && !absoluteFile.equals(workTree)) {
+        var relativePath = FilenameUtils.separatorsToUnix(workTree.relativize(absoluteFile).toString());
+        var blobId = findCommittedBlobId(repository, tree, relativePath);
+        if (blobId != null) {
+          blobIds.put(file, blobId.name());
+        }
+      }
     } catch (IOException | RuntimeException e) {
       LOG.debug("Unable to read the committed blob for {}", file, e);
-      return null;
     }
   }
 
@@ -367,10 +420,14 @@ public class GitService {
     }
 
     try (var revWalk = new RevWalk(repository)) {
-      var commit = revWalk.parseCommit(headId);
-      try (var treeWalk = TreeWalk.forPath(repository, fileName, commit.getTree())) {
-        return treeWalk == null || treeWalk.getFileMode(0).getObjectType() != Constants.OBJ_BLOB ? null : treeWalk.getObjectId(0);
-      }
+      return findCommittedBlobId(repository, revWalk.parseCommit(headId).getTree(), fileName);
+    }
+  }
+
+  @CheckForNull
+  private static ObjectId findCommittedBlobId(Repository repository, RevTree tree, String fileName) throws IOException {
+    try (var treeWalk = TreeWalk.forPath(repository, fileName, tree)) {
+      return treeWalk == null || treeWalk.getFileMode(0).getObjectType() != Constants.OBJ_BLOB ? null : treeWalk.getObjectId(0);
     }
   }
 
