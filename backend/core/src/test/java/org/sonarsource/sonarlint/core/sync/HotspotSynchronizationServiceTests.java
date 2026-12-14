@@ -134,6 +134,16 @@ class HotspotSynchronizationServiceTests {
     verify(hotspotsAvailabilityService, never()).onHotspotApiMissing(CONNECTION_ID);
   }
 
+  @Test
+  void it_should_not_report_the_hotspot_api_as_found_when_no_file_hotspots_are_requested_because_the_server_pulls_them() {
+    when(hotspotApi.supportHotspotsPull()).thenReturn(true);
+
+    underTest.fetchFileHotspots(BINDING, BRANCH, Path.of("file/path"), cancelMonitor);
+
+    verify(hotspotApi, never()).getFromFile(anyString(), any(), anyString(), any());
+    verify(hotspotsAvailabilityService, never()).onHotspotApiFound(CONNECTION_ID);
+  }
+
   @ParameterizedTest
   @MethodSource("toleratedErrors")
   void it_should_skip_project_hotspots_fetch_when_the_hotspot_api_is_gone(RuntimeException error) {

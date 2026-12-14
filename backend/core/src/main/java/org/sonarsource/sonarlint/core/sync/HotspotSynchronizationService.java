@@ -115,7 +115,10 @@ public class HotspotSynchronizationService {
       .collect(Collectors.toCollection(LinkedHashSet::new));
     var hotspotsUpdater = new ServerHotspotUpdater(storage, new HotspotDownloader(enabledLanguagesToSync));
     hotspotsUpdater.updateForFile(serverApi.hotspot(), projectKey, serverRelativeFilePath, branchName, cancelMonitor);
-    hotspotsAvailabilityService.onHotspotApiFound(connectionId);
+    // the updater downloads nothing when the server supports pulling hotspots: no request was made, so nothing is learnt about the API
+    if (!serverApi.hotspot().supportHotspotsPull()) {
+      hotspotsAvailabilityService.onHotspotApiFound(connectionId);
+    }
   }
 
 }
