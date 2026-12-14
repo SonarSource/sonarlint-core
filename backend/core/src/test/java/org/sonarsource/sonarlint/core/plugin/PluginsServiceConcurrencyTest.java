@@ -38,6 +38,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.sonarsource.sonarlint.core.analysis.NodeJsService;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
+import org.sonarsource.sonarlint.core.event.ConnectionConfigurationRemovedEvent;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.plugin.commons.LoadedPlugins;
 import org.sonarsource.sonarlint.core.plugin.commons.PluginsLoadResult;
@@ -181,6 +182,46 @@ class PluginsServiceConcurrencyTest {
       verify(loadedPlugins.get(0)).close();
       verify(loadedPlugins.get(1), never()).close();
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void should_not_cache_plugins_loaded_before_an_unload_that_happened_during_the_load(boolean connected) throws Exception {
+    // The first load reads the state from before the unload, which runs on another thread while that load is in progress.
+    var resolution = connected ? when(connectedStrategy.resolveArtifacts()) : when(standaloneStrategy.resolveArtifacts());
+    resolution.thenAnswer(invocation -> unloadDuringLoad(connected, "stale.jar")).thenReturn(plan("fresh.jar"));
+    var loadedPlugins = new ArrayList<LoadedPlugins>();
+
+    try (var ignored = mockConstruction(PluginsLoader.class, (loader, context) -> when(loader.load(any(), any())).thenAnswer(invocation -> loadResult(loadedPlugins)))) {
+      var config = connected ? underTest.getPlugins(CONNECTION_ID) : underTest.getEmbeddedPlugins();
+
+      assertThat(config.artifactsResult().getResolvedArtifactByKey("java")).map(ResolvedArtifact::path).contains(Path.of("fresh.jar"));
+      assertThat(connected ? pluginsRepository.getPlugins(CONNECTION_ID) : pluginsRepository.getEmbeddedPlugins()).isSameAs(config);
+      assertThat(loadedPlugins).hasSize(2);
+      verify(loadedPlugins.get(0)).close();
+      verify(loadedPlugins.get(1), never()).close();
+    }
+  }
+
+  private ResolutionPlan unloadDuringLoad(boolean connected, String jar) throws Exception {
+    // A new thread, unlike a pooled one, inherits the log output of the test. Times out if the unload waits for the load in progress.
+    try (var unloader = Executors.newSingleThreadExecutor()) {
+      unloader.submit(connected ? () -> underTest.unloadPlugins(CONNECTION_ID) : underTest::unloadEmbeddedPlugins).get(5, TimeUnit.SECONDS);
+    }
+    return plan(jar);
+  }
+
+  @Test
+  void should_forget_the_load_state_of_a_removed_connection() {
+    when(connectedStrategy.resolveArtifacts()).thenReturn(plan("loaded.jar"));
+    try (var ignored = mockConstruction(PluginsLoader.class, (loader, context) -> when(loader.load(any(), any())).thenAnswer(invocation -> loadResult(new ArrayList<>())))) {
+      underTest.getPlugins(CONNECTION_ID);
+    }
+
+    underTest.onConnectionRemoved(new ConnectionConfigurationRemovedEvent(CONNECTION_ID));
+    underTest.unloadPlugins(CONNECTION_ID);
+
+    assertThat(underTest.loadSlotCount()).isZero();
   }
 
   private static ResolutionPlan plan(String jar) {

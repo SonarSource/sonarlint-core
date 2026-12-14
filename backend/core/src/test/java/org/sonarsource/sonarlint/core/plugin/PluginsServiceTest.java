@@ -44,7 +44,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.invocation.InvocationOnMock;
 import org.sonarsource.sonarlint.core.analysis.NodeJsService;
-import org.sonarsource.sonarlint.core.event.ConnectionConfigurationRemovedEvent;
 import org.sonarsource.sonarlint.core.event.PluginStatusUpdateEvent;
 import org.sonarsource.sonarlint.core.commons.ConnectionKind;
 import org.sonarsource.sonarlint.core.commons.Version;
@@ -52,8 +51,6 @@ import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.plugin.commons.LoadedPlugins;
-import org.sonarsource.sonarlint.core.plugin.commons.PluginsLoadResult;
-import org.sonarsource.sonarlint.core.plugin.commons.PluginsLoader;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.ArtifactsLoadingResult;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.ConnectedArtifactsLoadingStrategy;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.ConnectedArtifactsLoadingStrategyFactory;
@@ -86,7 +83,6 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -818,63 +814,6 @@ class PluginsServiceTest {
     underTest.unloadPlugins(connectionId);
 
     verify(eventPublisher, never()).publishEvent(any(Object.class));
-  }
-
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void should_not_cache_plugins_loaded_before_an_unload_that_happened_during_the_load(boolean connected) throws Exception {
-    pluginsRepository = new PluginsRepository();
-    mockNoConnection("conn");
-    var standalone = mock(StandaloneArtifactsLoadingStrategy.class);
-    var connectedStrategy = mock(ConnectedArtifactsLoadingStrategy.class);
-    when(connectedArtifactsLoadingStrategyFactory.getOrCreate("conn")).thenReturn(connectedStrategy);
-    underTest = createService(standalone, mock(BinariesArtifactSource.class), mock(ExecutorService.class));
-    // The first load reads the state from before the unload, which runs on another thread while that load is in progress.
-    var resolution = connected ? when(connectedStrategy.resolveArtifacts()) : when(standalone.resolveArtifacts());
-    resolution.thenAnswer(invocation -> unloadDuringLoad(connected, "stale.jar")).thenReturn(plan("fresh.jar"));
-    var loadedPlugins = new ArrayList<LoadedPlugins>();
-
-    try (var ignored = mockConstruction(PluginsLoader.class, (loader, context) -> when(loader.load(any(), any())).thenAnswer(invocation -> loadResult(loadedPlugins)))) {
-      var config = connected ? underTest.getPlugins("conn") : underTest.getEmbeddedPlugins();
-
-      assertThat(config.artifactsResult().getResolvedArtifactByKey("java")).map(ResolvedArtifact::path).contains(Path.of("fresh.jar"));
-      assertThat(cachedPlugins(connected)).isSameAs(config);
-      assertThat(loadedPlugins).hasSize(2);
-      verify(loadedPlugins.get(0)).close();
-      verify(loadedPlugins.get(1), never()).close();
-    }
-  }
-
-  private ResolutionPlan unloadDuringLoad(boolean connected, String jar) throws Exception {
-    // A new thread, unlike a pooled one, inherits the log output of the test. Times out if the unload waits for the load in progress.
-    try (var unloader = Executors.newSingleThreadExecutor()) {
-      unloader.submit(connected ? () -> underTest.unloadPlugins("conn") : underTest::unloadEmbeddedPlugins).get(5, TimeUnit.SECONDS);
-    }
-    return plan(jar);
-  }
-
-  private static ResolutionPlan plan(String jar) {
-    return new ResolutionPlan(new ArtifactsLoadingResult(Map.of("java", new ResolvedArtifact(ArtifactState.ACTIVE, Path.of(jar), ArtifactOrigin.EMBEDDED, null))), List.of());
-  }
-
-  private static PluginsLoadResult loadResult(List<LoadedPlugins> loadedPlugins) {
-    var plugins = mock(LoadedPlugins.class);
-    loadedPlugins.add(plugins);
-    var result = mock(PluginsLoadResult.class);
-    when(result.getLoadedPlugins()).thenReturn(plugins);
-    when(result.getPluginCheckResultByKeys()).thenReturn(Map.of());
-    return result;
-  }
-
-  @Test
-  void should_forget_the_load_state_of_a_removed_connection() {
-    mockNoConnection("conn");
-    underTest.getPlugins("conn");
-
-    underTest.onConnectionRemoved(new ConnectionConfigurationRemovedEvent("conn"));
-    underTest.unloadPlugins("conn");
-
-    assertThat(underTest.loadSlotCount()).isZero();
   }
 
   @Test
