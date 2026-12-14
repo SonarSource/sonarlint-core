@@ -21,8 +21,10 @@ package org.sonarsource.sonarlint.core.repository.rules;
 
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
@@ -40,6 +42,7 @@ public class RulesRepository {
   private Map<String, SonarLintRuleDefinition> embeddedRulesByKey;
   private final Map<String, Map<String, SonarLintRuleDefinition>> rulesByKeyByConnectionId = new HashMap<>();
   private final Map<String, Map<String, String>> ruleKeyReplacementsByConnectionId = new HashMap<>();
+  private final Set<String> connectionsWithRulesExtractedBeforeDownloads = new HashSet<>();
   private final StorageService storageService;
 
   public RulesRepository(RulesExtractionHelper extractionHelper, StorageService storageService) {
@@ -70,16 +73,26 @@ public class RulesRepository {
       .or(() -> Optional.ofNullable(connectionRules.get(ruleKeyReplacementsByConnectionId.get(connectionId).get(ruleKey))));
   }
 
-  public synchronized boolean hasSecurityHotspotRules(String connectionId) {
+  /**
+   * @return empty when no rule is a Security Hotspot rule but the rules were extracted before some plugin downloads, which can add some
+   */
+  public synchronized Optional<Boolean> hasSecurityHotspotRules(String connectionId) {
     lazyInit(connectionId);
-    return rulesByKeyByConnectionId.get(connectionId).values().stream().anyMatch(rule -> rule.getType() == RuleType.SECURITY_HOTSPOT);
+    if (rulesByKeyByConnectionId.get(connectionId).values().stream().anyMatch(rule -> rule.getType() == RuleType.SECURITY_HOTSPOT)) {
+      return Optional.of(true);
+    }
+    return connectionsWithRulesExtractedBeforeDownloads.contains(connectionId) ? Optional.empty() : Optional.of(false);
   }
 
   private synchronized void lazyInit(String connectionId) {
     var rulesByKey = rulesByKeyByConnectionId.get(connectionId);
     if (rulesByKey == null) {
       var serverSettings = storageService.connection(connectionId).serverInfo().read().map(StoredServerInfo::globalSettings);
-      setRules(connectionId, extractionHelper.extractRulesForConnection(connectionId, serverSettings.map(ServerSettings::globalSettings).orElseGet(Map::of)));
+      var extracted = extractionHelper.extractRulesForConnection(connectionId, serverSettings.map(ServerSettings::globalSettings).orElseGet(Map::of));
+      setRules(connectionId, extracted.rules());
+      if (extracted.extractedBeforeDownloads()) {
+        connectionsWithRulesExtractedBeforeDownloads.add(connectionId);
+      }
     }
   }
 
@@ -100,6 +113,7 @@ public class RulesRepository {
     logger.debug("Evict cached rules definitions for connection '{}'", connectionId);
     rulesByKeyByConnectionId.remove(connectionId);
     ruleKeyReplacementsByConnectionId.remove(connectionId);
+    connectionsWithRulesExtractedBeforeDownloads.remove(connectionId);
   }
 
   public synchronized void evictEmbedded() {

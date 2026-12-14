@@ -95,8 +95,6 @@ import org.sonarsource.sonarlint.core.sync.PluginsSynchronizedEvent;
 import org.sonarsource.sonarlint.plugin.api.module.file.ModuleFileEvent;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
 
 import static java.util.function.Predicate.not;
 import static java.util.stream.Collectors.groupingBy;
@@ -299,9 +297,7 @@ public class AnalysisService {
     }
   }
 
-  // Must run before HotspotsAvailabilityService.onPluginsSynchronized: this reload (or unload, without a scheduler) decides which plugins that evaluation reads.
   @EventListener
-  @Order(Ordered.HIGHEST_PRECEDENCE)
   public void onPluginsSynchronized(PluginsSynchronizedEvent event) {
     var connectionId = event.connectionId();
     if (connectionId != null) {
