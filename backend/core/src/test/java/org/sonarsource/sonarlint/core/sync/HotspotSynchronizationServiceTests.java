@@ -20,8 +20,10 @@
 package org.sonarsource.sonarlint.core.sync;
 
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
 import java.util.Set;
-import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +43,7 @@ import org.sonarsource.sonarlint.core.serverapi.exception.NotFoundException;
 import org.sonarsource.sonarlint.core.serverapi.exception.ServerErrorException;
 import org.sonarsource.sonarlint.core.serverapi.exception.UnexpectedServerResponseException;
 import org.sonarsource.sonarlint.core.serverapi.hotspot.HotspotApi;
+import org.sonarsource.sonarlint.core.serverapi.proto.sonarqube.ws.Hotspots;
 import org.sonarsource.sonarlint.core.serverconnection.ConnectionStorage;
 import org.sonarsource.sonarlint.core.storage.StorageService;
 
@@ -78,10 +81,8 @@ class HotspotSynchronizationServiceTests {
     var languageSupportRepository = mock(LanguageSupportRepository.class);
     when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of());
     var sonarQubeClientManager = mock(SonarQubeClientManager.class);
-    doAnswer(invocation -> {
-      invocation.<Consumer<ServerApi>>getArgument(1).accept(serverApi);
-      return null;
-    }).when(sonarQubeClientManager).withActiveClient(anyString(), any());
+    doAnswer(invocation -> Optional.ofNullable(invocation.<Function<ServerApi, ?>>getArgument(1).apply(serverApi)))
+      .when(sonarQubeClientManager).withActiveClientAndReturn(anyString(), any());
     when(serverApi.hotspot()).thenReturn(hotspotApi);
     underTest = new HotspotSynchronizationService(storageService, languageSupportRepository, sonarQubeClientManager, hotspotsAvailabilityService);
   }
@@ -106,6 +107,17 @@ class HotspotSynchronizationServiceTests {
 
     assertThatCode(() -> underTest.syncServerHotspotsForProject(serverApi, CONNECTION_ID, PROJECT_KEY, BRANCH, cancelMonitor)).doesNotThrowAnyException();
     verify(hotspotsAvailabilityService).onHotspotApiMissing(CONNECTION_ID);
+  }
+
+  @Test
+  void it_should_report_the_hotspot_api_as_found_after_a_successful_incremental_sync() {
+    when(hotspotApi.supportHotspotsPull()).thenReturn(true);
+    when(hotspotApi.pullHotspots(anyString(), anyString(), any(), any(), any()))
+      .thenReturn(new HotspotApi.HotspotsPullResult(Hotspots.HotspotPullQueryTimestamp.newBuilder().setQueryTimestamp(1).build(), List.of()));
+
+    underTest.syncServerHotspotsForProject(serverApi, CONNECTION_ID, PROJECT_KEY, BRANCH, cancelMonitor);
+
+    verify(hotspotsAvailabilityService).onHotspotApiFound(CONNECTION_ID);
   }
 
   @Test

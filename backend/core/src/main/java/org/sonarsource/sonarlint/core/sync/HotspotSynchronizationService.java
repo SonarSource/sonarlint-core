@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core.sync;
 import java.net.HttpURLConnection;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import org.sonarsource.sonarlint.core.SonarQubeClientManager;
 import org.sonarsource.sonarlint.core.commons.Binding;
@@ -62,7 +63,7 @@ public class HotspotSynchronizationService {
       LOG.info("[SYNC] Synchronizing hotspots for project '{}' on branch '{}'", projectKey, branchName);
       skipIfHotspotApiGone(connectionId, projectKey, branchName, () -> {
         hotspotsUpdater.sync(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor);
-        hotspotsAvailabilityService.onHotspotApiFound(connectionId);
+        return true;
       });
     } else {
       LOG.debug("Incremental hotspot sync is not supported. Skipping.");
@@ -70,28 +71,33 @@ public class HotspotSynchronizationService {
   }
 
   public void fetchProjectHotspots(Binding binding, String activeBranch, SonarLintCancelMonitor cancelMonitor) {
-    skipIfHotspotApiGone(binding.connectionId(), binding.sonarProjectKey(), activeBranch, () -> sonarQubeClientManager.withActiveClient(binding.connectionId(), serverApi ->
-      downloadAllServerHotspots(binding.connectionId(), serverApi, binding.sonarProjectKey(), activeBranch, cancelMonitor)));
+    skipIfHotspotApiGone(binding.connectionId(), binding.sonarProjectKey(), activeBranch, () -> sonarQubeClientManager.withActiveClientAndReturn(binding.connectionId(), serverApi ->
+      downloadAllServerHotspots(binding.connectionId(), serverApi, binding.sonarProjectKey(), activeBranch, cancelMonitor)).orElse(false));
   }
 
-  private void downloadAllServerHotspots(String connectionId, ServerApi serverApi, String projectKey, String branchName, SonarLintCancelMonitor cancelMonitor) {
+  private boolean downloadAllServerHotspots(String connectionId, ServerApi serverApi, String projectKey, String branchName, SonarLintCancelMonitor cancelMonitor) {
     var storage = storageService.connection(connectionId);
     var enabledLanguagesToSync = languageSupportRepository.getEnabledLanguagesInConnectedMode().stream().filter(SonarLanguage::shouldSyncInConnectedMode)
       .collect(Collectors.toCollection(LinkedHashSet::new));
     var hotspotsUpdater = new ServerHotspotUpdater(storage, new HotspotDownloader(enabledLanguagesToSync));
     hotspotsUpdater.updateAll(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor);
-    hotspotsAvailabilityService.onHotspotApiFound(connectionId);
+    return true;
   }
 
   public void fetchFileHotspots(Binding binding, String activeBranch, Path serverFilePath, SonarLintCancelMonitor cancelMonitor) {
-    skipIfHotspotApiGone(binding.connectionId(), binding.sonarProjectKey(), activeBranch, () -> sonarQubeClientManager.withActiveClient(binding.connectionId(), serverApi ->
-      downloadAllServerHotspotsForFile(binding.connectionId(), serverApi, binding.sonarProjectKey(), serverFilePath, activeBranch, cancelMonitor)));
+    skipIfHotspotApiGone(binding.connectionId(), binding.sonarProjectKey(), activeBranch, () -> sonarQubeClientManager.withActiveClientAndReturn(binding.connectionId(), serverApi ->
+      downloadAllServerHotspotsForFile(binding.connectionId(), serverApi, binding.sonarProjectKey(), serverFilePath, activeBranch, cancelMonitor)).orElse(false));
   }
 
-  // the server may not expose the hotspot API (404/410): keep syncing the other findings and keep the hotspots already stored
-  private void skipIfHotspotApiGone(String connectionId, String projectKey, String branchName, Runnable hotspotCall) {
+  /**
+   * The server may not expose the hotspot API (404/410): keep syncing the other findings and keep the hotspots already stored.
+   * @param hotspotCall returns whether the server was asked for hotspots, and so answered
+   */
+  private void skipIfHotspotApiGone(String connectionId, String projectKey, String branchName, BooleanSupplier hotspotCall) {
     try {
-      hotspotCall.run();
+      if (hotspotCall.getAsBoolean()) {
+        hotspotsAvailabilityService.onHotspotApiFound(connectionId);
+      }
     } catch (NotFoundException e) {
       logHotspotApiGone(projectKey, branchName, e);
       hotspotsAvailabilityService.onHotspotApiMissing(connectionId);
@@ -108,17 +114,15 @@ public class HotspotSynchronizationService {
     LOG.info("[SYNC] Hotspot API not found for project '{}' on branch '{}', skipping hotspots: {}", projectKey, branchName, e.getMessage());
   }
 
-  private void downloadAllServerHotspotsForFile(String connectionId, ServerApi serverApi, String projectKey, Path serverRelativeFilePath, String branchName,
+  private boolean downloadAllServerHotspotsForFile(String connectionId, ServerApi serverApi, String projectKey, Path serverRelativeFilePath, String branchName,
     SonarLintCancelMonitor cancelMonitor) {
     var storage = storageService.connection(connectionId);
     var enabledLanguagesToSync = languageSupportRepository.getEnabledLanguagesInConnectedMode().stream().filter(SonarLanguage::shouldSyncInConnectedMode)
       .collect(Collectors.toCollection(LinkedHashSet::new));
     var hotspotsUpdater = new ServerHotspotUpdater(storage, new HotspotDownloader(enabledLanguagesToSync));
     hotspotsUpdater.updateForFile(serverApi.hotspot(), projectKey, serverRelativeFilePath, branchName, cancelMonitor);
-    // the updater downloads nothing when the server supports pulling hotspots: no request was made, so nothing is learnt about the API
-    if (!serverApi.hotspot().supportHotspotsPull()) {
-      hotspotsAvailabilityService.onHotspotApiFound(connectionId);
-    }
+    // the updater makes no request when the server supports pulling hotspots
+    return !serverApi.hotspot().supportHotspotsPull();
   }
 
 }
