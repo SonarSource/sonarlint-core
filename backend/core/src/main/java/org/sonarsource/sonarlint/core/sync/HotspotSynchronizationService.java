@@ -71,8 +71,9 @@ public class HotspotSynchronizationService {
   }
 
   public void fetchProjectHotspots(Binding binding, String activeBranch, SonarLintCancelMonitor cancelMonitor) {
-    skipIfHotspotApiGone(binding.connectionId(), binding.sonarProjectKey(), activeBranch, () -> sonarQubeClientManager.withActiveClientAndReturn(binding.connectionId(), serverApi ->
-      downloadAllServerHotspots(binding.connectionId(), serverApi, binding.sonarProjectKey(), activeBranch, cancelMonitor)).orElse(false));
+    skipIfHotspotApiGone(binding.connectionId(), binding.sonarProjectKey(), activeBranch,
+      () -> sonarQubeClientManager.withActiveClientAndReturn(binding.connectionId(), serverApi ->
+        downloadAllServerHotspots(binding.connectionId(), serverApi, binding.sonarProjectKey(), activeBranch, cancelMonitor)).orElse(false));
   }
 
   private boolean downloadAllServerHotspots(String connectionId, ServerApi serverApi, String projectKey, String branchName, SonarLintCancelMonitor cancelMonitor) {
@@ -85,8 +86,9 @@ public class HotspotSynchronizationService {
   }
 
   public void fetchFileHotspots(Binding binding, String activeBranch, Path serverFilePath, SonarLintCancelMonitor cancelMonitor) {
-    skipIfHotspotApiGone(binding.connectionId(), binding.sonarProjectKey(), activeBranch, () -> sonarQubeClientManager.withActiveClientAndReturn(binding.connectionId(), serverApi ->
-      downloadAllServerHotspotsForFile(binding.connectionId(), serverApi, binding.sonarProjectKey(), serverFilePath, activeBranch, cancelMonitor)).orElse(false));
+    skipIfHotspotApiGone(binding.connectionId(), binding.sonarProjectKey(), activeBranch,
+      () -> sonarQubeClientManager.withActiveClientAndReturn(binding.connectionId(), serverApi ->
+        downloadAllServerHotspotsForFile(binding.connectionId(), serverApi, binding.sonarProjectKey(), serverFilePath, activeBranch, cancelMonitor)).orElse(false));
   }
 
   /**
