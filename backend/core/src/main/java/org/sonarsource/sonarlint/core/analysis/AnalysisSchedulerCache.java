@@ -47,6 +47,7 @@ import org.sonarsource.sonarlint.core.plugin.resources.ConnectedResourceFetcher;
 import org.sonarsource.sonarlint.core.plugin.resources.StandaloneResourceFetcher;
 import org.sonarsource.sonarlint.core.storage.StorageService;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 
 import static org.sonarsource.sonarlint.core.commons.tracing.Trace.startChild;
@@ -63,12 +64,15 @@ public class AnalysisSchedulerCache {
   private final StorageService storageService;
   private final SonarQubeClientManager sonarQubeClientManager;
   private final StandaloneResourceFetcher standaloneResourceFetcher;
+  private final ApplicationEventPublisher eventPublisher;
   private final AtomicReference<AnalysisScheduler> standaloneScheduler = new AtomicReference<>();
   private final ConcurrentHashMap<String, AnalysisScheduler> connectedSchedulerByConnectionId = new ConcurrentHashMap<>();
 
   public AnalysisSchedulerCache(UserPaths userPaths, ConfigurationRepository configurationRepository,
     NodeJsService nodeJsService, PluginsService pluginsService, PluginLifecycleService pluginLifecycleService, ClientFileSystemService clientFileSystemService,
-    StorageService storageService, SonarQubeClientManager sonarQubeClientManager, StandaloneResourceFetcher standaloneResourceFetcher) {
+    StorageService storageService, SonarQubeClientManager sonarQubeClientManager, StandaloneResourceFetcher standaloneResourceFetcher,
+    ApplicationEventPublisher eventPublisher) {
+    this.eventPublisher = eventPublisher;
     this.configurationRepository = configurationRepository;
     this.pluginsService = pluginsService;
     this.pluginLifecycleService = pluginLifecycleService;
@@ -176,8 +180,19 @@ public class AnalysisSchedulerCache {
    */
   private void reload(@Nullable String connectionId, Supplier<AnalysisScheduler> startedScheduler, Supplier<SchedulerResetConfiguration> reset,
     Runnable withoutScheduler) {
-    if (resetOrRun(startedScheduler, reset, withoutScheduler, () -> pluginLifecycleService.publishPluginsReloaded(connectionId))) {
-      pluginLifecycleService.publishPluginsReloaded(connectionId);
+    if (resetOrRun(startedScheduler, reset, withoutScheduler, () -> publishPluginsReloaded(connectionId))) {
+      publishPluginsReloaded(connectionId);
+    }
+  }
+
+  /**
+   * A failing listener is logged rather than thrown: the reset calls this from the analysis thread, which would only log it at debug level.
+   */
+  private void publishPluginsReloaded(@Nullable String connectionId) {
+    try {
+      eventPublisher.publishEvent(new PluginsReloadedEvent(connectionId));
+    } catch (RuntimeException e) {
+      LOG.error("A listener failed after the plugins were reloaded", e);
     }
   }
 

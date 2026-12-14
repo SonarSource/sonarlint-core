@@ -28,11 +28,8 @@ import org.sonarsource.sonarlint.core.active.rules.ActiveRulesService;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.plugin.commons.LoadedPlugins;
 import org.sonarsource.sonarlint.core.repository.rules.RulesRepository;
-import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -45,7 +42,6 @@ class PluginLifecycleServiceTest {
   private PluginsService pluginsService;
   private RulesRepository rulesRepository;
   private ActiveRulesService activeRulesService;
-  private ApplicationEventPublisher eventPublisher;
   private PluginLifecycleService underTest;
 
   @BeforeEach
@@ -53,24 +49,7 @@ class PluginLifecycleServiceTest {
     pluginsService = mock(PluginsService.class);
     rulesRepository = mock(RulesRepository.class);
     activeRulesService = mock(ActiveRulesService.class);
-    eventPublisher = mock(ApplicationEventPublisher.class);
-    underTest = new PluginLifecycleService(pluginsService, rulesRepository, activeRulesService, eventPublisher);
-  }
-
-  @Test
-  void publishPluginsReloaded_publishes_the_event_for_the_connection() {
-    underTest.publishPluginsReloaded("conn1");
-
-    verify(eventPublisher).publishEvent(new PluginsReloadedEvent("conn1"));
-  }
-
-  @Test
-  void publishPluginsReloaded_logs_a_failing_listener_instead_of_throwing() {
-    doThrow(new IllegalStateException("listener failed")).when(eventPublisher).publishEvent(any(PluginsReloadedEvent.class));
-
-    underTest.publishPluginsReloaded(null);
-
-    assertThat(logTester.logs()).contains("A listener failed after the plugins were reloaded");
+    underTest = new PluginLifecycleService(pluginsService, rulesRepository, activeRulesService);
   }
 
   @Test

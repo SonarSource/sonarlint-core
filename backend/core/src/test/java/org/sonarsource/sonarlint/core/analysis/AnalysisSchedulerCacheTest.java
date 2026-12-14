@@ -41,6 +41,7 @@ import org.sonarsource.sonarlint.core.fs.ClientFileSystemService;
 import org.sonarsource.sonarlint.core.plugin.DownloadBatch;
 import org.sonarsource.sonarlint.core.plugin.PluginLifecycleService;
 import org.sonarsource.sonarlint.core.plugin.PluginsConfiguration;
+import org.sonarsource.sonarlint.core.plugin.PluginsReloadedEvent;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.plugin.commons.LoadedPlugins;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.ArtifactsLoadingResult;
@@ -49,6 +50,7 @@ import org.sonarsource.sonarlint.core.serverconnection.ConnectionStorage;
 import org.sonarsource.sonarlint.core.serverconnection.storage.PluginsStorage;
 import org.sonarsource.sonarlint.core.serverconnection.storage.StaticResourceStorage;
 import org.sonarsource.sonarlint.core.storage.StorageService;
+import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -67,6 +69,8 @@ class AnalysisSchedulerCacheTest {
   @RegisterExtension
   private static final SonarLintLogTester logTester = new SonarLintLogTester();
 
+  private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
+
   @Test
   void reloadStandalonePlugins_evicts_caches_when_no_scheduler_started(@TempDir Path tempDir) {
     var userPaths = mockUserPaths(tempDir);
@@ -75,13 +79,13 @@ class AnalysisSchedulerCacheTest {
     var cache = new AnalysisSchedulerCache(userPaths,
       mock(ConfigurationRepository.class), mock(NodeJsService.class),
       mock(PluginsService.class), pluginLifecycleService,
-      mock(ClientFileSystemService.class), mock(StorageService.class), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class));
+      mock(ClientFileSystemService.class), mock(StorageService.class), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class), eventPublisher);
 
     cache.reloadStandalonePlugins();
 
-    var order = inOrder(pluginLifecycleService);
+    var order = inOrder(pluginLifecycleService, eventPublisher);
     order.verify(pluginLifecycleService).unloadEmbeddedPluginsAndEvictCaches();
-    order.verify(pluginLifecycleService).publishPluginsReloaded(null);
+    order.verify(eventPublisher).publishEvent(new PluginsReloadedEvent(null));
   }
 
   @Test
@@ -92,13 +96,13 @@ class AnalysisSchedulerCacheTest {
     var cache = new AnalysisSchedulerCache(userPaths,
       mock(ConfigurationRepository.class), mock(NodeJsService.class),
       mock(PluginsService.class), pluginLifecycleService,
-      mock(ClientFileSystemService.class), mock(StorageService.class), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class));
+      mock(ClientFileSystemService.class), mock(StorageService.class), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class), eventPublisher);
 
     cache.reloadStandalonePluginsForLanguageSelection();
 
-    var order = inOrder(pluginLifecycleService);
+    var order = inOrder(pluginLifecycleService, eventPublisher);
     order.verify(pluginLifecycleService).reloadEmbeddedPluginsAndEvictCaches();
-    order.verify(pluginLifecycleService).publishPluginsReloaded(null);
+    order.verify(eventPublisher).publishEvent(new PluginsReloadedEvent(null));
     verify(pluginLifecycleService, never()).unloadEmbeddedPluginsAndEvictCaches();
   }
 
@@ -111,14 +115,14 @@ class AnalysisSchedulerCacheTest {
     var cache = new AnalysisSchedulerCache(userPaths,
       mock(ConfigurationRepository.class), mock(NodeJsService.class),
       mock(PluginsService.class), pluginLifecycleService,
-      mock(ClientFileSystemService.class), resources.storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class));
+      mock(ClientFileSystemService.class), resources.storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class), eventPublisher);
 
     cache.reloadPlugins("conn1");
 
-    var order = inOrder(pluginLifecycleService, resources.resources());
+    var order = inOrder(pluginLifecycleService, resources.resources(), eventPublisher);
     order.verify(pluginLifecycleService).unloadPluginsAndEvictCaches("conn1");
     order.verify(resources.resources()).purgeExcept(List.of());
-    order.verify(pluginLifecycleService).publishPluginsReloaded("conn1");
+    order.verify(eventPublisher).publishEvent(new PluginsReloadedEvent("conn1"));
   }
 
   @Test
@@ -131,7 +135,7 @@ class AnalysisSchedulerCacheTest {
     var cache = new AnalysisSchedulerCache(mockUserPaths(tempDir),
       mock(ConfigurationRepository.class), mock(NodeJsService.class),
       mock(PluginsService.class), pluginLifecycleService,
-      mock(ClientFileSystemService.class), resources.storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class));
+      mock(ClientFileSystemService.class), resources.storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class), eventPublisher);
 
     assertThat(cache.configurationAfterUnload("conn").get()).isNotNull();
 
@@ -148,7 +152,7 @@ class AnalysisSchedulerCacheTest {
     var cache = new AnalysisSchedulerCache(mockUserPaths(tempDir),
       mock(ConfigurationRepository.class), mock(NodeJsService.class),
       mock(PluginsService.class), pluginLifecycleService,
-      mock(ClientFileSystemService.class), resources.storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class));
+      mock(ClientFileSystemService.class), resources.storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class), eventPublisher);
 
     cache.reloadPlugins("conn");
 
@@ -172,7 +176,7 @@ class AnalysisSchedulerCacheTest {
     });
     var cache = new AnalysisSchedulerCache(mockUserPaths(tempDir), configurationRepository, mock(NodeJsService.class),
       pluginsService, pluginLifecycleService,
-      mock(ClientFileSystemService.class), mock(StorageService.class), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class));
+      mock(ClientFileSystemService.class), mock(StorageService.class), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class), eventPublisher);
     try {
       cache.getOrCreateAnalysisScheduler("scope");
 
@@ -184,10 +188,10 @@ class AnalysisSchedulerCacheTest {
 
       // The reset reloads on the analysis thread: nothing is published while that reload is in progress.
       assertThat(reloading.await(5, TimeUnit.SECONDS)).isTrue();
-      verify(pluginLifecycleService, never()).publishPluginsReloaded(any());
+      verify(eventPublisher, never()).publishEvent(any(Object.class));
       releaseReload.countDown();
 
-      verify(pluginLifecycleService, timeout(5000)).publishPluginsReloaded(null);
+      verify(eventPublisher, timeout(5000)).publishEvent(new PluginsReloadedEvent(null));
       verify(pluginLifecycleService, never()).unloadEmbeddedPluginsAndEvictCaches();
     } finally {
       cache.shutdown();
@@ -200,16 +204,16 @@ class AnalysisSchedulerCacheTest {
     var cache = new AnalysisSchedulerCache(mockUserPaths(tempDir),
       mock(ConfigurationRepository.class), mock(NodeJsService.class),
       mock(PluginsService.class), pluginLifecycleService,
-      mock(ClientFileSystemService.class), staticResources("conn").storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class));
+      mock(ClientFileSystemService.class), staticResources("conn").storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class), eventPublisher);
     var publishedUnderMonitor = new AtomicBoolean(true);
     doAnswer(invocation -> {
       publishedUnderMonitor.set(Thread.holdsLock(cache));
       return null;
-    }).when(pluginLifecycleService).publishPluginsReloaded("conn");
+    }).when(eventPublisher).publishEvent(new PluginsReloadedEvent("conn"));
 
     cache.reloadPlugins("conn");
 
-    verify(pluginLifecycleService).publishPluginsReloaded("conn");
+    verify(eventPublisher).publishEvent(new PluginsReloadedEvent("conn"));
     assertThat(publishedUnderMonitor).isFalse();
   }
 
@@ -220,11 +224,24 @@ class AnalysisSchedulerCacheTest {
     var cache = new AnalysisSchedulerCache(mockUserPaths(tempDir),
       mock(ConfigurationRepository.class), mock(NodeJsService.class),
       mock(PluginsService.class), pluginLifecycleService,
-      mock(ClientFileSystemService.class), staticResources("conn").storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class));
+      mock(ClientFileSystemService.class), staticResources("conn").storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class), eventPublisher);
 
     assertThatThrownBy(() -> cache.reloadPlugins("conn")).hasMessage("Unable to unload plugins");
 
-    verify(pluginLifecycleService, never()).publishPluginsReloaded(any());
+    verify(eventPublisher, never()).publishEvent(any(Object.class));
+  }
+
+  @Test
+  void reloadPlugins_logs_a_failing_listener_instead_of_throwing(@TempDir Path tempDir) {
+    doThrow(new IllegalStateException("listener failed")).when(eventPublisher).publishEvent(any(PluginsReloadedEvent.class));
+    var cache = new AnalysisSchedulerCache(mockUserPaths(tempDir),
+      mock(ConfigurationRepository.class), mock(NodeJsService.class),
+      mock(PluginsService.class), mock(PluginLifecycleService.class),
+      mock(ClientFileSystemService.class), staticResources("conn").storage(), mock(SonarQubeClientManager.class), mock(StandaloneResourceFetcher.class), eventPublisher);
+
+    cache.reloadPlugins("conn");
+
+    assertThat(logTester.logs()).contains("A listener failed after the plugins were reloaded");
   }
 
   private static PluginsConfiguration emptyPlugins() {
