@@ -21,18 +21,21 @@ package org.sonarsource.sonarlint.core.hotspot;
 
 import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.Binding;
 import org.sonarsource.sonarlint.core.commons.BoundScope;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
-import org.sonarsource.sonarlint.core.commons.progress.ExecutorServiceShutdownWatchable;
 import org.sonarsource.sonarlint.core.commons.util.FailSafeExecutors;
 import org.sonarsource.sonarlint.core.event.BindingConfigChangedEvent;
 import org.sonarsource.sonarlint.core.event.ConfigurationScopeRemovedEvent;
@@ -52,10 +55,11 @@ import org.springframework.context.event.EventListener;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.SECURITY_HOTSPOTS;
 
 /**
- * Tells the client, per configuration scope, whether Security Hotspots are still possible: not for an unbound scope, not when the analyzers
- * loaded for the connection contribute no Security Hotspot rule, and not when the server does not expose the hotspot API.
- * Everything runs on a single thread, off the event threads: plugin loading publishes the events that trigger an evaluation, and an evaluation
- * can load plugins.
+ * Tells the client, per configuration scope, whether Security Hotspots are still possible: not for an unbound
+ * scope, not when the analyzers loaded for the connection contribute no Security Hotspot rule, and not when the
+ * server does not expose the hotspot API.
+ * Everything runs on a single thread, off the event threads: plugin loading publishes the events that trigger an
+ * evaluation, and an evaluation can load plugins.
  */
 public class HotspotsAvailabilityService {
 
@@ -66,13 +70,12 @@ public class HotspotsAvailabilityService {
   private final SonarLintRpcClient client;
   private final ApplicationEventPublisher eventPublisher;
   private final boolean hotspotCapabilityEnabled;
-  private final ExecutorServiceShutdownWatchable<?> executorService = new ExecutorServiceShutdownWatchable<>(
-    FailSafeExecutors.newSingleThreadExecutor("Hotspots Availability"));
+  private final ExecutorService executorService = FailSafeExecutors.newSingleThreadExecutor("Hotspots Availability");
   private final Set<String> connectionsWithoutHotspotApi = new HashSet<>();
   private final Map<String, Boolean> lastPublishedByScopeId = new HashMap<>();
 
-  public HotspotsAvailabilityService(RulesRepository rulesRepository, ConfigurationRepository configurationRepository, SonarLintRpcClient client,
-    ApplicationEventPublisher eventPublisher, InitializeParams params) {
+  public HotspotsAvailabilityService(RulesRepository rulesRepository, ConfigurationRepository configurationRepository,
+    SonarLintRpcClient client, ApplicationEventPublisher eventPublisher, InitializeParams params) {
     this.rulesRepository = rulesRepository;
     this.configurationRepository = configurationRepository;
     this.client = client;
@@ -82,24 +85,30 @@ public class HotspotsAvailabilityService {
 
   @EventListener
   public void onConfigurationScopesAdded(ConfigurationScopesAddedWithBindingEvent event) {
-    event.getConfigScopeIds().forEach(scopeId -> executorService.execute(() -> evaluateScope(scopeId)));
+    var scopeIds = event.getConfigScopeIds();
+    executorService.execute(() -> evaluateScopes(scopeIds));
   }
 
   @EventListener
   public void onBindingConfigChanged(BindingConfigChangedEvent event) {
     var scopeId = event.configScopeId();
-    executorService.execute(() -> evaluateScopeAndDescendants(scopeId));
+    executorService.execute(() -> {
+      var scopeIds = new ArrayList<String>();
+      collectScopeAndDescendants(scopeId, scopeIds);
+      evaluateScopes(scopeIds);
+    });
   }
 
-  private void evaluateScopeAndDescendants(String scopeId) {
-    evaluateScope(scopeId);
+  private void collectScopeAndDescendants(String scopeId, List<String> scopeIds) {
+    scopeIds.add(scopeId);
     // only the children that inherit the binding follow it, at any depth
-    configurationRepository.getChildrenWithInheritedBinding(scopeId).forEach(this::evaluateScopeAndDescendants);
+    configurationRepository.getChildrenWithInheritedBinding(scopeId)
+      .forEach(childId -> collectScopeAndDescendants(childId, scopeIds));
   }
 
   /**
-   * Published once the plugins of a connection were reloaded after their downloads ended, or unloaded when there is no analysis scheduler:
-   * the evaluation then loads them again.
+   * Published once the plugins of a connection were reloaded after their downloads ended, or unloaded when there is no
+   * analysis scheduler: the evaluation then loads them again.
    */
   @EventListener
   public void onPluginsReloaded(PluginsReloadedEvent event) {
@@ -124,7 +133,7 @@ public class HotspotsAvailabilityService {
    */
   @EventListener
   public void onConnectionUpdated(ConnectionConfigurationUpdatedEvent event) {
-    onHotspotApiFound(event.updatedConnectionId());
+    clearHotspotApiMissing(event.updatedConnectionId());
   }
 
   /**
@@ -142,6 +151,10 @@ public class HotspotsAvailabilityService {
    * To be called when the server answered a hotspot request.
    */
   public void onHotspotApiFound(String connectionId) {
+    clearHotspotApiMissing(connectionId);
+  }
+
+  private void clearHotspotApiMissing(String connectionId) {
     executorService.execute(() -> {
       if (connectionsWithoutHotspotApi.remove(connectionId)) {
         evaluateConnection(connectionId);
@@ -149,31 +162,41 @@ public class HotspotsAvailabilityService {
     });
   }
 
-  private void evaluateScope(String scopeId) {
-    if (configurationRepository.getConfigurationScope(scopeId) == null) {
-      return;
-    }
-    var binding = configurationRepository.getEffectiveBinding(scopeId);
-    if (binding.isEmpty()) {
-      publishIfChanged(scopeId, null, false);
-    } else {
-      var connectionId = binding.get().connectionId();
-      availability(connectionId).ifPresent(available -> publishIfChanged(scopeId, connectionId, available));
+  /**
+   * The availability of each connection is evaluated once, as it can load its plugins.
+   */
+  private void evaluateScopes(Collection<String> scopeIds) {
+    var availabilityByConnectionId = new HashMap<String, Optional<Boolean>>();
+    for (var scopeId : scopeIds) {
+      if (configurationRepository.getConfigurationScope(scopeId) == null) {
+        continue;
+      }
+      var binding = configurationRepository.getEffectiveBinding(scopeId);
+      if (binding.isEmpty()) {
+        publishIfChanged(scopeId, null, false);
+      } else {
+        var connectionId = binding.get().connectionId();
+        availabilityByConnectionId.computeIfAbsent(connectionId, this::availability)
+          .ifPresent(available -> publishIfChanged(scopeId, connectionId, available));
+      }
     }
   }
 
   private void evaluateConnection(String connectionId) {
-    var scopeIds = configurationRepository.getBoundScopesToConnection(connectionId).stream().map(BoundScope::getConfigScopeId).toList();
+    var scopeIds = configurationRepository.getBoundScopesToConnection(connectionId).stream()
+      .map(BoundScope::getConfigScopeId)
+      .toList();
     if (scopeIds.isEmpty()) {
       // the availability loads the plugins of the connection
       return;
     }
-    availability(connectionId).ifPresent(available -> scopeIds.forEach(scopeId -> publishIfChanged(scopeId, connectionId, available)));
+    availability(connectionId)
+      .ifPresent(available -> scopeIds.forEach(scopeId -> publishIfChanged(scopeId, connectionId, available)));
   }
 
   /**
-   * @return empty when it cannot be told yet: the rules were read before some downloads and none of them is a hotspot rule.
-   * The reload that follows the downloads evaluates it again.
+   * @return empty when it cannot be told yet: the rules were read before some downloads and none of them is a hotspot
+   * rule. The reload that follows the downloads evaluates it again.
    */
   private Optional<Boolean> availability(String connectionId) {
     if (!hotspotCapabilityEnabled || connectionsWithoutHotspotApi.contains(connectionId)) {
@@ -183,8 +206,10 @@ public class HotspotsAvailabilityService {
       // loads the plugins of the connection when they are not yet
       return rulesRepository.hasSecurityHotspotRules(connectionId);
     } catch (RuntimeException e) {
-      // loading the plugins (downloads that fail to start, a failing listener) or extracting their rules can fail: an unknown value keeps the hotspots UI
-      LOG.debug("Could not read the rules of connection '" + connectionId + "', hotspots availability stays unknown", e);
+      // loading the plugins (downloads that fail to start, a failing listener) or extracting their rules can fail:
+      // an unknown value keeps the hotspots UI
+      LOG.debug("Could not read the rules of connection '" + connectionId + "', hotspots availability stays unknown",
+        e);
       return Optional.empty();
     }
   }
@@ -194,15 +219,22 @@ public class HotspotsAvailabilityService {
    */
   private void publishIfChanged(String scopeId, @Nullable String connectionId, boolean available) {
     // the scope can be removed or rebound while it is evaluated: the event that follows evaluates it again, if needed
+    var currentConnectionId = configurationRepository.getEffectiveBinding(scopeId)
+      .map(Binding::connectionId)
+      .orElse(null);
     if (configurationRepository.getConfigurationScope(scopeId) == null
-      || !Objects.equals(connectionId, configurationRepository.getEffectiveBinding(scopeId).map(Binding::connectionId).orElse(null))) {
+      || !Objects.equals(connectionId, currentConnectionId)
+      || Objects.equals(lastPublishedByScopeId.get(scopeId), available)) {
       return;
     }
-    var previous = lastPublishedByScopeId.put(scopeId, available);
-    if (previous == null || previous != available) {
-      LOG.debug("Hotspots availability of scope '{}' is now {}", scopeId, available);
+    LOG.debug("Hotspots availability of scope '{}' is now {}", scopeId, available);
+    client.didChangeHotspotsAvailability(new DidChangeHotspotsAvailabilityParams(scopeId, available));
+    lastPublishedByScopeId.put(scopeId, available);
+    try {
       eventPublisher.publishEvent(new HotspotsAvailabilityChangedEvent(scopeId, available));
-      client.didChangeHotspotsAvailability(new DidChangeHotspotsAvailabilityParams(scopeId, available));
+    } catch (RuntimeException e) {
+      // the client was told already, and the other scopes must still be
+      LOG.error("A listener failed on the hotspots availability change of scope '" + scopeId + "'", e);
     }
   }
 
