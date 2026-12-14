@@ -162,12 +162,13 @@ public class AnalysisSchedulerCache {
     if (scheduler != null) {
       // ResetPluginsCommand stops the previous container before calling this supplier.
       // Reloading plugins then runs ServerPluginSource.load, which purges only when the server is reachable and nothing is downloading.
-      scheduler.reset(configurationAfterUnload(connectionId));
+      scheduler.reset(configurationAfterUnload(connectionId), () -> pluginLifecycleService.publishPluginsReloaded(connectionId));
     } else {
       // No scheduler exists yet, so this branch only unloads the cached plugins. The download that published the event has finished,
       // and load() skipped its purge while that download was pending. Purge the stored inventory here; loading again would schedule downloads.
       pluginLifecycleService.unloadPluginsAndEvictCaches(connectionId);
       purgeStaticResources(connectionId);
+      pluginLifecycleService.publishPluginsReloaded(connectionId);
     }
   }
 
@@ -187,9 +188,11 @@ public class AnalysisSchedulerCache {
   public synchronized void reloadStandalonePlugins() {
     var scheduler = standaloneScheduler.get();
     if (scheduler != null) {
-      scheduler.reset(() -> toSchedulerResetConfiguration(pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches(), null));
+      scheduler.reset(() -> toSchedulerResetConfiguration(pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches(), null),
+        () -> pluginLifecycleService.publishPluginsReloaded(null));
     } else {
       pluginLifecycleService.unloadEmbeddedPluginsAndEvictCaches();
+      pluginLifecycleService.publishPluginsReloaded(null);
     }
   }
 
@@ -201,9 +204,11 @@ public class AnalysisSchedulerCache {
   public synchronized void reloadStandalonePluginsForLanguageSelection() {
     var scheduler = standaloneScheduler.get();
     if (scheduler != null) {
-      scheduler.reset(() -> toSchedulerResetConfiguration(pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches(), null));
+      scheduler.reset(() -> toSchedulerResetConfiguration(pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches(), null),
+        () -> pluginLifecycleService.publishPluginsReloaded(null));
     } else {
       pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches();
+      pluginLifecycleService.publishPluginsReloaded(null);
     }
   }
 

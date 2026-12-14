@@ -19,9 +19,11 @@
  */
 package org.sonarsource.sonarlint.core.plugin;
 
+import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.active.rules.ActiveRulesService;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.repository.rules.RulesRepository;
+import org.springframework.context.ApplicationEventPublisher;
 
 /**
  * Coordinates plugin lifecycle operations and cache eviction.
@@ -35,11 +37,29 @@ public class PluginLifecycleService {
   private final PluginsService pluginsService;
   private final RulesRepository rulesRepository;
   private final ActiveRulesService activeRulesService;
+  private final ApplicationEventPublisher eventPublisher;
 
-  public PluginLifecycleService(PluginsService pluginsService, RulesRepository rulesRepository, ActiveRulesService activeRulesService) {
+  public PluginLifecycleService(PluginsService pluginsService, RulesRepository rulesRepository, ActiveRulesService activeRulesService,
+    ApplicationEventPublisher eventPublisher) {
     this.pluginsService = pluginsService;
     this.rulesRepository = rulesRepository;
     this.activeRulesService = activeRulesService;
+    this.eventPublisher = eventPublisher;
+  }
+
+  /**
+   * To be called once the plugins of a connection ({@code null} for the embedded plugins) have been unloaded or reloaded, which is
+   * only after the reset has run when an analysis scheduler uses them. See {@link PluginsReloadedEvent}.
+   * <p>
+   * A failing listener is logged rather than thrown: the reset calls this from the analysis thread, which would only log it at debug
+   * level or let it hide a failure of the reset itself.
+   */
+  public void publishPluginsReloaded(@Nullable String connectionId) {
+    try {
+      eventPublisher.publishEvent(new PluginsReloadedEvent(connectionId));
+    } catch (RuntimeException e) {
+      LOG.error("A listener failed after the plugins were reloaded", e);
+    }
   }
 
   public PluginsConfiguration reloadPluginsAndEvictCaches(String connectionId) {

@@ -70,7 +70,9 @@ class AnalysisSchedulerCacheTest {
 
     cache.reloadStandalonePlugins();
 
-    verify(pluginLifecycleService).unloadEmbeddedPluginsAndEvictCaches();
+    var order = inOrder(pluginLifecycleService);
+    order.verify(pluginLifecycleService).unloadEmbeddedPluginsAndEvictCaches();
+    order.verify(pluginLifecycleService).publishPluginsReloaded(null);
   }
 
   @Test
@@ -85,7 +87,9 @@ class AnalysisSchedulerCacheTest {
 
     cache.reloadStandalonePluginsForLanguageSelection();
 
-    verify(pluginLifecycleService).reloadEmbeddedPluginsAndEvictCaches();
+    var order = inOrder(pluginLifecycleService);
+    order.verify(pluginLifecycleService).reloadEmbeddedPluginsAndEvictCaches();
+    order.verify(pluginLifecycleService).publishPluginsReloaded(null);
     verify(pluginLifecycleService, never()).unloadEmbeddedPluginsAndEvictCaches();
   }
 
@@ -105,6 +109,7 @@ class AnalysisSchedulerCacheTest {
     var order = inOrder(pluginLifecycleService, resources.resources());
     order.verify(pluginLifecycleService).unloadPluginsAndEvictCaches("conn1");
     order.verify(resources.resources()).purgeExcept(List.of());
+    order.verify(pluginLifecycleService).publishPluginsReloaded("conn1");
   }
 
   @Test
