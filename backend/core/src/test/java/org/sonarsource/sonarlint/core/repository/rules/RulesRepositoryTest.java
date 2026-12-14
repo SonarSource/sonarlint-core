@@ -21,9 +21,14 @@ package org.sonarsource.sonarlint.core.repository.rules;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
+import org.sonarsource.sonarlint.core.rule.extractor.SonarLintRuleDefinition;
 import org.sonarsource.sonarlint.core.rules.RulesExtractionHelper;
 import org.sonarsource.sonarlint.core.rules.RulesExtractionHelper.ConnectionRules;
 import org.sonarsource.sonarlint.core.serverconnection.ConnectionStorage;
@@ -44,11 +49,13 @@ class RulesRepositoryTest {
   @RegisterExtension
   private static final SonarLintLogTester logTester = new SonarLintLogTester();
 
+  private final RulesExtractionHelper extractionHelper = mock(RulesExtractionHelper.class);
+
   @Test
   void it_should_not_touch_storage_after_rules_are_lazily_loaded_in_connected_mode() {
     var storageService = mock(StorageService.class);
-    var extractionHelper = mock(RulesExtractionHelper.class);
-    when(extractionHelper.extractRulesForConnection(eq("connection"), any())).thenReturn(new ConnectionRules(List.of(), false));
+    when(extractionHelper.extractRulesForConnection(eq("connection"), any()))
+      .thenReturn(new ConnectionRules(List.of(), false));
     var rulesRepository = new RulesRepository(extractionHelper, storageService);
     var connectionStorage = mock(ConnectionStorage.class);
     when(storageService.connection("connection")).thenReturn(connectionStorage);
@@ -65,17 +72,84 @@ class RulesRepositoryTest {
 
   @Test
   void it_should_tell_hotspot_rules_are_unknown_until_the_rules_are_extracted_after_the_downloads() {
-    var storageService = mock(StorageService.class, RETURNS_DEEP_STUBS);
-    when(storageService.connection("connection").serverInfo().read()).thenReturn(Optional.empty());
-    var extractionHelper = mock(RulesExtractionHelper.class);
     when(extractionHelper.extractRulesForConnection(eq("connection"), any()))
       .thenReturn(new ConnectionRules(List.of(), true))
       .thenReturn(new ConnectionRules(List.of(), false));
-    var rulesRepository = new RulesRepository(extractionHelper, storageService);
+    var rulesRepository = newRepository();
 
     assertThat(rulesRepository.hasSecurityHotspotRules("connection")).isEmpty();
     rulesRepository.evictFor("connection");
     assertThat(rulesRepository.hasSecurityHotspotRules("connection")).contains(false);
+  }
+
+  @Test
+  void it_should_tell_there_are_hotspot_rules_even_when_the_rules_are_extracted_before_the_downloads() {
+    var hotspotRule = rule("hotspot", RuleType.SECURITY_HOTSPOT);
+    when(extractionHelper.extractRulesForConnection(eq("connection"), any()))
+      .thenReturn(new ConnectionRules(List.of(hotspotRule), true));
+
+    assertThat(newRepository().hasSecurityHotspotRules("connection")).contains(true);
+  }
+
+  @Test
+  void it_should_not_cache_the_rules_extracted_before_an_eviction_that_happened_during_the_extraction() {
+    var underTest = newRepository();
+    var staleRule = rule("stale", RuleType.CODE_SMELL);
+    var freshRule = rule("fresh", RuleType.CODE_SMELL);
+    when(extractionHelper.extractRulesForConnection(eq("connection"), any()))
+      .thenAnswer(invocation -> {
+        underTest.evictFor("connection");
+        return new ConnectionRules(List.of(staleRule), false);
+      })
+      .thenReturn(new ConnectionRules(List.of(freshRule), false));
+
+    assertThat(underTest.getRule("connection", "fresh")).isPresent();
+    assertThat(underTest.getRule("connection", "stale")).isEmpty();
+  }
+
+  @Test
+  void it_should_not_block_the_other_connections_and_the_embedded_rules_while_one_is_extracted() throws Exception {
+    var underTest = newRepository();
+    var extracting = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    when(extractionHelper.extractRulesForConnection(eq("slow"), any())).thenAnswer(invocation -> {
+      extracting.countDown();
+      release.await();
+      return new ConnectionRules(List.of(), false);
+    });
+    var connectionRule = rule("rule", RuleType.CODE_SMELL);
+    var embeddedRule = rule("embedded", RuleType.CODE_SMELL);
+    when(extractionHelper.extractRulesForConnection(eq("connection"), any()))
+      .thenReturn(new ConnectionRules(List.of(connectionRule), false));
+    when(extractionHelper.extractEmbeddedRules()).thenReturn(List.of(embeddedRule));
+    var slow = new FutureTask<>(() -> underTest.getRule("slow", "rule"));
+    // A new thread, unlike a pooled one, inherits the log output of the test.
+    new Thread(slow).start();
+    try {
+      assertThat(extracting.await(5, TimeUnit.SECONDS)).isTrue();
+
+      var other = new FutureTask<>(() -> underTest.getRule("connection", "rule").isPresent()
+        && underTest.getEmbeddedRule("embedded").isPresent());
+      new Thread(other).start();
+
+      assertThat(other.get(5, TimeUnit.SECONDS)).isTrue();
+    } finally {
+      release.countDown();
+    }
+    assertThat(slow.get(5, TimeUnit.SECONDS)).isEmpty();
+  }
+
+  private RulesRepository newRepository() {
+    var storageService = mock(StorageService.class, RETURNS_DEEP_STUBS);
+    when(storageService.connection(any()).serverInfo().read()).thenReturn(Optional.empty());
+    return new RulesRepository(extractionHelper, storageService);
+  }
+
+  private static SonarLintRuleDefinition rule(String key, RuleType type) {
+    var rule = mock(SonarLintRuleDefinition.class);
+    when(rule.getKey()).thenReturn(key);
+    when(rule.getType()).thenReturn(type);
+    return rule;
   }
 
 }
