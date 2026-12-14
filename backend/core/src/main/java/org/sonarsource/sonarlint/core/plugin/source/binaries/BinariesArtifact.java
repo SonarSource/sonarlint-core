@@ -42,7 +42,10 @@ public enum BinariesArtifact {
     "ondemand/sonar-cpp-plugin.jar.asc"),
   CSHARP_OSS(SonarPlugin.CS_OSS, "csharp.plugin.version", "/Distribution/sonar-csharp-plugin/sonar-csharp-plugin-%s.jar",
     "ondemand/sonar-cs-plugin.jar.asc"),
-  JS(SonarPlugin.JS),
+  JS(SonarPlugin.JS, "javascript.plugin.version",
+    "/Distribution/sonar-javascript-plugin-zip/sonar-javascript-plugin-zip-%s/plugin/sonar-javascript-plugin-zip-%s.jar",
+    // The ZIP's JAR is byte for byte the regular JAR published under /Distribution/sonar-javascript-plugin/, which holds the signature
+    "ondemand/sonar-javascript-plugin.jar.asc"),
   PHP(SonarPlugin.PHP),
   PYTHON(SonarPlugin.PYTHON),
   KOTLIN(SonarPlugin.KOTLIN),
