@@ -297,6 +297,7 @@ public class AnalysisService {
     }
   }
 
+  // Must run before HotspotsAvailabilityService.onPluginsSynchronized: this reload (or unload, without a scheduler) decides which plugins that evaluation reads.
   @EventListener
   @Order(Ordered.HIGHEST_PRECEDENCE)
   public void onPluginsSynchronized(PluginsSynchronizedEvent event) {
