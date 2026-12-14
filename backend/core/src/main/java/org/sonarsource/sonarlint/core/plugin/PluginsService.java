@@ -408,7 +408,7 @@ public class PluginsService {
     }
 
     /**
-     * Only held to compare and store, or to bump, never while loading, so an unload never waits for a load.
+     * Only held to compare and store, or to bump and evict, never while loading, so an unload never waits for a load.
      */
     private synchronized boolean storeIfUnchanged(long expectedGeneration, Runnable store) {
       if (generation != expectedGeneration) {
@@ -416,6 +416,14 @@ public class PluginsService {
       }
       store.run();
       return true;
+    }
+
+    /**
+     * Bumps and evicts in one step, so no load can store between them and have its new plugins evicted by an older unload.
+     */
+    private synchronized void bumpAndEvict(Runnable evict) {
+      generation++;
+      evict.run();
     }
 
     private synchronized void bump() {
@@ -516,14 +524,17 @@ public class PluginsService {
 
   public void unloadPlugins(String connectionId) {
     logger.debug("Evict loaded plugins for connection '{}'", connectionId);
-    // Bumped before evicting: a load that stores after the eviction then sees the new generation and does not cache stale plugins.
-    // A missing slot means no load started before this unload.
-    var slot = loadSlotsByConnectionId.get(connectionId);
-    if (slot != null) {
-      slot.bump();
-    }
-    pluginsRepository.unload(connectionId);
+    // Evicted first, so a load that retries after the bump resolves the artifacts again instead of reusing the stale strategy.
     connectedArtifactsLoadingStrategyFactory.evict(connectionId);
+    // Done inside compute so that no slot can be created for this connection meanwhile: without a slot, no load is in progress.
+    loadSlotsByConnectionId.compute(connectionId, (id, slot) -> {
+      if (slot == null) {
+        pluginsRepository.unload(id);
+      } else {
+        slot.bumpAndEvict(() -> pluginsRepository.unload(id));
+      }
+      return slot;
+    });
   }
 
   public boolean shouldUseEnterpriseCSharpAnalyzer(String connectionId) {
@@ -585,8 +596,7 @@ public class PluginsService {
 
   public void unloadEmbeddedPlugins() {
     logger.debug("Evict loaded embedded plugins");
-    embeddedLoadSlot.bump();
-    pluginsRepository.unloadEmbedded();
+    embeddedLoadSlot.bumpAndEvict(pluginsRepository::unloadEmbedded);
   }
 
   @EventListener
