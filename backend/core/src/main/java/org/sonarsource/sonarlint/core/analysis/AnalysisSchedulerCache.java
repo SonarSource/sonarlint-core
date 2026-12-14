@@ -199,15 +199,18 @@ public class AnalysisSchedulerCache {
   /**
    * @return true when there was no scheduler and {@code withoutScheduler} has completed
    */
-  private synchronized boolean resetOrRun(Supplier<AnalysisScheduler> startedScheduler, Supplier<SchedulerResetConfiguration> reset,
+  private boolean resetOrRun(Supplier<AnalysisScheduler> startedScheduler, Supplier<SchedulerResetConfiguration> reset,
     Runnable withoutScheduler, Runnable afterReset) {
-    var scheduler = startedScheduler.get();
-    if (scheduler != null) {
-      scheduler.reset(reset, afterReset);
-      return false;
+    // The instance monitor, shared with the other synchronized methods, not the class one a static method would take
+    synchronized (this) {
+      var scheduler = startedScheduler.get();
+      if (scheduler != null) {
+        scheduler.reset(reset, afterReset);
+        return false;
+      }
+      withoutScheduler.run();
+      return true;
     }
-    withoutScheduler.run();
-    return true;
   }
 
   Supplier<SchedulerResetConfiguration> configurationAfterUnload(String connectionId) {

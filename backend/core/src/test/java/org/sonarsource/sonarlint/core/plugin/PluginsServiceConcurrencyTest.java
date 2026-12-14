@@ -101,8 +101,9 @@ class PluginsServiceConcurrencyTest {
     var storageService = mock(StorageService.class);
     var connectionStorage = mock(ConnectionStorage.class);
     var pluginsStorage = mock(PluginsStorage.class);
+    var serverInfoStorage = mock(ServerInfoStorage.class);
     when(storageService.connection(CONNECTION_ID)).thenReturn(connectionStorage);
-    when(connectionStorage.serverInfo()).thenReturn(mock(ServerInfoStorage.class));
+    when(connectionStorage.serverInfo()).thenReturn(serverInfoStorage);
     when(connectionStorage.plugins()).thenReturn(pluginsStorage);
     when(pluginsStorage.getStoredPluginsByKey()).thenReturn(Map.of());
     var initializeParams = mock(InitializeParams.class);
