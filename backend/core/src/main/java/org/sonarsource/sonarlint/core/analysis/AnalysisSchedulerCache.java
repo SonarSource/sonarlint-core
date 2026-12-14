@@ -41,6 +41,7 @@ import org.sonarsource.sonarlint.core.event.ConnectionConfigurationRemovedEvent;
 import org.sonarsource.sonarlint.core.fs.ClientFileSystemService;
 import org.sonarsource.sonarlint.core.plugin.PluginLifecycleService;
 import org.sonarsource.sonarlint.core.plugin.PluginsConfiguration;
+import org.sonarsource.sonarlint.core.plugin.PluginsReloadedEvent;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.plugin.resources.ConnectedResourceFetcher;
 import org.sonarsource.sonarlint.core.plugin.resources.StandaloneResourceFetcher;
@@ -157,19 +158,41 @@ public class AnalysisSchedulerCache {
     stop(event.removedConnectionId());
   }
 
-  public synchronized void reloadPlugins(String connectionId) {
-    var scheduler = connectedSchedulerByConnectionId.get(connectionId);
-    if (scheduler != null) {
-      // ResetPluginsCommand stops the previous container before calling this supplier.
-      // Reloading plugins then runs ServerPluginSource.load, which purges only when the server is reachable and nothing is downloading.
-      scheduler.reset(configurationAfterUnload(connectionId), () -> pluginLifecycleService.publishPluginsReloaded(connectionId));
-    } else {
-      // No scheduler exists yet, so this branch only unloads the cached plugins. The download that published the event has finished,
-      // and load() skipped its purge while that download was pending. Purge the stored inventory here; loading again would schedule downloads.
+  public void reloadPlugins(String connectionId) {
+    // With a scheduler, ResetPluginsCommand stops the previous container before calling the supplier.
+    // Reloading plugins then runs ServerPluginSource.load, which purges only when the server is reachable and nothing is downloading.
+    // Without one, only the cached plugins are unloaded. The download that published the event has finished,
+    // and load() skipped its purge while that download was pending. Purge the stored inventory here; loading again would schedule downloads.
+    reload(connectionId, () -> connectedSchedulerByConnectionId.get(connectionId), configurationAfterUnload(connectionId), () -> {
       pluginLifecycleService.unloadPluginsAndEvictCaches(connectionId);
       purgeStaticResources(connectionId);
+    });
+  }
+
+  /**
+   * Resets the started scheduler, or runs {@code withoutScheduler}, then publishes {@link PluginsReloadedEvent} once the plugins have
+   * been reloaded or unloaded. Without a scheduler the event is published after leaving the monitor: {@link #stop(String)} holds it
+   * while it waits for the analysis thread, so a listener that needs it would otherwise deadlock.
+   */
+  private void reload(@Nullable String connectionId, Supplier<AnalysisScheduler> startedScheduler, Supplier<SchedulerResetConfiguration> reset,
+    Runnable withoutScheduler) {
+    if (resetOrRun(startedScheduler, reset, withoutScheduler, () -> pluginLifecycleService.publishPluginsReloaded(connectionId))) {
       pluginLifecycleService.publishPluginsReloaded(connectionId);
     }
+  }
+
+  /**
+   * @return true when there was no scheduler and {@code withoutScheduler} has completed
+   */
+  private synchronized boolean resetOrRun(Supplier<AnalysisScheduler> startedScheduler, Supplier<SchedulerResetConfiguration> reset,
+    Runnable withoutScheduler, Runnable afterReset) {
+    var scheduler = startedScheduler.get();
+    if (scheduler != null) {
+      scheduler.reset(reset, afterReset);
+      return false;
+    }
+    withoutScheduler.run();
+    return true;
   }
 
   Supplier<SchedulerResetConfiguration> configurationAfterUnload(String connectionId) {
@@ -185,15 +208,12 @@ public class AnalysisSchedulerCache {
     }
   }
 
-  public synchronized void reloadStandalonePlugins() {
-    var scheduler = standaloneScheduler.get();
-    if (scheduler != null) {
-      scheduler.reset(() -> toSchedulerResetConfiguration(pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches(), null),
-        () -> pluginLifecycleService.publishPluginsReloaded(null));
-    } else {
-      pluginLifecycleService.unloadEmbeddedPluginsAndEvictCaches();
-      pluginLifecycleService.publishPluginsReloaded(null);
-    }
+  public void reloadStandalonePlugins() {
+    reload(null, standaloneScheduler::get, standaloneConfigurationAfterReload(), pluginLifecycleService::unloadEmbeddedPluginsAndEvictCaches);
+  }
+
+  private Supplier<SchedulerResetConfiguration> standaloneConfigurationAfterReload() {
+    return () -> toSchedulerResetConfiguration(pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches(), null);
   }
 
   /**
@@ -201,15 +221,8 @@ public class AnalysisSchedulerCache {
    * statuses, and global settings show them even when no analysis scheduler exists. Without a scheduler the plugins are
    * therefore reloaded at once, which also starts the downloads of newly enabled languages.
    */
-  public synchronized void reloadStandalonePluginsForLanguageSelection() {
-    var scheduler = standaloneScheduler.get();
-    if (scheduler != null) {
-      scheduler.reset(() -> toSchedulerResetConfiguration(pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches(), null),
-        () -> pluginLifecycleService.publishPluginsReloaded(null));
-    } else {
-      pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches();
-      pluginLifecycleService.publishPluginsReloaded(null);
-    }
+  public void reloadStandalonePluginsForLanguageSelection() {
+    reload(null, standaloneScheduler::get, standaloneConfigurationAfterReload(), pluginLifecycleService::reloadEmbeddedPluginsAndEvictCaches);
   }
 
   @EventListener
