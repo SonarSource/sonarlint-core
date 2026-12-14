@@ -36,6 +36,20 @@ public final class GenerationGuardedCache<K, V> {
 
   private final Map<K, V> values = new ConcurrentHashMap<>();
   private final Map<K, LoadSlot> slots = new ConcurrentHashMap<>();
+  private final Consumer<K> afterSlotLookup;
+
+  public GenerationGuardedCache() {
+    this(key -> {
+    });
+  }
+
+  /**
+   * @param afterSlotLookup runs between the lookup of the load slot of a key and its load, to test what happens there
+   */
+  @VisibleForTesting
+  GenerationGuardedCache(Consumer<K> afterSlotLookup) {
+    this.afterSlotLookup = afterSlotLookup;
+  }
 
   @CheckForNull
   public V get(K key) {
@@ -47,7 +61,8 @@ public final class GenerationGuardedCache<K, V> {
   }
 
   /**
-   * @param onDiscarded receives each value loaded while the key was evicted: it is not cached, and loaded again
+   * @param onDiscarded receives each value loaded while the key was evicted or forgotten: it is not cached, and
+   * loaded again
    */
   public Lookup<V> getOrLoad(K key, Supplier<V> loader, Consumer<V> onDiscarded) {
     while (true) {
@@ -56,6 +71,7 @@ public final class GenerationGuardedCache<K, V> {
         return new Lookup<>(cached, false);
       }
       var slot = slots.computeIfAbsent(key, k -> new LoadSlot());
+      afterSlotLookup.accept(key);
       V loaded;
       synchronized (slot.loadLock) {
         cached = values.get(key);
@@ -97,16 +113,17 @@ public final class GenerationGuardedCache<K, V> {
   }
 
   /**
-   * Forgets the load state of a key that is gone. A load still running for it does not cache what it loaded.
+   * Forgets the load state of a key that is gone. A load that took the forgotten state, even one that has not started
+   * yet, does not cache what it loaded: it is discarded, and loaded again with a new state.
    */
   public void forget(K key) {
-    var slot = slots.remove(key);
-    if (slot != null) {
-      // Once removed, the slot is out of reach of the evictions of this key, so a load still running would not see
-      // them.
-      slot.bumpAndRun(() -> {
-      });
-    }
+    // Marked and removed in one step, so that no load can store through it once a new slot can exist for this key.
+    slots.compute(key, (k, slot) -> {
+      if (slot != null) {
+        slot.markForgotten();
+      }
+      return null;
+    });
   }
 
   @VisibleForTesting
@@ -123,6 +140,7 @@ public final class GenerationGuardedCache<K, V> {
   private static final class LoadSlot {
     private final Object loadLock = new Object();
     private long generation;
+    private boolean forgotten;
 
     private synchronized long generation() {
       return generation;
@@ -132,7 +150,8 @@ public final class GenerationGuardedCache<K, V> {
      * Only held to compare and store, or to bump and evict, never while loading, so an eviction never waits for a load.
      */
     private synchronized boolean storeIfUnchanged(long expectedGeneration, Runnable store) {
-      if (generation != expectedGeneration) {
+      // Forgotten is checked on its own: a load can read the generation after the slot was forgotten.
+      if (forgotten || generation != expectedGeneration) {
         return false;
       }
       store.run();
@@ -142,6 +161,10 @@ public final class GenerationGuardedCache<K, V> {
     private synchronized void bumpAndRun(Runnable evict) {
       generation++;
       evict.run();
+    }
+
+    private synchronized void markForgotten() {
+      forgotten = true;
     }
   }
 
