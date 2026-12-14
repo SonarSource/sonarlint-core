@@ -100,7 +100,7 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
    */
   @Override
   public Path fetchAndExtract(String pluginKey, String resourcePath) {
-    ResourceArchives.requireExtractable(pluginKey, resourcePath);
+    var format = ResourceArchive.of(pluginKey, resourcePath);
     var entry = requireEntry(pluginKey, resourcePath);
     var archive = resourceFile(pluginKey, entry.version(), resourcePath);
     var destination = archive.resolveSibling(archive.getFileName() + EXTRACTED_SUFFIX);
@@ -116,7 +116,7 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
       if (!Files.isRegularFile(archive)) {
         downloaded = downloader.download(resourceUrl(entry.downloadUrl(), resourcePath), archive);
       }
-      extractKeepingReadableArchive(resourcePath, downloaded == null ? archive : downloaded, archive, extracting);
+      extractKeepingReadableArchive(format, downloaded == null ? archive : downloaded, archive, extracting);
       if (downloaded != null) {
         moveAtomically(downloaded, archive);
         downloaded = null;
@@ -163,11 +163,11 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
    * Extracts {@code source}, which is either the cached {@code archive} or a fresh download. On failure, an unreadable
    * source is deleted, and a readable fresh download is cached so the next call does not download it again.
    */
-  private static void extractKeepingReadableArchive(String resourcePath, Path source, Path archive, Path destination) throws IOException {
+  private static void extractKeepingReadableArchive(ResourceArchive format, Path source, Path archive, Path destination) throws IOException {
     try {
-      ResourceArchives.extract(resourcePath, source, destination);
+      format.extract(source, destination);
     } catch (IOException | RuntimeException e) {
-      if (!ResourceArchives.isReadable(resourcePath, source)) {
+      if (!format.isReadable(source)) {
         FileUtils.deleteQuietly(source.toFile());
       } else if (!source.equals(archive)) {
         cacheQuietly(source, archive, e);

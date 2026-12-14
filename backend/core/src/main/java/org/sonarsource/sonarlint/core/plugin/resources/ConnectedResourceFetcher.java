@@ -87,7 +87,7 @@ public class ConnectedResourceFetcher implements ResourceFetcher {
 
   @Override
   public Path fetchAndExtract(String pluginKey, String resourcePath) {
-    ResourceArchives.requireExtractable(pluginKey, resourcePath);
+    var format = ResourceArchive.of(pluginKey, resourcePath);
     var resource = requireResource(requirePlugin(pluginKey), pluginKey, resourcePath);
     var destination = storage.extractionDirectory(resource.hash());
     deleteStaleExtractingDirectories(destination);
@@ -99,7 +99,7 @@ public class ConnectedResourceFetcher implements ResourceFetcher {
     var extracting = destination.resolveSibling(EXTRACTING_PREFIX + UUID.randomUUID());
     try {
       Files.createDirectories(extracting);
-      ResourceArchives.extract(resourcePath, archive, extracting);
+      format.extract(archive, extracting);
       Files.writeString(extracting.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), "");
       if (Files.isRegularFile(complete) || keepNewlyCompletedExtraction(destination)) {
         deleteRecursivelyQuietly(extracting);

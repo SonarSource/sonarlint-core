@@ -21,8 +21,6 @@ package org.sonarsource.sonarlint.core.serverconnection.issues;
 
 import java.nio.file.Path;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -81,7 +79,7 @@ public class LocalOnlyIssuesRepository {
 
       var resolution = issue.getResolution();
       var resolutionStatus = resolution == null ? null : resolution.getStatus().name();
-      var resolutionDate = resolution == null ? null : LocalDateTime.ofInstant(resolution.getResolutionDate(), ZoneOffset.UTC);
+      var resolutionDate = resolution == null ? null : resolution.getResolutionDate();
       var comment = resolution == null ? null : resolution.getComment();
 
       trx.dsl().mergeInto(LOCAL_ONLY_ISSUES)
@@ -164,11 +162,10 @@ public class LocalOnlyIssuesRepository {
   }
 
   public void purgeIssuesOlderThan(Instant limit) {
-    var limitDateTime = LocalDateTime.ofInstant(limit, ZoneOffset.UTC);
     database
       .deleteFrom(LOCAL_ONLY_ISSUES)
       .where(LOCAL_ONLY_ISSUES.RESOLUTION_DATE.isNotNull()
-        .and(LOCAL_ONLY_ISSUES.RESOLUTION_DATE.le(limitDateTime)))
+        .and(LOCAL_ONLY_ISSUES.RESOLUTION_DATE.le(limit)))
       .execute();
   }
 
@@ -186,9 +183,8 @@ public class LocalOnlyIssuesRepository {
     var resolutionDate = rec.get(LOCAL_ONLY_ISSUES.RESOLUTION_DATE);
     if (resolutionStatus != null && resolutionDate != null) {
       var status = IssueStatus.valueOf(resolutionStatus);
-      var instant = resolutionDate.toInstant(ZoneOffset.UTC);
       var comment = rec.get(LOCAL_ONLY_ISSUES.COMMENT);
-      resolution = new LocalOnlyIssueResolution(status, instant, comment);
+      resolution = new LocalOnlyIssueResolution(status, resolutionDate, comment);
     }
 
     return new LocalOnlyIssue(id, serverRelativePath, textRangeWithHash, lineWithHash, ruleKey, message, resolution);

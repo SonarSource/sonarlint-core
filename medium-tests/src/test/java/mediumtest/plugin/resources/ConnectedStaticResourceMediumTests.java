@@ -206,11 +206,21 @@ class ConnectedStaticResourceMediumTests {
   }
 
   @SonarLintTest
+  void fetchAndExtract_unpacks_a_tgz(SonarLintTestHarness harness, @TempDir Path baseDir) throws IOException {
+    var bytes = tarGz("hello.txt", "hello");
+    var path = "tools/native.tgz";
+    var analysis = analyze(harness, baseDir, "extract " + PLUGIN_KEY + " " + path, false, plugin -> plugin.withStaticResource(path, bytes));
+
+    assertThat(analysis.result()).isEqualTo("hello");
+    assertThat(analysis.extracted(bytes).resolve("hello.txt")).hasContent("hello");
+  }
+
+  @SonarLintTest
   void fetchAndExtract_rejects_a_file_that_is_not_an_archive(SonarLintTestHarness harness, @TempDir Path baseDir) throws IOException {
     var bytes = "native".getBytes(StandardCharsets.UTF_8);
     var analysis = analyze(harness, baseDir, "extract " + PLUGIN_KEY + " " + RESOURCE_PATH, false, plugin -> plugin.withStaticResource(RESOURCE_PATH, bytes));
 
-    assertThat(analysis.result()).startsWith("IllegalArgumentException: ").contains("only zip and tar.gz");
+    assertThat(analysis.result()).startsWith("IllegalArgumentException: ").contains("only zip, tar.gz and tgz");
   }
 
   @SonarLintTest

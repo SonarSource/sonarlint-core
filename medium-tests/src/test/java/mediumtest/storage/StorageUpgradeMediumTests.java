@@ -49,6 +49,7 @@ import static mediumtest.storage.StorageSnapshot.PROJECT_KEY;
 import static mediumtest.storage.StorageSnapshot.SERVER_FINDINGS_FILE;
 import static mediumtest.storage.StorageSnapshot.TEXT_RANGE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * Opens the storage written by the latest release with the current code, to catch upgrade regressions such as an H2 version unable to read files written by the
@@ -99,8 +100,8 @@ class StorageUpgradeMediumTests {
       .containsExactly("java:S1481");
     var knownFindingsRepository = new KnownFindingsRepository(backend.getSonarLintDatabase());
     assertThat(knownFindingsRepository.loadIssuesForFile(CONFIG_SCOPE_ID, Path.of(KNOWN_FINDINGS_FILE)))
-      .extracting(KnownFinding::getServerKey)
-      .containsExactly("issueKey1");
+      .extracting(KnownFinding::getServerKey, KnownFinding::getFixedAt, KnownFinding::getLastSeenBlobId, KnownFinding::isRaisedEventSent)
+      .containsExactly(tuple("issueKey1", null, null, false));
     assertReadsServerData(dsl);
     assertThat(client.getLogMessages()).noneMatch(message -> message.contains("could not read its local database"));
   }

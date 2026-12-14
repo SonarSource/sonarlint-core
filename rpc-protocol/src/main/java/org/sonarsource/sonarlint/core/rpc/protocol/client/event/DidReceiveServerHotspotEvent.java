@@ -21,6 +21,13 @@ package org.sonarsource.sonarlint.core.rpc.protocol.client.event;
 
 import java.nio.file.Path;
 
+/**
+ * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+ * Parameter of {@link org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient#didReceiveServerHotspotEvent(DidReceiveServerHotspotEvent)}
+ * (unused since 10.3; events are handled by the backend and security hotspots have migrated to issues on
+ * SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+).
+ */
+@Deprecated(since = "12.6")
 public class DidReceiveServerHotspotEvent {
 
   private final String connectionId;

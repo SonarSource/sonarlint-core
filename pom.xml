@@ -45,7 +45,7 @@
     <maven.compiler.release>21</maven.compiler.release>
 
     <sonar-plugin-api.version>14.4.0.5671</sonar-plugin-api.version>
-    <sonar-markdown.version>26.11.0.134175</sonar-markdown.version>
+    <sonar-markdown.version>26.12.0.136340</sonar-markdown.version>
     <protobuf.version>4.36.2</protobuf.version>
     <gitRepositoryName>sonarlint-core</gitRepositoryName>
     <okhttp.version>5.5.1</okhttp.version>
@@ -346,12 +346,12 @@
         <plugin>
           <groupId>org.codehaus.mojo</groupId>
           <artifactId>build-helper-maven-plugin</artifactId>
-          <version>3.8.0</version>
+          <version>3.9.0</version>
         </plugin>
         <plugin>
           <groupId>org.codehaus.mojo</groupId>
           <artifactId>exec-maven-plugin</artifactId>
-          <version>3.7.0</version>
+          <version>3.8.0</version>
         </plugin>
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>

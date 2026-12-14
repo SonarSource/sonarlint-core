@@ -26,6 +26,12 @@ import java.util.UUID;
 import javax.annotation.CheckForNull;
 import javax.annotation.Nullable;
 
+/**
+ * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+ * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+ * Use {@link org.sonarsource.sonarlint.core.rpc.protocol.client.issue.RaiseIssuesParams} instead.
+ */
+@Deprecated(since = "12.6")
 public class RaiseHotspotsParams {
   private final String configurationScopeId;
   private final Map<URI, List<RaisedHotspotDto>> hotspotsByFileUri;

@@ -195,9 +195,21 @@ public interface TelemetryRpcService {
   @JsonNotification
   void taintInvestigatedRemotely();
 
+  /**
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * Use {@link #issueInvestigatedLocally()} instead.
+   */
+  @Deprecated(since = "12.6")
   @JsonNotification
   void hotspotInvestigatedLocally();
 
+  /**
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * There is no direct issue equivalent; see {@link #issueInvestigatedLocally()}.
+   */
+  @Deprecated(since = "12.6")
   @JsonNotification
   void hotspotInvestigatedRemotely();
 

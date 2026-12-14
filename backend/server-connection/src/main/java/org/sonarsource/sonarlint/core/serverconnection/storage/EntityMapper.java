@@ -22,9 +22,6 @@ package org.sonarsource.sonarlint.core.serverconnection.storage;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Path;
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -199,7 +196,7 @@ public class EntityMapper {
     rec.setRuleKey(issue.getRuleKey());
     rec.setMessage(issue.getMessage());
     rec.setFilePath(issue.getFilePath().toString());
-    rec.setCreationDate(toLocalDateTime(issue.getCreationDate()));
+    rec.setCreationDate(issue.getCreationDate());
     var userSeverity = issue.getUserSeverity();
     if (userSeverity != null) {
       rec.setUserSeverity(userSeverity.name());
@@ -241,7 +238,7 @@ public class EntityMapper {
     rec.setEndLine(hotspot.getTextRange().getEndLine());
     rec.setEndLineOffset(hotspot.getTextRange().getEndLineOffset());
 
-    rec.setCreationDate(toLocalDateTime(hotspot.getCreationDate()));
+    rec.setCreationDate(hotspot.getCreationDate());
     rec.setHotspotReviewStatus(hotspot.getStatus().name());
     rec.setVulnerabilityProbability(hotspot.getVulnerabilityProbability().name());
     rec.setAssignee(hotspot.getAssignee());
@@ -266,7 +263,7 @@ public class EntityMapper {
     rec.setRuleKey(taint.getRuleKey());
     rec.setMessage(taint.getMessage());
     rec.setFilePath(taint.getFilePath().toString());
-    rec.setCreationDate(toLocalDateTime(taint.getCreationDate()));
+    rec.setCreationDate(taint.getCreationDate());
     rec.setUserSeverity(taint.getSeverity().name());
     rec.setRuleType(taint.getType().name());
     rec.setFlows(serializeFlows(taint.getFlows()));
@@ -317,7 +314,7 @@ public class EntityMapper {
     var ruleKey = rec.getRuleKey();
     var message = rec.getMessage();
     var filePath = Path.of((rec.getFilePath()));
-    var creationDate = toInstant(rec.getCreationDate());
+    var creationDate = rec.getCreationDate();
     var userSeverity = rec.getUserSeverity() != null ? IssueSeverity.valueOf(rec.getUserSeverity()) : null;
     var type = rec.getRuleType() != null ? RuleType.valueOf(rec.getRuleType()) : RuleType.CODE_SMELL;
     var resolved = Boolean.TRUE.equals(rec.getResolved());
@@ -343,7 +340,7 @@ public class EntityMapper {
     var message = rec.getMessage();
     var filePath = Path.of((rec.getFilePath()));
     var textRange = new TextRange(rec.getStartLine(), rec.getStartLineOffset(), rec.getEndLine(), rec.getEndLineOffset());
-    var creationDate = toInstant(rec.getCreationDate());
+    var creationDate = rec.getCreationDate();
     var status = HotspotReviewStatus.valueOf(rec.getHotspotReviewStatus());
     var prob = rec.getVulnerabilityProbability() != null ? VulnerabilityProbability.valueOf(rec.getVulnerabilityProbability()) : VulnerabilityProbability.MEDIUM;
     var assignee = rec.getAssignee();
@@ -358,7 +355,7 @@ public class EntityMapper {
     var ruleKey = rec.getRuleKey();
     var message = rec.getMessage();
     var filePath = Path.of(rec.getFilePath());
-    var creationDate = toInstant(rec.getCreationDate());
+    var creationDate = rec.getCreationDate();
     var severity = rec.getUserSeverity() != null ? IssueSeverity.valueOf(rec.getUserSeverity()) : IssueSeverity.MAJOR;
     var type = rec.getRuleType() != null ? RuleType.valueOf(rec.getRuleType()) : RuleType.CODE_SMELL;
     org.sonarsource.sonarlint.core.commons.api.TextRangeWithHash textRangeWithHash = null;
@@ -373,14 +370,6 @@ public class EntityMapper {
     var flows = deserializeTaintFlows(rec.getFlows());
     return new ServerTaintIssue(id, key, resolved, resolutionStatus, ruleKey, message, filePath, creationDate,
       severity, type, textRangeWithHash, ruleDescCtx, cleanCodeAttr, impacts, flows);
-  }
-
-  private static Instant toInstant(LocalDateTime ldt) {
-    return ldt.toInstant(ZoneOffset.UTC);
-  }
-
-  static LocalDateTime toLocalDateTime(Instant instant) {
-    return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
 }

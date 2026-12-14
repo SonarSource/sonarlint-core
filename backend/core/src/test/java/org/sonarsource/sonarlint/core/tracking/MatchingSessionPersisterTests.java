@@ -1,0 +1,119 @@
+/*
+ * SonarLint Core - Implementation
+ * Copyright (C) SonarSource Sàrl
+ * mailto:info AT sonarsource DOT com
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ */
+package org.sonarsource.sonarlint.core.tracking;
+
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
+import org.sonarsource.sonarlint.core.commons.CleanCodeAttribute;
+import org.sonarsource.sonarlint.core.commons.IssueSeverity;
+import org.sonarsource.sonarlint.core.commons.KnownFinding;
+import org.sonarsource.sonarlint.core.commons.RuleType;
+import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
+import org.sonarsource.sonarlint.core.commons.storage.SonarLintDatabase;
+import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepository;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class MatchingSessionPersisterTests {
+
+  @RegisterExtension
+  static SonarLintLogTester logTester = new SonarLintLogTester();
+
+  private static final String CONFIG_SCOPE = "configScope";
+  private static final Path FILE = Path.of("file.py");
+  private static final Path OTHER_FILE = Path.of("other.py");
+  private static final Instant INTRODUCTION_DATE = Instant.parse("2026-01-01T10:00:00Z");
+  private static final Instant FIXED_AT = Instant.parse("2026-02-03T04:05:06Z");
+
+  private SonarLintDatabase db;
+  private KnownFindingsRepository repo;
+  private MatchingSessionPersister underTest;
+
+  @BeforeEach
+  void prepare(@TempDir Path temp) {
+    db = new SonarLintDatabase(temp.resolve("storage"));
+    repo = new KnownFindingsRepository(db);
+    underTest = new MatchingSessionPersister(repo);
+  }
+
+  @AfterEach
+  void shutdown() {
+    db.shutdown();
+  }
+
+  @Test
+  void should_store_tracked_issues_and_hotspots_of_every_file() {
+    var issue = trackedIssue(UUID.randomUUID(), "rule:issue");
+    var issueInOtherFile = trackedIssue(UUID.randomUUID(), "rule:other");
+    var hotspot = trackedIssue(UUID.randomUUID(), "rule:hotspot");
+
+    underTest.persist(CONFIG_SCOPE, Map.of(FILE, List.of(issue), OTHER_FILE, List.of(issueInOtherFile)), Map.of(FILE, List.of(hotspot)), Map.of(), FIXED_AT);
+
+    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().isEqualTo(List.of(stored(issue.getId(), issue.getRuleKey(), null)));
+    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, OTHER_FILE)).usingRecursiveComparison().isEqualTo(List.of(stored(issueInOtherFile.getId(), issueInOtherFile.getRuleKey(), null)));
+    assertThat(repo.loadSecurityHotspotsForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().isEqualTo(List.of(stored(hotspot.getId(), hotspot.getRuleKey(), null)));
+  }
+
+  @Test
+  void should_mark_unmatched_active_issues_as_fixed_and_return_how_many() {
+    var stale = knownIssue("rule:stale");
+    var kept = knownIssue("rule:kept");
+    repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(stale, kept));
+
+    var fixedCount = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(stale)), FIXED_AT);
+
+    assertThat(fixedCount).isEqualTo(1);
+    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().ignoringCollectionOrder()
+      .isEqualTo(List.of(stored(stale.getId(), stale.getRuleKey(), FIXED_AT), stored(kept.getId(), kept.getRuleKey(), null)));
+  }
+
+  @Test
+  void should_not_count_an_unmatched_issue_that_was_already_fixed() {
+    var alreadyFixed = knownIssue("rule:fixed");
+    repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(alreadyFixed));
+    repo.markAsFixed(List.of(alreadyFixed.getId()), FIXED_AT);
+
+    var fixedCount = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(alreadyFixed)), FIXED_AT.plusSeconds(3600));
+
+    assertThat(fixedCount).isZero();
+    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().isEqualTo(List.of(stored(alreadyFixed.getId(), alreadyFixed.getRuleKey(), FIXED_AT)));
+  }
+
+  private static TrackedIssue trackedIssue(UUID id, String ruleKey) {
+    return new TrackedIssue(id, "message", INTRODUCTION_DATE, false, IssueSeverity.MAJOR, RuleType.CODE_SMELL, ruleKey, null, null, null, Map.of(), List.of(), List.of(), null,
+      null, null, null, CleanCodeAttribute.CONVENTIONAL, null);
+  }
+
+  private static KnownFinding knownIssue(String ruleKey) {
+    return stored(UUID.randomUUID(), ruleKey, null);
+  }
+
+  private static KnownFinding stored(UUID id, String ruleKey, Instant fixedAt) {
+    return KnownFinding.fromStorage(id, null, null, null, ruleKey, "message", INTRODUCTION_DATE, fixedAt, null, false);
+  }
+}

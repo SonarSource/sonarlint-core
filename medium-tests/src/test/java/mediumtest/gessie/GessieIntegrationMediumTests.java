@@ -26,25 +26,31 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.sonarsource.sonarlint.core.telemetry.gessie.GessieService;
 import org.sonarsource.sonarlint.core.telemetry.gessie.GessieSpringConfig;
+import org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 @ExtendWith(SystemStubsExtension.class)
@@ -58,13 +64,9 @@ class GessieIntegrationMediumTests {
     .options(wireMockConfig().dynamicPort())
     .build();
 
-  @BeforeAll
-  static void mockGessieEndpoint() {
-    gessieEndpointMock.stubFor(post("/ide").willReturn(aResponse().withStatus(202)));
-  }
-
   @BeforeEach
   void setUp() {
+    gessieEndpointMock.stubFor(post(IDE_ENDPOINT).willReturn(aResponse().withStatus(202)));
     System.setProperty("sonarlint.http.retry.interval.seconds", "0");
     System.setProperty(GessieSpringConfig.PROPERTY_GESSIE_API_KEY, "value");
   }
@@ -134,6 +136,74 @@ class GessieIntegrationMediumTests {
       .untilAsserted(() -> gessieEndpointMock.verify(3, postRequestedFor(urlEqualTo(IDE_ENDPOINT))
       .withHeader("x-api-key", new EqualToPattern("value"))
       .withRequestBody(equalToJson(fileContent, true, true))));
+  }
+
+  @SonarLintTest
+  void should_retry_the_same_issue_batch_before_sending_the_next(SonarLintTestHarness harness) {
+    var service = issueEventService(harness);
+    var first = issueChange();
+    var next = issueChange();
+    gessieEndpointMock.stubFor(post(IDE_ENDPOINT).withRequestBody(containing(first.issueKeyFromIde().toString()))
+      .inScenario("Issue batch retry").whenScenarioStateIs(Scenario.STARTED).willSetStateTo(FAILED_ONCE)
+      .willReturn(aResponse().withStatus(503).withHeader("Retry-After", "1")));
+
+    service.issueStatusChanged(List.of(first, issueChange()));
+    await().untilAsserted(() -> gessieEndpointMock.verify(postRequestedFor(urlEqualTo(IDE_ENDPOINT))
+      .withRequestBody(containing(first.issueKeyFromIde().toString()))));
+    service.issueStatusChanged(List.of(next));
+
+    verifyBatchAttempts(first, 2, next);
+  }
+
+  @SonarLintTest
+  void should_send_the_next_issue_batch_after_exhausting_retries(SonarLintTestHarness harness) {
+    var service = issueEventService(harness);
+    var first = issueChange();
+    var next = issueChange();
+    gessieEndpointMock.stubFor(post(IDE_ENDPOINT).withRequestBody(containing(first.issueKeyFromIde().toString()))
+      .willReturn(aResponse().withStatus(503)));
+
+    service.issueStatusChanged(List.of(first));
+    service.issueStatusChanged(List.of(next));
+
+    verifyBatchAttempts(first, 3, next);
+  }
+
+  @SonarLintTest
+  void should_cancel_the_issue_retry_during_shutdown(SonarLintTestHarness harness) {
+    var service = issueEventService(harness);
+    var batch = matchingJsonPath("$.events");
+    gessieEndpointMock.stubFor(post(IDE_ENDPOINT).withRequestBody(batch)
+      .willReturn(aResponse().withStatus(503).withHeader("Retry-After", "2")));
+
+    service.issueStatusChanged(List.of(issueChange()));
+    var request = postRequestedFor(urlEqualTo(IDE_ENDPOINT)).withRequestBody(batch);
+    await().untilAsserted(() -> gessieEndpointMock.verify(1, request));
+    service.shutdown();
+
+    // Keep the HTTP client open past Retry-After to catch any surviving scheduled POST.
+    await().during(3, TimeUnit.SECONDS).untilAsserted(() -> gessieEndpointMock.verify(1, request));
+  }
+
+  private static GessieService issueEventService(SonarLintTestHarness harness) {
+    return harness.newBackend().withGessieTelemetryEnabled(gessieEndpointMock.baseUrl()).start()
+      .getApplicationContext().getBean(GessieService.class);
+  }
+
+  private static IssueStatusChange issueChange() {
+    return new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", IssueStatusChange.Resolution.RAISED);
+  }
+
+  private static void verifyBatchAttempts(IssueStatusChange first, int attempts, IssueStatusChange next) {
+    var issueBatches = postRequestedFor(urlEqualTo(IDE_ENDPOINT)).withRequestBody(matchingJsonPath("$.events"));
+    await().untilAsserted(() -> {
+      var requests = gessieEndpointMock.findAll(issueBatches);
+      assertThat(requests).hasSize(attempts + 1);
+      assertThat(requests.getFirst().getBodyAsString()).contains(first.issueKeyFromIde().toString());
+      assertThat(requests.subList(1, attempts)).allSatisfy(retry ->
+        assertThat(retry.getBody()).isEqualTo(requests.getFirst().getBody()));
+      assertThat(requests.getLast().getBodyAsString()).contains(next.issueKeyFromIde().toString());
+    });
   }
 
   private String getTestJson(String fileName) throws URISyntaxException, IOException {

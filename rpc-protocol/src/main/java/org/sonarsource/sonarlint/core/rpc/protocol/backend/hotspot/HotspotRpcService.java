@@ -24,9 +24,21 @@ import org.eclipse.lsp4j.jsonrpc.services.JsonNotification;
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest;
 import org.eclipse.lsp4j.jsonrpc.services.JsonSegment;
 
+/**
+ * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+ * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+ * Use {@link org.sonarsource.sonarlint.core.rpc.protocol.backend.issue.IssueRpcService} instead.
+ */
+@Deprecated(since = "12.6")
 @JsonSegment("hotspot")
 public interface HotspotRpcService {
 
+  /**
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * There is no direct issue equivalent; see {@link org.sonarsource.sonarlint.core.rpc.protocol.backend.issue.IssueRpcService}.
+   */
+  @Deprecated(since = "12.6")
   @JsonNotification
   void openHotspotInBrowser(OpenHotspotInBrowserParams params);
 
@@ -43,7 +55,13 @@ public interface HotspotRpcService {
    * </ul>
    * In those cases, a failed future will be returned.
    * </p>
+   *
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * There is no direct issue equivalent; local issue detection does not require a separate hotspot check and security hotspots are reported as regular issues via
+   * {@link org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient#raiseIssues(org.sonarsource.sonarlint.core.rpc.protocol.client.issue.RaiseIssuesParams)}.
    */
+  @Deprecated(since = "12.6")
   @JsonRequest
   CompletableFuture<CheckLocalDetectionSupportedResponse> checkLocalDetectionSupported(CheckLocalDetectionSupportedParams params);
 
@@ -62,7 +80,12 @@ public interface HotspotRpcService {
    * </ul>
    * In those cases, a failed future will be returned.
    * </p>
+   *
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * Use {@link org.sonarsource.sonarlint.core.rpc.protocol.backend.issue.IssueRpcService#checkStatusChangePermitted(org.sonarsource.sonarlint.core.rpc.protocol.backend.issue.CheckStatusChangePermittedParams)} instead.
    */
+  @Deprecated(since = "12.6")
   @JsonRequest
   CompletableFuture<CheckStatusChangePermittedResponse> checkStatusChangePermitted(CheckStatusChangePermittedParams params);
 
@@ -90,7 +113,12 @@ public interface HotspotRpcService {
    * </ul>
    * In those cases, a completed future will be returned.
    * </p>
+   *
+   * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+   * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+   * Use {@link org.sonarsource.sonarlint.core.rpc.protocol.backend.issue.IssueRpcService#changeStatus(org.sonarsource.sonarlint.core.rpc.protocol.backend.issue.ChangeIssueStatusParams)} instead.
    */
+  @Deprecated(since = "12.6")
   @JsonRequest
   CompletableFuture<Void> changeStatus(ChangeHotspotStatusParams params);
 }

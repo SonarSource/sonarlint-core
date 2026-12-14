@@ -21,6 +21,7 @@ package org.sonarsource.sonarlint.core.tracking.matching;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -41,6 +42,7 @@ import org.sonarsource.sonarlint.core.tracking.TrackedIssue;
 public class MatchingSession {
   private final Map<Path, IssueMatcher<RawIssue, KnownFinding>> issueMatchersByFile = new HashMap<>();
   private final Map<Path, IssueMatcher<RawIssue, KnownFinding>> hotspotMatchersByFile = new HashMap<>();
+  private final Map<Path, List<KnownFinding>> previousActiveIssuesByFile = new HashMap<>();
 
   private final IntroductionDateProvider introductionDateProvider;
   private final ConcurrentHashMap<Path, List<TrackedIssue>> issuesPerFile = new ConcurrentHashMap<>();
@@ -49,14 +51,37 @@ public class MatchingSession {
   private final Set<UUID> newlyFoundIssueIds = ConcurrentHashMap.newKeySet();
   private long newIssuesFound = 0;
 
-  public MatchingSession(KnownFindings previousFindings, IntroductionDateProvider introductionDateProvider) {
-    var knownIssuesPerFile = previousFindings.getIssuesPerFile().entrySet().stream().map(entry -> Map.entry(entry.getKey(), new ArrayList<>(entry.getValue())))
-      .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-    var knownSecurityHotspotsPerFile = previousFindings.getSecurityHotspotsPerFile().entrySet().stream()
-      .map(entry -> Map.entry(entry.getKey(), new ArrayList<>(entry.getValue()))).collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-    knownIssuesPerFile.forEach((path, issues) -> issueMatchersByFile.put(path, new IssueMatcher<>(new KnownIssueMatchingAttributesMapper(), issues)));
-    knownSecurityHotspotsPerFile.forEach((path, hotspots) -> hotspotMatchersByFile.put(path, new IssueMatcher<>(new KnownIssueMatchingAttributesMapper(), hotspots)));
+  public MatchingSession(KnownFindings previousFindings, IntroductionDateProvider introductionDateProvider, Set<String> activeRuleKeys) {
+    previousFindings.getIssuesPerFile().forEach((path, issues) -> initFileIssues(path, issues, activeRuleKeys));
+    previousFindings.getSecurityHotspotsPerFile().forEach(this::initFileHotspots);
     this.introductionDateProvider = introductionDateProvider;
+  }
+
+  private void initFileIssues(Path path, List<KnownFinding> issues, Set<String> activeRuleKeys) {
+    issueMatchersByFile.put(path, new IssueMatcher<>(new KnownIssueMatchingAttributesMapper(), activeFirst(issues)));
+    previousActiveIssuesByFile.put(path, activeIssuesForActiveRules(issues, activeRuleKeys));
+  }
+
+  private void initFileHotspots(Path path, List<KnownFinding> hotspots) {
+    hotspotMatchersByFile.put(path, new IssueMatcher<>(new KnownIssueMatchingAttributesMapper(), new ArrayList<>(hotspots)));
+  }
+
+  private static List<KnownFinding> activeFirst(List<KnownFinding> knownIssues) {
+    return knownIssues.stream().sorted(Comparator.comparing(MatchingSession::isFixed)).toList();
+  }
+
+  private static boolean isFixed(KnownFinding knownIssue) {
+    return knownIssue.getFixedAt() != null;
+  }
+
+  private static List<KnownFinding> activeIssuesForActiveRules(List<KnownFinding> knownIssues, Set<String> activeRuleKeys) {
+    return knownIssues.stream()
+      .filter(knownIssue -> isEligibleToBeFixed(knownIssue, activeRuleKeys))
+      .toList();
+  }
+
+  private static boolean isEligibleToBeFixed(KnownFinding knownIssue, Set<String> activeRuleKeys) {
+    return !isFixed(knownIssue) && activeRuleKeys.contains(knownIssue.getRuleKey());
   }
 
   public TrackedIssue matchWithKnownFinding(Path relativePath, RawIssue rawIssue) {
@@ -167,7 +192,21 @@ public class MatchingSession {
     return newIssuesFound;
   }
 
-  public long countRemainingUnmatchedIssues() {
-    return issueMatchersByFile.values().stream().mapToLong(IssueMatcher::getUnmatchedIssuesCount).sum();
+  public Map<Path, List<KnownFinding>> getUnmatchedActiveIssuesByFile() {
+    return previousActiveIssuesByFile.entrySet().stream()
+      .collect(Collectors.toMap(Map.Entry::getKey, entry -> unmatchedIssues(entry.getKey(), entry.getValue())));
+  }
+
+  private List<KnownFinding> unmatchedIssues(Path relativePath, List<KnownFinding> previousActiveIssues) {
+    var survivingIds = issuesPerFile.getOrDefault(relativePath, List.of()).stream()
+      .map(TrackedIssue::getId)
+      .collect(Collectors.toSet());
+    return previousActiveIssues.stream()
+      .filter(knownIssue -> isUnmatched(knownIssue, survivingIds))
+      .toList();
+  }
+
+  private static boolean isUnmatched(KnownFinding knownIssue, Set<UUID> survivingIds) {
+    return !survivingIds.contains(knownIssue.getId());
   }
 }

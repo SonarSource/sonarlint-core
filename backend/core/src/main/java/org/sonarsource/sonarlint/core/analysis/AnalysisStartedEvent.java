@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
-import java.util.stream.StreamSupport;
 import org.sonarsource.sonarlint.core.analysis.api.ClientInputFile;
 
 import static java.util.stream.Collectors.toSet;
@@ -35,11 +34,17 @@ public class AnalysisStartedEvent {
   private final String configurationScopeId;
   private final UUID analysisId;
   private final List<ClientInputFile> files;
+  private final Set<String> activeRuleKeys;
 
-  public AnalysisStartedEvent(String configurationScopeId, UUID analysisId, Iterable<ClientInputFile> files) {
+  public AnalysisStartedEvent(String configurationScopeId, UUID analysisId, List<ClientInputFile> files, Set<String> activeRuleKeys) {
     this.configurationScopeId = configurationScopeId;
     this.analysisId = analysisId;
-    this.files = StreamSupport.stream(files.spliterator(), false).toList();
+    this.files = List.copyOf(files);
+    this.activeRuleKeys = Set.copyOf(activeRuleKeys);
+  }
+
+  public Set<String> getActiveRuleKeys() {
+    return activeRuleKeys;
   }
 
   public UUID getAnalysisId() {

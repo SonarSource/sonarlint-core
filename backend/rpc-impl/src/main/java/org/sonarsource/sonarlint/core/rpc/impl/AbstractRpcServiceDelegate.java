@@ -134,29 +134,21 @@ abstract class AbstractRpcServiceDelegate {
   }
 
   private void doWithLogger(Runnable code, @Nullable String configScopeId) {
-    SonarLintLogger.get().setTarget(logOutputSupplier.get());
-    SonarLintMDC.putConfigScopeId(configScopeId);
-    logOutputSupplier.get().setConfigScopeId(configScopeId);
-    try {
+    computeWithLogger(() -> {
       code.run();
-    } finally {
-      MDC.clear();
-      SonarLintLogger.get().setTarget(null);
-      logOutputSupplier.get().setConfigScopeId(null);
-    }
+      return null;
+    }, configScopeId);
   }
 
   private <G> G computeWithLogger(Supplier<G> code, @Nullable String configScopeId) {
-    SonarLintLogger.get().setTarget(logOutputSupplier.get());
-    SonarLintMDC.putConfigScopeId(configScopeId);
-    logOutputSupplier.get().setConfigScopeId(configScopeId);
-    try {
-      return code.get();
-    } finally {
-      MDC.clear();
-      SonarLintLogger.get().setTarget(null);
-      logOutputSupplier.get().setConfigScopeId(null);
-    }
+    return SonarLintLogger.get().computeWithTarget(logOutputSupplier.get().forConfigScope(configScopeId), () -> {
+      SonarLintMDC.putConfigScopeId(configScopeId);
+      try {
+        return code.get();
+      } finally {
+        MDC.clear();
+      }
+    });
   }
 
 }

@@ -33,6 +33,12 @@ import org.sonarsource.sonarlint.core.rpc.protocol.common.MQRModeDetails;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.StandardModeDetails;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.TextRangeDto;
 
+/**
+ * @deprecated since 12.6, for removal when SonarQube Server 2028.1 ships.
+ * Security hotspots have migrated to issues on SonarQube Cloud, SonarQube Server 2026.5+, and SonarQube Community Build 26.8+.
+ * Use {@link org.sonarsource.sonarlint.core.rpc.protocol.client.issue.RaisedIssueDto} instead.
+ */
+@Deprecated(since = "12.6")
 public class RaisedHotspotDto extends RaisedFindingDto {
 
   private final HotspotStatus status;

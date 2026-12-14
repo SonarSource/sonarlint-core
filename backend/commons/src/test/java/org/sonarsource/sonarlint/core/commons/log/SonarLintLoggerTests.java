@@ -24,10 +24,16 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.sonarsource.sonarlint.core.commons.log.LogOutput.Level;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 class SonarLintLoggerTests {
   private static final NullPointerException THROWN = new NullPointerException();
@@ -161,5 +167,37 @@ class SonarLintLoggerTests {
     inOrder.verify(output).log(eq("msg"), eq(Level.ERROR), argThat(arg -> arg.contains("thrown")));
     inOrder.verify(output).log(eq("msg a"), eq(Level.ERROR), argThat(arg -> arg.contains("thrown")));
     inOrder.verify(output).log(eq("msg a a"), eq(Level.ERROR), argThat(arg -> arg.contains("thrown")));
+  }
+
+  @Test
+  void should_restore_previous_target_after_scoped_execution() {
+    var temporary = mock(LogOutput.class);
+
+    var result = logger.computeWithTarget(temporary, () -> {
+      logger.info("scoped");
+      return "value";
+    });
+    assertThat(result).isEqualTo("value");
+    assertThat(logger.getTargetForCopy()).isSameAs(output);
+    verify(temporary).log("scoped", Level.INFO, null);
+    verifyNoInteractions(output);
+
+    logger.runWithTarget(null, () -> logger.info("discarded"));
+    assertThat(logger.getTargetForCopy()).isSameAs(output);
+    verifyNoInteractions(output);
+  }
+
+  @Test
+  void should_ignore_missing_or_failing_target_in_debug_safely() {
+    logger.debugSafely("delivered {}", 1);
+    verify(output).log("delivered 1", Level.DEBUG, null);
+
+    logger.setTarget(null);
+    assertThatCode(() -> logger.debugSafely("ignored")).doesNotThrowAnyException();
+
+    var failing = mock(LogOutput.class);
+    doThrow(new IllegalStateException("closed")).when(failing).log(any(), any(), any());
+    logger.setTarget(failing);
+    assertThatCode(() -> logger.debugSafely("ignored {}", "arg")).doesNotThrowAnyException();
   }
 }

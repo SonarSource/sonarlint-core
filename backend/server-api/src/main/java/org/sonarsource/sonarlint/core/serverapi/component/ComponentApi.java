@@ -21,6 +21,7 @@ package org.sonarsource.sonarlint.core.serverapi.component;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
@@ -69,15 +70,19 @@ public class ComponentApi {
   }
 
   public List<ServerProject> getAllProjects(SonarLintCancelMonitor cancelMonitor) {
-    List<ServerProject> serverProjects = new ArrayList<>();
-    helper.getPaginated(getAllProjectsUrl(),
+    return getAllProjectsCatalog(cancelMonitor).projects();
+  }
+
+  public ServerProjectsCatalog getAllProjectsCatalog(SonarLintCancelMonitor cancelMonitor) {
+    var projectsByKey = new LinkedHashMap<String, ServerProject>();
+    var complete = helper.getPaginated(getAllProjectsUrl(),
       Components.SearchWsResponse::parseFrom,
       r -> r.getPaging().getTotal(),
       Components.SearchWsResponse::getComponentsList,
-      project -> serverProjects.add(new ServerProject(project.getKey(), project.getName(), project.getIsAiCodeFixEnabled())),
+      project -> projectsByKey.putIfAbsent(project.getKey(), new ServerProject(project.getKey(), project.getName(), project.getIsAiCodeFixEnabled())),
       true,
       cancelMonitor);
-    return serverProjects;
+    return new ServerProjectsCatalog(List.copyOf(projectsByKey.values()), complete);
   }
 
   public List<ServerProject> searchProjectsByNameOrKey(String searchText, SonarLintCancelMonitor cancelMonitor) {

@@ -38,7 +38,6 @@ import org.sonarsource.sonarlint.core.analysis.AnalysisStartedEvent;
 import org.sonarsource.sonarlint.core.analysis.RawIssueDetectedEvent;
 import org.sonarsource.sonarlint.core.analysis.RawIssueRetractedEvent;
 import org.sonarsource.sonarlint.core.branch.SonarProjectBranchTrackingService;
-import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.commons.LocalOnlyIssue;
 import org.sonarsource.sonarlint.core.commons.MultiFileBlameResult;
 import org.sonarsource.sonarlint.core.commons.NewCodeDefinition;
@@ -89,12 +88,14 @@ public class TrackingService {
   private final ApplicationEventPublisher eventPublisher;
   private final KnownFindingsRepository knownFindingsRepository;
   private final LocalOnlyIssuesRepository localOnlyIssuesRepository;
+  private final MatchingSessionPersister matchingSessionPersister;
   private final GitService gitService;
 
   public TrackingService(SonarLintRpcClient client, ConfigurationRepository configurationRepository, SonarProjectBranchTrackingService branchTrackingService,
     PathTranslationService pathTranslationService, FindingReportingService reportingService,
     StorageService storageService, LocalOnlyIssueRepository localOnlyIssueRepository, FindingsSynchronizationService findingsSynchronizationService, NewCodeService newCodeService,
-    ApplicationEventPublisher eventPublisher, KnownFindingsRepository knownFindingsRepository, LocalOnlyIssuesRepository localOnlyIssuesRepository) {
+    ApplicationEventPublisher eventPublisher, KnownFindingsRepository knownFindingsRepository, LocalOnlyIssuesRepository localOnlyIssuesRepository,
+    MatchingSessionPersister matchingSessionPersister) {
     this.client = client;
     this.configurationRepository = configurationRepository;
     this.branchTrackingService = branchTrackingService;
@@ -107,16 +108,18 @@ public class TrackingService {
     this.eventPublisher = eventPublisher;
     this.knownFindingsRepository = knownFindingsRepository;
     this.localOnlyIssuesRepository = localOnlyIssuesRepository;
+    this.matchingSessionPersister = matchingSessionPersister;
     this.gitService = GitService.create();
   }
 
   @EventListener
   public void onAnalysisStarted(AnalysisStartedEvent event) {
     var configurationScopeId = event.getConfigurationScopeId();
-    var matchingSession = startMatchingSession(configurationScopeId, event.getFileRelativePaths(), event.getFileUris(), event.getFileContentProvider());
+    var fileUris = event.getFileUris();
+    var matchingSession = startMatchingSession(event, fileUris);
     matchingSessionByAnalysisId.put(event.getAnalysisId(), matchingSession);
-    reportingService.resetFindingsForFiles(configurationScopeId, event.getFileUris());
-    reportingService.initFilesToAnalyze(event.getAnalysisId(), event.getFileUris());
+    reportingService.resetFindingsForFiles(configurationScopeId, fileUris);
+    reportingService.initFilesToAnalyze(event.getAnalysisId(), fileUris);
   }
 
   @EventListener
@@ -168,6 +171,7 @@ public class TrackingService {
       findingsSynchronizationService.refreshServerFindings(configurationScopeId, matchingSession.getRelativePathsInvolved());
     }
     var result = matchWithServerFindings(configurationScopeId, matchingSession);
+    persistSessionResults(configurationScopeId, matchingSession, result);
     reportingService.reportTrackedFindings(configurationScopeId, analysisId, result.issuesToReport, result.hotspotsToReport);
   }
 
@@ -197,23 +201,13 @@ public class TrackingService {
         return Map.entry(ideRelativePath, matches);
       }).collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
-    issuesToReport.forEach((clientRelativePath, trackedIssues) -> storeTrackedIssues(configurationScopeId, clientRelativePath, trackedIssues));
-    hotspotsToReport.forEach((clientRelativePath, trackedHotspots) -> storeTrackedSecurityHotspots(configurationScopeId, clientRelativePath, trackedHotspots));
-    eventPublisher.publishEvent(new MatchingSessionEndedEvent(matchingSession.countNewIssues(), matchingSession.countRemainingUnmatchedIssues()));
     return new MatchingResult(issuesToReport, hotspotsToReport);
   }
 
-  private void storeTrackedIssues(String configurationScopeId, Path clientRelativePath, Collection<TrackedIssue> newKnownIssues) {
-    knownFindingsRepository.storeKnownIssues(configurationScopeId, clientRelativePath,
-      newKnownIssues.stream().map(i -> new KnownFinding(i.getId(), i.getServerKey(), i.getTextRangeWithHash(), i.getLineWithHash(), i.getRuleKey(), i.getMessage(),
-        i.getIntroductionDate())).toList());
-  }
-
-  private void storeTrackedSecurityHotspots(String configurationScopeId, Path clientRelativePath,
-    Collection<TrackedIssue> newKnownSecurityHotspots) {
-    knownFindingsRepository.storeKnownSecurityHotspots(configurationScopeId, clientRelativePath,
-      newKnownSecurityHotspots.stream().map(i -> new KnownFinding(i.getId(), i.getServerKey(), i.getTextRangeWithHash(), i.getLineWithHash(), i.getRuleKey(), i.getMessage(),
-        i.getIntroductionDate())).toList());
+  private void persistSessionResults(String configurationScopeId, MatchingSession matchingSession, MatchingResult result) {
+    var fixedIssuesCount = matchingSessionPersister.persist(configurationScopeId, result.issuesToReport, result.hotspotsToReport,
+      matchingSession.getUnmatchedActiveIssuesByFile(), Instant.now());
+    eventPublisher.publishEvent(new MatchingSessionEndedEvent(matchingSession.countNewIssues(), fixedIssuesCount));
   }
 
   private List<TrackedIssue> matchWithServerIssues(Path serverRelativePath, List<ServerIssue<?>> serverIssues,
@@ -291,14 +285,16 @@ public class TrackingService {
       trackedIssue.getCleanCodeAttribute(), trackedIssue.getFileUri());
   }
 
-  private MatchingSession startMatchingSession(String configurationScopeId, Set<Path> fileRelativePaths, Set<URI> fileUris, UnaryOperator<String> fileContentProvider) {
+  private MatchingSession startMatchingSession(AnalysisStartedEvent event, Set<URI> fileUris) {
+    var configurationScopeId = event.getConfigurationScopeId();
+    var fileRelativePaths = event.getFileRelativePaths();
     var issuesByRelativePath = fileRelativePaths.stream()
       .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadIssuesForFile(configurationScopeId, relativePath)));
     var hotspotsByRelativePath = fileRelativePaths.stream()
       .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadSecurityHotspotsForFile(configurationScopeId, relativePath)));
-    var introductionDateProvider = getIntroductionDateProvider(configurationScopeId, fileRelativePaths, fileUris, fileContentProvider);
+    var introductionDateProvider = getIntroductionDateProvider(configurationScopeId, fileRelativePaths, fileUris, event.getFileContentProvider());
     var previousFindings = new KnownFindings(issuesByRelativePath, hotspotsByRelativePath);
-    return new MatchingSession(previousFindings, introductionDateProvider);
+    return new MatchingSession(previousFindings, introductionDateProvider, event.getActiveRuleKeys());
   }
 
   private IntroductionDateProvider getIntroductionDateProvider(String configurationScopeId, Set<Path> fileRelativePaths, Set<URI> fileUris,

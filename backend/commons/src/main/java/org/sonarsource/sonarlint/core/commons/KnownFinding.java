@@ -33,9 +33,22 @@ public class KnownFinding {
   private final String ruleKey;
   private final String message;
   private final Instant introductionDate;
+  private final Instant fixedAt;
+  private final String lastSeenBlobId;
+  private final boolean raisedEventSent;
 
-  public KnownFinding(UUID id, @Nullable String serverKey, @Nullable TextRangeWithHash textRangeWithHash, @Nullable LineWithHash lineWithHash, String ruleKey, String message,
-    Instant introductionDate) {
+  public static KnownFinding forStorage(UUID id, @Nullable String serverKey, @Nullable TextRangeWithHash textRangeWithHash, @Nullable LineWithHash lineWithHash, String ruleKey,
+    String message, Instant introductionDate, @Nullable String lastSeenBlobId) {
+    return new KnownFinding(id, serverKey, textRangeWithHash, lineWithHash, ruleKey, message, introductionDate, null, lastSeenBlobId, false);
+  }
+
+  public static KnownFinding fromStorage(UUID id, @Nullable String serverKey, @Nullable TextRangeWithHash textRangeWithHash, @Nullable LineWithHash lineWithHash, String ruleKey,
+    String message, Instant introductionDate, @Nullable Instant fixedAt, @Nullable String lastSeenBlobId, boolean raisedEventSent) {
+    return new KnownFinding(id, serverKey, textRangeWithHash, lineWithHash, ruleKey, message, introductionDate, fixedAt, lastSeenBlobId, raisedEventSent);
+  }
+
+  private KnownFinding(UUID id, @Nullable String serverKey, @Nullable TextRangeWithHash textRangeWithHash, @Nullable LineWithHash lineWithHash, String ruleKey, String message,
+    Instant introductionDate, @Nullable Instant fixedAt, @Nullable String lastSeenBlobId, boolean raisedEventSent) {
     this.id = id;
     this.serverKey = serverKey;
     this.textRangeWithHash = textRangeWithHash;
@@ -43,6 +56,9 @@ public class KnownFinding {
     this.ruleKey = ruleKey;
     this.message = message;
     this.introductionDate = introductionDate;
+    this.fixedAt = fixedAt;
+    this.lastSeenBlobId = lastSeenBlobId;
+    this.raisedEventSent = raisedEventSent;
   }
 
   public UUID getId() {
@@ -74,5 +90,19 @@ public class KnownFinding {
 
   public Instant getIntroductionDate() {
     return introductionDate;
+  }
+
+  @CheckForNull
+  public Instant getFixedAt() {
+    return fixedAt;
+  }
+
+  @CheckForNull
+  public String getLastSeenBlobId() {
+    return lastSeenBlobId;
+  }
+
+  public boolean isRaisedEventSent() {
+    return raisedEventSent;
   }
 }

@@ -33,10 +33,14 @@ import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-class ResourceArchivesTests {
+class ResourceArchiveTests {
 
   @TempDir
   Path directory;
@@ -51,12 +55,52 @@ class ResourceArchivesTests {
     var truncatedTarGz = Files.write(directory.resolve("truncated.tar.gz"), Arrays.copyOf(tarGzBytes, tarGzBytes.length / 2));
     var html = Files.writeString(directory.resolve("page.tar.gz"), "<html>proxy error</html>");
 
-    assertThat(ResourceArchives.isReadable("good.zip", zip)).isTrue();
-    assertThat(ResourceArchives.isReadable("good.tar.gz", tarGz)).isTrue();
-    assertThat(ResourceArchives.isReadable("truncated.zip", truncatedZip)).isFalse();
-    assertThat(ResourceArchives.isReadable("truncated.tar.gz", truncatedTarGz)).isFalse();
-    assertThat(ResourceArchives.isReadable("page.tar.gz", html)).isFalse();
-    assertThat(ResourceArchives.isReadable("missing.zip", directory.resolve("missing.zip"))).isFalse();
+    assertThat(ResourceArchive.ZIP.isReadable(zip)).isTrue();
+    assertThat(ResourceArchive.TAR_GZ.isReadable(tarGz)).isTrue();
+    assertThat(ResourceArchive.ZIP.isReadable(truncatedZip)).isFalse();
+    assertThat(ResourceArchive.TAR_GZ.isReadable(truncatedTarGz)).isFalse();
+    assertThat(ResourceArchive.TAR_GZ.isReadable(html)).isFalse();
+    assertThat(ResourceArchive.ZIP.isReadable(directory.resolve("missing.zip"))).isFalse();
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "tools/native.zip, ZIP",
+    "tools/NATIVE.ZIP, ZIP",
+    "tools/native.tar.gz, TAR_GZ",
+    "tools/native.tgz, TAR_GZ",
+    "tools/NATIVE.TGZ, TAR_GZ"
+  })
+  void format_is_picked_from_the_extension_ignoring_case(String resourcePath, ResourceArchive expected) {
+    assertThat(ResourceArchive.of("plugin", resourcePath)).isEqualTo(expected);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"tools/native.gz", "tools/native.tar", "tools/file.txt", "tools/tgz"})
+  void other_extensions_are_rejected(String resourcePath) {
+    assertThatThrownBy(() -> ResourceArchive.of("plugin", resourcePath))
+      .isInstanceOf(IllegalArgumentException.class)
+      .hasMessage("Cannot extract '" + resourcePath + "' for plugin 'plugin' because only zip, tar.gz and tgz resources are supported");
+  }
+
+  @Test
+  void tgz_is_extracted_like_tar_gz() throws IOException {
+    var archive = Files.write(directory.resolve("native.tgz"), tarGz());
+    var destination = Files.createDirectory(directory.resolve("destination"));
+
+    ResourceArchive.of("plugin", "tools/native.tgz").extract(archive, destination);
+
+    assertThat(destination.resolve("hello.txt")).hasContent("hello");
+  }
+
+  @Test
+  void zip_is_extracted() throws IOException {
+    var archive = Files.write(directory.resolve("native.zip"), zip());
+    var destination = Files.createDirectory(directory.resolve("destination"));
+
+    ResourceArchive.of("plugin", "tools/native.zip").extract(archive, destination);
+
+    assertThat(destination.resolve("hello.txt")).hasContent("hello");
   }
 
   private static byte[] zip() {
