@@ -30,7 +30,6 @@ import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarArtifact;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
 import org.sonarsource.sonarlint.core.plugin.resources.ResourcesManifest;
-import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 
 /**
  * Analyzers published on binaries.sonarsource.com for languages at least one IDE enables in standalone mode.
@@ -56,12 +55,10 @@ public enum BinariesArtifact {
   TEXT(SonarPlugin.TEXT),
   IAC(SonarPlugin.IAC),
   VBNET_OSS(SonarPlugin.VBNET_OSS),
-  OMNISHARP_MONO(SonarPluginDependency.OMNISHARP_MONO, "omnisharp.version", "/OmniSharp-Roslyn/%s/omnisharp-mono.tar.gz",
-    "ondemand/omnisharp-mono.tar.gz.asc"),
-  OMNISHARP_NET472(SonarPluginDependency.OMNISHARP_NET472, "omnisharp.version", "/OmniSharp-Roslyn/%s/omnisharp-net472.tar.gz",
-    "ondemand/omnisharp-net472.tar.gz.asc"),
-  OMNISHARP_NET6(SonarPluginDependency.OMNISHARP_NET6, "omnisharp.version", "/OmniSharp-Roslyn/%s/omnisharp-net6.0.tar.gz",
-    "ondemand/omnisharp-net6.0.tar.gz.asc");
+  // Published as an exploded ZIP: the plugin JAR next to the OmniSharp distributions it fetches as resources. Only downloaded for clients using OmniSharp.
+  OMNISHARP(SonarPlugin.SONARLINT_OMNISHARP, "omnisharp.plugin.version",
+    "/Distribution/sonarlint-omnisharp-plugin-zip/sonarlint-omnisharp-plugin-zip-%s/plugin/sonarlint-omnisharp-plugin-zip-%s.jar",
+    "ondemand/sonarlint-omnisharp-plugin.jar.asc");
 
   /**
    * System property to override the base URL of every artifact, e.g. for testing with a mock server. An empty value
@@ -72,7 +69,6 @@ public enum BinariesArtifact {
   private static final String PROPERTIES_FILE = "ondemand/plugins.properties";
   private static final String BINARIES_URL = "https://binaries.sonarsource.com";
   private static final Properties VERSIONS = loadVersions();
-  private static final String TAR_GZ_EXTENSION = ".tar.gz";
 
   private final SonarArtifact artifact;
   private final String versionKey;
@@ -169,12 +165,19 @@ public enum BinariesArtifact {
     return signatureResourcePath;
   }
 
+  /**
+   * The languages this artifact is offered for. A companion plugin has no language of its own, it is offered for the
+   * languages it analyzes.
+   */
   public Set<SonarLanguage> getLanguages() {
-    return artifact.getLanguages();
+    return isCompanion() ? Set.of(SonarLanguage.CS) : artifact.getLanguages();
   }
 
-  public boolean isArchive() {
-    return urlPattern.endsWith(TAR_GZ_EXTENSION);
+  /**
+   * A companion plugin analyzes the languages of other plugins and reports no language status of its own.
+   */
+  public boolean isCompanion() {
+    return artifact.getLanguages().isEmpty();
   }
 
   private static Properties loadVersions() {

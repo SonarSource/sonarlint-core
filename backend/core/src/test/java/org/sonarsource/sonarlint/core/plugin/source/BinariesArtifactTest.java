@@ -104,9 +104,7 @@ class BinariesArtifactTest {
   void should_return_correct_signature_resource_paths() {
     assertThat(BinariesArtifact.CFAMILY_PLUGIN.signatureResourcePath()).isEqualTo("ondemand/sonar-cpp-plugin.jar.asc");
     assertThat(BinariesArtifact.CSHARP_OSS.signatureResourcePath()).isEqualTo("ondemand/sonar-cs-plugin.jar.asc");
-    assertThat(BinariesArtifact.OMNISHARP_MONO.signatureResourcePath()).isEqualTo("ondemand/omnisharp-mono.tar.gz.asc");
-    assertThat(BinariesArtifact.OMNISHARP_NET472.signatureResourcePath()).isEqualTo("ondemand/omnisharp-net472.tar.gz.asc");
-    assertThat(BinariesArtifact.OMNISHARP_NET6.signatureResourcePath()).isEqualTo("ondemand/omnisharp-net6.0.tar.gz.asc");
+    assertThat(BinariesArtifact.OMNISHARP.signatureResourcePath()).isEqualTo("ondemand/sonarlint-omnisharp-plugin.jar.asc");
   }
 
   @Test
@@ -126,9 +124,7 @@ class BinariesArtifactTest {
 
   @Test
   void should_return_omnisharp_version_from_properties() {
-    assertThat(BinariesArtifact.OMNISHARP_MONO.version()).isEqualTo("1.39.15.2-sonar");
-    assertThat(BinariesArtifact.OMNISHARP_NET472.version()).isEqualTo("1.39.15.2-sonar");
-    assertThat(BinariesArtifact.OMNISHARP_NET6.version()).isEqualTo("1.39.15.2-sonar");
+    assertThat(BinariesArtifact.OMNISHARP.version()).isEqualTo("1.52.0.0");
   }
 
   @Test
@@ -208,13 +204,9 @@ class BinariesArtifactTest {
   }
 
   @Test
-  void should_return_correct_omnisharp_url_patterns() {
-    assertThat(BinariesArtifact.OMNISHARP_MONO.urlPattern())
-      .isEqualTo("https://binaries.sonarsource.com/OmniSharp-Roslyn/%s/omnisharp-mono.tar.gz");
-    assertThat(BinariesArtifact.OMNISHARP_NET472.urlPattern())
-      .isEqualTo("https://binaries.sonarsource.com/OmniSharp-Roslyn/%s/omnisharp-net472.tar.gz");
-    assertThat(BinariesArtifact.OMNISHARP_NET6.urlPattern())
-      .isEqualTo("https://binaries.sonarsource.com/OmniSharp-Roslyn/%s/omnisharp-net6.0.tar.gz");
+  void should_return_correct_omnisharp_url_pattern() {
+    assertThat(BinariesArtifact.OMNISHARP.urlPattern())
+      .isEqualTo("https://binaries.sonarsource.com/Distribution/sonarlint-omnisharp-plugin-zip/sonarlint-omnisharp-plugin-zip-%s/plugin/sonarlint-omnisharp-plugin-zip-%s.jar");
   }
 
 }

@@ -33,7 +33,6 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
-import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactOrigin;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactState;
@@ -169,19 +168,6 @@ class ConnectedArtifactsLoadingStrategyTest {
     verify(serverSource).load(Set.of(SonarPlugin.GO.getKey()));
   }
 
-  // --- Dependency removal (no dependent available) ---
-
-  @Test
-  void resolvePlugins_should_remove_dependency_when_dependent_plugin_is_not_available() {
-    when(binariesSource.listAvailableArtifacts(any())).thenReturn(List.of(
-      new AvailableArtifact(SonarPluginDependency.OMNISHARP_MONO.getKey(), null, false, Optional.of(SonarPluginDependency.OMNISHARP_MONO))));
-    var strategy = createStrategy();
-
-    var result = strategy.resolveArtifacts().artifacts();
-
-    assertThat(result.resolvedArtifactsByKey()).doesNotContainKey(SonarPluginDependency.OMNISHARP_MONO.getKey());
-  }
-
   // --- Plugin removal when required dependency is missing ---
 
   @Test
@@ -200,10 +186,6 @@ class ConnectedArtifactsLoadingStrategyTest {
     when(serverSource.listAvailableArtifacts(any())).thenReturn(List.of(
       new AvailableArtifact(SonarPlugin.SONARLINT_OMNISHARP.getKey(), null, false, Optional.of(SonarPlugin.SONARLINT_OMNISHARP)),
       new AvailableArtifact(SonarPlugin.CS_OSS.getKey(), null, false, Optional.of(SonarPlugin.CS_OSS))));
-    when(binariesSource.listAvailableArtifacts(any())).thenReturn(List.of(
-      new AvailableArtifact(SonarPluginDependency.OMNISHARP_MONO.getKey(), null, false, Optional.of(SonarPluginDependency.OMNISHARP_MONO)),
-      new AvailableArtifact(SonarPluginDependency.OMNISHARP_NET472.getKey(), null, false, Optional.of(SonarPluginDependency.OMNISHARP_NET472)),
-      new AvailableArtifact(SonarPluginDependency.OMNISHARP_NET6.getKey(), null, false, Optional.of(SonarPluginDependency.OMNISHARP_NET6))));
     var strategy = createStrategy();
 
     var result = strategy.resolveArtifacts().artifacts();
@@ -216,28 +198,11 @@ class ConnectedArtifactsLoadingStrategyTest {
     when(serverSource.listAvailableArtifacts(any())).thenReturn(List.of(
       new AvailableArtifact(SonarPlugin.SONARLINT_OMNISHARP.getKey(), null, false, Optional.of(SonarPlugin.SONARLINT_OMNISHARP)),
       new AvailableArtifact(SonarPlugin.CSHARP_ENTERPRISE.getKey(), null, true, Optional.of(SonarPlugin.CSHARP_ENTERPRISE))));
-    when(binariesSource.listAvailableArtifacts(any())).thenReturn(List.of(
-      new AvailableArtifact(SonarPluginDependency.OMNISHARP_MONO.getKey(), null, false, Optional.of(SonarPluginDependency.OMNISHARP_MONO)),
-      new AvailableArtifact(SonarPluginDependency.OMNISHARP_NET472.getKey(), null, false, Optional.of(SonarPluginDependency.OMNISHARP_NET472)),
-      new AvailableArtifact(SonarPluginDependency.OMNISHARP_NET6.getKey(), null, false, Optional.of(SonarPluginDependency.OMNISHARP_NET6))));
     var strategy = createStrategy();
 
     var result = strategy.resolveArtifacts().artifacts();
 
     assertThat(result.resolvedArtifactsByKey()).containsKey(SonarPlugin.SONARLINT_OMNISHARP.getKey());
-  }
-
-  @Test
-  void resolvePlugins_should_keep_dependency_when_dependent_plugin_is_available() {
-    when(binariesSource.listAvailableArtifacts(any())).thenReturn(List.of(
-      new AvailableArtifact(SonarPluginDependency.OMNISHARP_MONO.getKey(), null, false, Optional.of(SonarPluginDependency.OMNISHARP_MONO))));
-    when(serverSource.listAvailableArtifacts(any())).thenReturn(List.of(
-      new AvailableArtifact(SonarPlugin.SONARLINT_OMNISHARP.getKey(), null, false, Optional.of(SonarPlugin.SONARLINT_OMNISHARP))));
-    var strategy = createStrategy();
-
-    var result = strategy.resolveArtifacts().artifacts();
-
-    assertThat(result.resolvedArtifactsByKey()).containsKey(SonarPluginDependency.OMNISHARP_MONO.getKey());
   }
 
   private ConnectedArtifactsLoadingStrategy createStrategy() {

@@ -42,7 +42,6 @@ import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarArtifact;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
-import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 import org.sonarsource.sonarlint.core.event.PluginStatusUpdateEvent;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.plugin.PluginStatus;
@@ -54,14 +53,15 @@ import org.sonarsource.sonarlint.core.plugin.source.LoadResult;
 import org.sonarsource.sonarlint.core.plugin.source.PendingDownload;
 import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
 import org.sonarsource.sonarlint.core.plugin.source.UniqueTaskExecutor;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.CSharpRuntime;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
 
-import static org.sonarsource.sonarlint.core.serverconnection.storage.TarGzUtils.extractTarGz;
-
 /**
  * Artifact source backed by publicly downloadable artifacts from binaries.sonarsource.com.
- * Handles plugins published on binaries.sonarsource.com and plugin dependencies (OmniSharp distributions).
+ * Handles plugins published on binaries.sonarsource.com. The OmniSharp plugin is only offered to clients that declare the
+ * {@link CSharpRuntime#OMNISHARP} runtime.
  *
  * <p>{@link #listAvailableArtifacts(Set)} is a pure query: it returns all known artifacts, with a
  * non-null {@code jarPath} only for those already cached and verified on disk. {@link #load(Set)}
@@ -80,18 +80,21 @@ public class BinariesArtifactSource implements ArtifactSource {
   private final BinariesLocalCacheManager cacheManager;
   private final ApplicationEventPublisher eventPublisher;
   private final UniqueTaskExecutor uniqueTaskExecutor;
+  private final boolean omnisharpEnabled;
 
   private final Map<String, Path> cachedArtifactPaths = new ConcurrentHashMap<>();
 
   BinariesArtifactSource(UserPaths userPaths, HttpClientProvider httpClientProvider,
     ApplicationEventPublisher eventPublisher, @Qualifier("pluginDownloadExecutor") ExecutorService downloadExecutor,
-    BinariesSignatureVerifier signatureVerifier, BinariesLocalCacheManager binariesLocalCacheManager) {
+    BinariesSignatureVerifier signatureVerifier, BinariesLocalCacheManager binariesLocalCacheManager, InitializeParams initializeParams) {
     this.cacheBaseDirectory = cacheDirectory(userPaths.getStorageRoot());
     this.httpClientProvider = httpClientProvider;
     this.signatureVerifier = signatureVerifier;
     this.cacheManager = binariesLocalCacheManager;
     this.eventPublisher = eventPublisher;
     this.uniqueTaskExecutor = new UniqueTaskExecutor(downloadExecutor);
+    var languageSpecificRequirements = initializeParams.getLanguageSpecificRequirements();
+    this.omnisharpEnabled = languageSpecificRequirements != null && languageSpecificRequirements.getCsharpRuntime() == CSharpRuntime.OMNISHARP;
   }
 
   /**
@@ -104,10 +107,14 @@ public class BinariesArtifactSource implements ArtifactSource {
       return List.of();
     }
     return Arrays.stream(BinariesArtifact.values())
+      .filter(this::isOfferedToClient)
       .filter(artifact -> artifact.getLanguages().stream().anyMatch(enabledLanguages::contains))
-      .map(artifact -> new AvailableArtifact(artifact.artifactKey(), Version.create(artifact.version()), false,
-        SonarPlugin.findByKey(artifact.artifactKey()).<SonarArtifact>map(p -> p).or(() -> SonarPluginDependency.findByKey(artifact.artifactKey()))))
+      .map(artifact -> new AvailableArtifact(artifact.artifactKey(), Version.create(artifact.version()), false, SonarPlugin.findByKey(artifact.artifactKey()).<SonarArtifact>map(p -> p)))
       .toList();
+  }
+
+  private boolean isOfferedToClient(BinariesArtifact artifact) {
+    return artifact != BinariesArtifact.OMNISHARP || omnisharpEnabled;
   }
 
   @Override
@@ -168,24 +175,9 @@ public class BinariesArtifactSource implements ArtifactSource {
 
   /**
    * Returns {@code true} when the cached artifact at {@code pluginPath} is considered valid and
-   * does not need to be re-downloaded.
-   *
-   * <p>For <b>JAR artifacts</b> the PGP signature (or, for a ZIP plugin, the bundled hash) is re-verified against the file on disk.
-   *
-   * <p>For <b>archive artifacts</b> (OmniSharp tar.gz distributions), {@code pluginPath} is the
-   * extracted directory. The PGP signature was already verified against the original archive at
-   * download time; the archive is deleted after extraction, so the signature cannot be re-checked.
-   * A non-empty directory is used as the completion marker instead.
+   * does not need to be re-downloaded: its PGP signature (or, for a ZIP plugin, the bundled hash) is re-verified against the file on disk.
    */
   private boolean isValidCache(Path pluginPath, BinariesArtifact artifact) {
-    if (artifact.isArchive()) {
-      try (var entries = Files.list(pluginPath)) {
-        return entries.findFirst().isPresent();
-      } catch (IOException e) {
-        LOG.warn("Could not read cached archive directory for {}", artifact.artifactKey(), e);
-        return false;
-      }
-    }
     return signatureVerifier.verify(pluginPath, artifact);
   }
 
@@ -225,7 +217,7 @@ public class BinariesArtifactSource implements ArtifactSource {
   }
 
   private static List<PluginStatus> createSuccessStatuses(BinariesArtifact artifact, Path pluginPath) {
-    if (artifact.isArchive()) {
+    if (artifact.isCompanion()) {
       return List.of(PluginStatus.forCompanion(artifact.artifactKey(), ArtifactState.ACTIVE, ArtifactOrigin.ON_DEMAND, pluginPath, null));
     }
     var version = Version.create(artifact.version());
@@ -235,27 +227,12 @@ public class BinariesArtifactSource implements ArtifactSource {
   }
 
   private static List<PluginStatus> createdFailedStatuses(BinariesArtifact artifact) {
-    if (artifact.isArchive()) {
+    if (artifact.isCompanion()) {
       return List.of(PluginStatus.forCompanion(artifact.artifactKey(), ArtifactState.FAILED, null, null, null));
     }
     return artifact.getLanguages().stream()
       .map(PluginStatus::failed)
       .toList();
-  }
-
-  public Map<String, String> getOmnisharpExtraProperties() {
-    var properties = new HashMap<String, String>();
-    putIfCached(properties, SonarPluginDependency.OMNISHARP_MONO.getKey(), "sonar.cs.internal.omnisharpMonoLocation");
-    putIfCached(properties, SonarPluginDependency.OMNISHARP_NET472.getKey(), "sonar.cs.internal.omnisharpWinLocation");
-    putIfCached(properties, SonarPluginDependency.OMNISHARP_NET6.getKey(), "sonar.cs.internal.omnisharpNet6Location");
-    return properties;
-  }
-
-  private void putIfCached(Map<String, String> properties, String artifactKey, String propertyKey) {
-    var path = cachedArtifactPaths.get(artifactKey);
-    if (path != null && Files.exists(path)) {
-      properties.put(propertyKey, path.toString());
-    }
   }
 
   private void downloadAndVerify(BinariesArtifact artifact, Path targetPath) throws IOException {
@@ -266,18 +243,7 @@ public class BinariesArtifactSource implements ArtifactSource {
       if (!signatureVerifier.verify(tempFile, artifact)) {
         throw new IOException("Integrity verification failed for " + artifact.artifactKey());
       }
-      if (artifact.isArchive()) {
-        var tempExtractDir = targetPath.getParent().resolve(targetPath.getFileName() + ".extracting");
-        try {
-          Files.createDirectories(tempExtractDir);
-          extractTarGz(tempFile, tempExtractDir);
-          moveAtomically(tempExtractDir, targetPath);
-        } finally {
-          FileUtils.deleteQuietly(tempExtractDir.toFile());
-        }
-      } else {
-        moveAtomically(tempFile, targetPath);
-      }
+      moveAtomically(tempFile, targetPath);
       LOG.info("Successfully downloaded {} plugin version {}", artifact.artifactKey(), artifact.version());
     } finally {
       Files.deleteIfExists(tempFile);
@@ -326,11 +292,7 @@ public class BinariesArtifactSource implements ArtifactSource {
   private Path buildArtifactLocalPath(BinariesArtifact artifact) {
     var artifactKey = artifact.artifactKey();
     var version = artifact.version();
-    var base = cacheBaseDirectory.resolve(artifactKey).resolve(version);
-    if (artifact.isArchive()) {
-      return base;
-    }
-    return base.resolve(String.format("sonar-%s-plugin-%s.jar", artifactKey, version));
+    return cacheBaseDirectory.resolve(artifactKey).resolve(version).resolve(String.format("sonar-%s-plugin-%s.jar", artifactKey, version));
   }
 
 }

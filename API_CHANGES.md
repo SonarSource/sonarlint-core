@@ -1,5 +1,13 @@
 # 12.6
 
+## Breaking changes
+
+* Remove `org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.OmnisharpRequirementsDto`, the `LanguageSpecificRequirements(JsTsRequirementsDto, OmnisharpRequirementsDto)` and `LanguageSpecificRequirements(JsTsRequirementsDto, boolean)` constructors, and `LanguageSpecificRequirements#getOmnisharpRequirements` and `#isOmnisharpDownloadEnabled`.
+  * Clients declare the runtime they use to analyze C# with the new `org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.CSharpRuntime` enum: `LanguageSpecificRequirements(JsTsRequirementsDto, CSharpRuntime)`. Pass `null` when the client does not analyze C#. A literal `null` second argument now needs no cast anymore, since there is a single two-argument constructor.
+  * `OMNISHARP`: SonarLint Core downloads the SonarLint OmniSharp plugin, with the OmniSharp distributions and the C# OSS analyzer, from binaries.sonarsource.com. Clients must stop embedding `sonarlint-omnisharp` and stop passing it in the embedded plugin paths.
+  * `ROSLYN`: the client analyzes C# on its own (e.g. Visual Studio). SonarLint Core does not download OmniSharp.
+* `sonar.cs.internal.analyzerPath` is now only passed to the OmniSharp plugin when a connection uses the enterprise C# analyzer of its server. Otherwise, the plugin uses the C# OSS analyzer it embeds. The `sonar.cs.internal.omnisharp*Location` properties are not passed anymore.
+
 ## New features
 
 * Add a single-argument constructor `org.sonarsource.sonarlint.core.rpc.protocol.backend.analysis.AnalyzeFullProjectParams(String configScopeId)` that defaults `hotspotsOnly` to `false`.

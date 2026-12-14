@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.jar.Attributes;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
+import javax.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -53,6 +54,9 @@ import org.sonarsource.sonarlint.core.plugin.source.ArtifactState;
 import org.sonarsource.sonarlint.core.plugin.source.AvailableArtifact;
 import org.sonarsource.sonarlint.core.plugin.source.PendingDownload;
 import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.CSharpRuntime;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.LanguageSpecificRequirements;
 import org.springframework.context.ApplicationEventPublisher;
 import uk.org.webcompere.systemstubs.jupiter.SystemStub;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
@@ -284,47 +288,10 @@ class BinariesArtifactSourceTest {
   }
 
   @Test
-  void load_should_return_active_on_warm_startup_when_omnisharp_directory_exists_and_is_non_empty() throws Exception {
-    var source = buildSource();
-    var artifactVersion = BinariesArtifact.OMNISHARP_MONO.version();
-    var omnisharpDir = tempDir.resolve("ondemand-plugins").resolve("omnisharp-mono").resolve(artifactVersion);
-    Files.createDirectories(omnisharpDir);
-    Files.createFile(omnisharpDir.resolve("OmniSharp.exe"));
-
-    var result = source.load(Set.of("omnisharp-mono"));
-
-    assertThat(result.resolvedArtifactsByKey().get("omnisharp-mono"))
-      .usingRecursiveComparison()
-      .isEqualTo(new ResolvedArtifact(ArtifactState.ACTIVE, omnisharpDir, ArtifactOrigin.ON_DEMAND, Version.create(artifactVersion)));
-  }
-
-  @Test
-  void load_should_re_download_when_omnisharp_directory_is_empty() throws Exception {
-    var proceedLatch = new CountDownLatch(1);
-    mockBlockingHttpClient(proceedLatch);
-    var source = buildSource();
-    var artifactVersion = BinariesArtifact.OMNISHARP_MONO.version();
-    var omnisharpDir = tempDir.resolve("ondemand-plugins").resolve("omnisharp-mono").resolve(artifactVersion);
-    Files.createDirectories(omnisharpDir);
-
-    try {
-      var result = source.load(Set.of("omnisharp-mono"));
-      result.pendingDownloads().forEach(BinariesArtifactSourceTest::startDownload);
-
-      assertThat(result.resolvedArtifactsByKey().get("omnisharp-mono"))
-        .usingRecursiveComparison()
-        .isEqualTo(downloading());
-    } finally {
-      proceedLatch.countDown();
-      await().atMost(5, TimeUnit.SECONDS).until(() -> !capturedStatuses.isEmpty());
-    }
-  }
-
-  @Test
   void list_AvailablePlugins_should_return_entries_for_all_plugins() throws Exception {
     mockSuccessfulHttpClient();
     when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(true);
-    var source = buildSource();
+    var source = buildSource(Executors.newCachedThreadPool(), CSharpRuntime.ROSLYN);
 
     var listed = source.listAvailableArtifacts(EnumSet.allOf(SonarLanguage.class));
     // Java is embedded by the IDEs. C and C++ share the "cpp" artifact.
@@ -332,8 +299,27 @@ class BinariesArtifactSourceTest {
       .extracting(AvailableArtifact::key)
       .containsExactlyInAnyOrder(
         "cpp", "csharp", "javascript", "php", "python", "kotlin", "ruby", "go",
-        "web", "xml", "text", "iac", "vbnet",
-        "omnisharp-mono", "omnisharp-net472", "omnisharp-net6");
+        "web", "xml", "text", "iac", "vbnet");
+  }
+
+  @Test
+  void offers_omnisharp_only_to_clients_using_the_omnisharp_runtime() {
+    assertThat(buildSource(Executors.newCachedThreadPool(), CSharpRuntime.OMNISHARP).listAvailableArtifacts(Set.of(SonarLanguage.CS)))
+      .extracting(AvailableArtifact::key)
+      .contains("omnisharp");
+    assertThat(buildSource(Executors.newCachedThreadPool(), CSharpRuntime.ROSLYN).listAvailableArtifacts(Set.of(SonarLanguage.CS)))
+      .extracting(AvailableArtifact::key)
+      .doesNotContain("omnisharp");
+    assertThat(buildSource(Executors.newCachedThreadPool(), null).listAvailableArtifacts(Set.of(SonarLanguage.CS)))
+      .extracting(AvailableArtifact::key)
+      .doesNotContain("omnisharp");
+  }
+
+  @Test
+  void does_not_offer_omnisharp_when_c_sharp_is_not_enabled() {
+    assertThat(buildSource(Executors.newCachedThreadPool(), CSharpRuntime.OMNISHARP).listAvailableArtifacts(Set.of(SonarLanguage.CPP)))
+      .extracting(AvailableArtifact::key)
+      .doesNotContain("omnisharp");
   }
 
   @Test
@@ -374,9 +360,15 @@ class BinariesArtifactSourceTest {
   }
 
   private BinariesArtifactSource buildSource(ExecutorService executor) {
+    return buildSource(executor, null);
+  }
+
+  private BinariesArtifactSource buildSource(ExecutorService executor, @Nullable CSharpRuntime csharpRuntime) {
     var userPaths = mock(UserPaths.class);
     when(userPaths.getStorageRoot()).thenReturn(tempDir);
-    return new BinariesArtifactSource(userPaths, httpClientProvider, eventPublisher, executor, signatureVerifier, cacheManager);
+    var initializeParams = mock(InitializeParams.class);
+    when(initializeParams.getLanguageSpecificRequirements()).thenReturn(new LanguageSpecificRequirements(null, csharpRuntime));
+    return new BinariesArtifactSource(userPaths, httpClientProvider, eventPublisher, executor, signatureVerifier, cacheManager, initializeParams);
   }
 
   private void mockSuccessfulHttpClient() throws Exception {

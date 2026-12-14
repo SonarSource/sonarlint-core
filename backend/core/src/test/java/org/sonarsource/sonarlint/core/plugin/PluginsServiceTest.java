@@ -139,7 +139,6 @@ class PluginsServiceTest {
     when(connectedArtifactsLoadingStrategyFactory.getOrCreate(any())).thenReturn(connectedArtifactsLoadingStrategy);
 
     var binariesArtifactSource = mock(BinariesArtifactSource.class);
-    when(binariesArtifactSource.getOmnisharpExtraProperties()).thenReturn(Map.of());
 
     languageSupportRepository = mock(LanguageSupportRepository.class);
     skippedPluginsRepository = mock(SkippedPluginsRepository.class);
@@ -460,8 +459,7 @@ class PluginsServiceTest {
 
     var props = underTest.getEmbeddedPlugins().extraProperties();
 
-    assertThat(props)
-      .containsEntry("sonar.cs.internal.analyzerPath", ossPath.toString());
+    assertThat(props).doesNotContainKey("sonar.cs.internal.analyzerPath");
     if (language == Language.CS) {
       assertThat(props).containsEntry("sonar.cs.internal.shouldUseCsharpEnterprise", "false");
     }
@@ -471,7 +469,7 @@ class PluginsServiceTest {
   }
 
   @Test
-  void getPlugins_extraProperties_forCloud_fallsBackToOss_whenEnterpriseNotInStorage() {
+  void getPlugins_extraProperties_forCloud_doesNotPassAnalyzerPath_whenEnterpriseNotInStorage() {
     var connectionId = "SQC";
     var connection = createConnection(connectionId, ConnectionKind.SONARCLOUD);
     mockConnection(connection);
@@ -480,7 +478,7 @@ class PluginsServiceTest {
     var props = underTest.getPlugins(connectionId).extraProperties();
 
     assertThat(props)
-      .containsEntry("sonar.cs.internal.analyzerPath", ossPath.toString())
+      .doesNotContainKey("sonar.cs.internal.analyzerPath")
       .containsEntry("sonar.cs.internal.shouldUseCsharpEnterprise", "true");
   }
 
@@ -542,7 +540,7 @@ class PluginsServiceTest {
     var props = underTest.getPlugins(connectionId).extraProperties();
 
     assertThat(props)
-      .containsEntry("sonar.cs.internal.analyzerPath", ossPath.toString())
+      .doesNotContainKey("sonar.cs.internal.analyzerPath")
       .containsEntry("sonar.cs.internal.shouldUseCsharpEnterprise", "false")
       .containsEntry("sonar.cs.internal.shouldUseVbEnterprise", "true");
   }
@@ -784,14 +782,14 @@ class PluginsServiceTest {
 
   @Test
   void should_update_a_companion_artifact_without_publishing_statuses() {
-    var embedded = configuration(Map.of("omnisharp-mono", ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND)));
+    var embedded = configuration(Map.of("omnisharp", ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND)));
     when(pluginsRepository.getEmbeddedPlugins()).thenReturn(embedded);
     when(pluginsRepository.getLoadedConnectionPlugins()).thenReturn(Map.of());
 
     underTest.onPluginStatusUpdate(new PluginStatusUpdateEvent(null,
-      List.of(PluginStatus.forCompanion("omnisharp-mono", ArtifactState.ACTIVE, ArtifactOrigin.ON_DEMAND, Path.of("omnisharp"), null))));
+      List.of(PluginStatus.forCompanion("omnisharp", ArtifactState.ACTIVE, ArtifactOrigin.ON_DEMAND, Path.of("omnisharp"), null))));
 
-    assertThat(embedded.artifactsResult().getResolvedArtifactByKey("omnisharp-mono").orElseThrow().state()).isEqualTo(ArtifactState.ACTIVE);
+    assertThat(embedded.artifactsResult().getResolvedArtifactByKey("omnisharp").orElseThrow().state()).isEqualTo(ArtifactState.ACTIVE);
     verify(eventPublisher, never()).publishEvent(any(Object.class));
   }
 

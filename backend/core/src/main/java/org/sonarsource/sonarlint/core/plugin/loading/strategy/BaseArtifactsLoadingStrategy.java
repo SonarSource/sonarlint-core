@@ -24,7 +24,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
-import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactSource;
 import org.sonarsource.sonarlint.core.plugin.source.PendingDownload;
 import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
@@ -34,29 +33,13 @@ import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
  * standalone and connected mode.
  *
  * <p>Subclasses build a {@code LinkedHashMap<String, ArtifactCandidate>} winner-map using
- * their source-specific priority rules, then call {@link #removeOrphanDependencies} and
- * {@link #removeMissingRequiredDeps} before loading artifacts.</p>
+ * their source-specific priority rules, then call {@link #removeMissingRequiredDeps} before loading artifacts.</p>
  */
 abstract class BaseArtifactsLoadingStrategy implements ArtifactsLoadingStrategy {
   protected BaseArtifactsLoadingStrategy() {
     // only instantiable from subclasses
   }
 
-
-  /**
-   * Removes dependency artifacts whose dependent plugin is not present in the candidate map.
-   *
-   * <p>A {@link SonarPluginDependency} with no corresponding dependent {@link SonarPlugin}
-   * in the map is an orphan and must not be loaded.</p>
-   */
-  protected static void removeOrphanDependencies(Map<String, ArtifactCandidate> candidates) {
-    candidates.entrySet().removeIf(e -> {
-      var sonarArtifact = e.getValue().available().sonarArtifact();
-      return sonarArtifact.isPresent()
-        && sonarArtifact.get() instanceof SonarPluginDependency dependency
-        && dependency.getDependents().stream().noneMatch(p -> candidates.containsKey(p.getKey()));
-    });
-  }
 
   /**
    * Removes plugins that are missing at least one dependency in the candidate map.

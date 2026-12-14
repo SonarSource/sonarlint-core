@@ -11,8 +11,7 @@ strategy adapts to standalone vs. connected mode.
 | Term | Meaning |
 |------|---------|
 | **Plugin** | A standard SonarSource analyzer packaged as a JAR. Loaded by the analysis engine via the plugin API. |
-| **Plugin dependency / sidecar** | An artifact required for a plugin to work but not itself a plugin (e.g. an OmniSharp distribution for the C# analyzer). Deployed on binaries.sonarsource.com alongside plugins. |
-| **Artifact** | Umbrella term for both plugins and plugin dependencies. |
+| **Artifact** | A plugin. Some plugins are published as an exploded ZIP and fetch their static resources (e.g. the OmniSharp distributions) on demand. |
 | **Artifact origin** | Where an artifact physically came from: `EMBEDDED`, `ON_DEMAND`, `SONARQUBE_SERVER`, `SONARQUBE_CLOUD`. Represented by the `ArtifactOrigin` enum. |
 
 ---
@@ -26,8 +25,7 @@ Two changes were made to address this:
 
 1. **On-demand source.** A curated set of artifacts (e.g. CFamily, C# OSS, OmniSharp) can be
    downloaded at runtime from `binaries.sonarsource.com`, reducing the size of the shipped
-   extension. This also enables plugin _dependencies_ to be distributed alongside plugins on the
-   same infrastructure.
+   extension.
 
 2. **Policy-based loading.** Rather than having a single monolithic resolver, artifact loading is
    now split between *where artifacts come from* (`ArtifactSource`) and *how sources are
@@ -63,8 +61,7 @@ There are three concrete implementations:
 #### `EmbeddedPluginSource`
 
 Backed by JARs physically bundled in the IDE extension. Never triggers downloads. Covers both
-language plugins (e.g. `sonar-java-plugin.jar`) and companion plugins embedded by the client
-(e.g. `sonarlint-omnisharp-plugin.jar`).
+language plugins (e.g. `sonar-java-plugin.jar`) and companion plugins embedded by the client.
 
 Two factory methods select the right set of paths:
 - `EmbeddedPluginSource.forStandalone(params)` — standalone embedded paths + optional C# OSS standalone JAR
@@ -72,9 +69,12 @@ Two factory methods select the right set of paths:
 
 #### `BinariesArtifactSource`
 
-Backed by `binaries.sonarsource.com`. Handles both **plugins** (CFamily, C# OSS) and **plugin
-dependencies** (OmniSharp distributions). Artifacts are cached under
-`<storage-root>/ondemand-plugins/`.
+Backed by `binaries.sonarsource.com`. Artifacts are cached under `<storage-root>/ondemand-plugins/`.
+
+The SonarLint OmniSharp plugin (`omnisharp`) is a **companion plugin**: it has no language status of its own and is
+only offered to clients that declare `CSharpRuntime.OMNISHARP` in their `LanguageSpecificRequirements`. It is published as an
+exploded ZIP and fetches the OmniSharp distribution it needs as a resource. It embeds the C# OSS analyzer, so SLCore only
+passes `sonar.cs.internal.analyzerPath` for the enterprise analyzer of a connection.
 
 - `listAvailableArtifacts(Set<SonarLanguage> enabledLanguages)` lists artifacts available on Binaries.
 - `load(keys)` checks the cache first. For each missing artifact, it returns a

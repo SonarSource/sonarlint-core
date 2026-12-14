@@ -234,36 +234,14 @@
             </configuration>
           </execution>
           <execution>
-            <id>download-omnisharp-mono-signature</id>
+            <id>download-omnisharp-signature</id>
             <phase>generate-resources</phase>
             <goals>
               <goal>wget</goal>
             </goals>
             <configuration>
-              <url>https://binaries.sonarsource.com/OmniSharp-Roslyn/${omnisharp.version}/omnisharp-mono.tar.gz.asc</url>
-              <outputFileName>omnisharp-mono.tar.gz.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
-            <id>download-omnisharp-net472-signature</id>
-            <phase>generate-resources</phase>
-            <goals>
-              <goal>wget</goal>
-            </goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/OmniSharp-Roslyn/${omnisharp.version}/omnisharp-net472.tar.gz.asc</url>
-              <outputFileName>omnisharp-net472.tar.gz.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
-            <id>download-omnisharp-net6-signature</id>
-            <phase>generate-resources</phase>
-            <goals>
-              <goal>wget</goal>
-            </goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/OmniSharp-Roslyn/${omnisharp.version}/omnisharp-net6.0.tar.gz.asc</url>
-              <outputFileName>omnisharp-net6.0.tar.gz.asc</outputFileName>
+              <url>https://binaries.sonarsource.com/Distribution/sonarlint-omnisharp-plugin-zip/sonarlint-omnisharp-plugin-zip-${omnisharp.plugin.version}/plugin/sonarlint-omnisharp-plugin-zip-${omnisharp.plugin.version}.jar.asc</url>
+              <outputFileName>sonarlint-omnisharp-plugin.jar.asc</outputFileName>
             </configuration>
           </execution>
           <execution>
