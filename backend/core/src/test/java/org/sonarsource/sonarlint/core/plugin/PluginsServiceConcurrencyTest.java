@@ -31,12 +31,14 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.sonarsource.sonarlint.core.analysis.NodeJsService;
+import org.sonarsource.sonarlint.core.commons.GenerationGuardedCache.Lookup;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.event.ConnectionConfigurationRemovedEvent;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
@@ -222,7 +224,7 @@ class PluginsServiceConcurrencyTest {
     underTest.onConnectionRemoved(new ConnectionConfigurationRemovedEvent(CONNECTION_ID));
     underTest.unloadPlugins(CONNECTION_ID);
 
-    assertThat(underTest.loadSlotCount()).isZero();
+    assertThat(pluginsRepository.loadStateCount()).isZero();
   }
 
   private static ResolutionPlan plan(String jar) {
@@ -239,35 +241,39 @@ class PluginsServiceConcurrencyTest {
   }
 
   /**
-   * Holds an eviction until plugins are stored, or for a short while when storing has to wait for the eviction, which is what
-   * an unload made of one step does.
+   * Holds an unload once it evicted the plugins, until plugins are stored again or for a short while.
    */
   private class SlowUnloadRepository extends PluginsRepository {
     @Override
     public void unload(String connectionId) {
-      holdEviction();
       super.unload(connectionId);
+      holdAfterEviction();
     }
 
     @Override
     public void unloadEmbedded() {
-      holdEviction();
       super.unloadEmbedded();
+      holdAfterEviction();
     }
 
     @Override
-    public void setPlugins(String connectionId, PluginsConfiguration config) {
-      super.setPlugins(connectionId, config);
-      pluginsStored.countDown();
+    Lookup<PluginsConfiguration> getOrLoadPlugins(String connectionId, Supplier<PluginsConfiguration> loader) {
+      return countStored(super.getOrLoadPlugins(connectionId, loader));
     }
 
     @Override
-    public void setEmbeddedPlugins(PluginsConfiguration config) {
-      super.setEmbeddedPlugins(config);
-      pluginsStored.countDown();
+    Lookup<PluginsConfiguration> getOrLoadEmbeddedPlugins(Supplier<PluginsConfiguration> loader) {
+      return countStored(super.getOrLoadEmbeddedPlugins(loader));
     }
 
-    private void holdEviction() {
+    private Lookup<PluginsConfiguration> countStored(Lookup<PluginsConfiguration> lookup) {
+      if (lookup.loaded()) {
+        pluginsStored.countDown();
+      }
+      return lookup;
+    }
+
+    private void holdAfterEviction() {
       if (holdNextUnload.getAndSet(false)) {
         unloadEvicting.countDown();
         try {

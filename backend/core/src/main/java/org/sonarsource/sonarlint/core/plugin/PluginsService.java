@@ -19,7 +19,6 @@
  */
 package org.sonarsource.sonarlint.core.plugin;
 
-import com.google.common.annotations.VisibleForTesting;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -31,10 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.function.Consumer;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.analysis.NodeJsService;
@@ -87,8 +83,6 @@ public class PluginsService {
   private final BinariesArtifactSource binariesArtifactSource;
   private final LanguageSupportRepository languageSupportRepository;
   private final ExecutorService pluginDownloadExecutor;
-  private final LoadSlot embeddedLoadSlot = new LoadSlot();
-  private final Map<String, LoadSlot> loadSlotsByConnectionId = new ConcurrentHashMap<>();
 
   public PluginsService(PluginsRepository pluginsRepository, SkippedPluginsRepository skippedPluginsRepository,
     StorageService storageService, InitializeParams params, ConnectionConfigurationRepository connectionConfigurationRepository,
@@ -352,83 +346,13 @@ public class PluginsService {
   }
 
   public PluginsConfiguration getEmbeddedPlugins() {
-    return getOrLoad(null, pluginsRepository::getEmbeddedPlugins, pluginsRepository::setEmbeddedPlugins);
+    var lookup = pluginsRepository.getOrLoadEmbeddedPlugins(() -> loadPlugins(null));
+    return lookup.loaded() ? publishStatusesAndStart(null, lookup.value()) : lookup.value();
   }
 
   public PluginsConfiguration getPlugins(String connectionId) {
-    return getOrLoad(connectionId, () -> pluginsRepository.getPlugins(connectionId), config -> pluginsRepository.setPlugins(connectionId, config));
-  }
-
-  /**
-   * Loads are serialized per connection (and for the embedded plugins), so the same plugins are never loaded twice at once, which
-   * would leave the classloader of the load that is not cached open. An unload does not wait for a load in progress, as a load can
-   * fetch the plugin list from the server: it bumps the generation instead, and a load that sees a new generation closes what it
-   * loaded from the state before the unload and loads again, so a reload never ends up with the plugins it meant to replace.
-   */
-  private PluginsConfiguration getOrLoad(@Nullable String connectionId, Supplier<PluginsConfiguration> cache, Consumer<PluginsConfiguration> store) {
-    while (true) {
-      var cached = cache.get();
-      if (cached != null) {
-        return cached;
-      }
-      var slot = connectionId == null ? embeddedLoadSlot : loadSlotsByConnectionId.computeIfAbsent(connectionId, id -> new LoadSlot());
-      PluginsConfiguration loaded;
-      boolean stored;
-      synchronized (slot.loadLock) {
-        cached = cache.get();
-        if (cached != null) {
-          return cached;
-        }
-        var generation = slot.generation();
-        loaded = loadPlugins(connectionId);
-        stored = slot.storeIfUnchanged(generation, () -> store.accept(loaded));
-      }
-      if (stored) {
-        return publishStatusesAndStart(connectionId, loaded);
-      }
-      logger.debug("Plugins were unloaded while loading them, loading them again");
-      closeQuietly(loaded);
-    }
-  }
-
-  private void closeQuietly(PluginsConfiguration config) {
-    try {
-      config.plugins().close();
-    } catch (IOException e) {
-      logger.debug("Unable to close plugins loaded before an unload", e);
-    }
-  }
-
-  private static final class LoadSlot {
-    private final Object loadLock = new Object();
-    private long generation;
-
-    private synchronized long generation() {
-      return generation;
-    }
-
-    /**
-     * Only held to compare and store, or to bump and evict, never while loading, so an unload never waits for a load.
-     */
-    private synchronized boolean storeIfUnchanged(long expectedGeneration, Runnable store) {
-      if (generation != expectedGeneration) {
-        return false;
-      }
-      store.run();
-      return true;
-    }
-
-    /**
-     * Bumps and evicts in one step, so no load can store between them and have its new plugins evicted by an older unload.
-     */
-    private synchronized void bumpAndEvict(Runnable evict) {
-      generation++;
-      evict.run();
-    }
-
-    private synchronized void bump() {
-      generation++;
-    }
+    var lookup = pluginsRepository.getOrLoadPlugins(connectionId, () -> loadPlugins(connectionId));
+    return lookup.loaded() ? publishStatusesAndStart(connectionId, lookup.value()) : lookup.value();
   }
 
   private PluginsConfiguration publishStatusesAndStart(@Nullable String connectionId, PluginsConfiguration config) {
@@ -524,17 +448,10 @@ public class PluginsService {
 
   public void unloadPlugins(String connectionId) {
     logger.debug("Evict loaded plugins for connection '{}'", connectionId);
-    // Evicted first, so a load that retries after the bump resolves the artifacts again instead of reusing the stale strategy.
+    // Evicted first, so a load that overlapped the unload and retries resolves the artifacts again instead of reusing
+    // the stale strategy.
     connectedArtifactsLoadingStrategyFactory.evict(connectionId);
-    // Done inside compute so that no slot can be created for this connection meanwhile: without a slot, no load is in progress.
-    loadSlotsByConnectionId.compute(connectionId, (id, slot) -> {
-      if (slot == null) {
-        pluginsRepository.unload(id);
-      } else {
-        slot.bumpAndEvict(() -> pluginsRepository.unload(id));
-      }
-      return slot;
-    });
+    pluginsRepository.unload(connectionId);
   }
 
   public boolean shouldUseEnterpriseCSharpAnalyzer(String connectionId) {
@@ -596,21 +513,12 @@ public class PluginsService {
 
   public void unloadEmbeddedPlugins() {
     logger.debug("Evict loaded embedded plugins");
-    embeddedLoadSlot.bumpAndEvict(pluginsRepository::unloadEmbedded);
+    pluginsRepository.unloadEmbedded();
   }
 
   @EventListener
   public void onConnectionRemoved(ConnectionConfigurationRemovedEvent event) {
-    var slot = loadSlotsByConnectionId.remove(event.removedConnectionId());
-    if (slot != null) {
-      // Once removed, the slot is out of reach of the unload of this connection, so a load still running would not see that unload.
-      slot.bump();
-    }
-  }
-
-  @VisibleForTesting
-  int loadSlotCount() {
-    return loadSlotsByConnectionId.size();
+    pluginsRepository.forget(event.removedConnectionId());
   }
 
   @PreDestroy

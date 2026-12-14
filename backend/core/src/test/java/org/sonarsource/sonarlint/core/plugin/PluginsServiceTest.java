@@ -33,6 +33,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +47,7 @@ import org.mockito.invocation.InvocationOnMock;
 import org.sonarsource.sonarlint.core.analysis.NodeJsService;
 import org.sonarsource.sonarlint.core.event.PluginStatusUpdateEvent;
 import org.sonarsource.sonarlint.core.commons.ConnectionKind;
+import org.sonarsource.sonarlint.core.commons.GenerationGuardedCache.Lookup;
 import org.sonarsource.sonarlint.core.commons.Version;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
@@ -111,6 +113,11 @@ class PluginsServiceTest {
   @BeforeEach
   void prepare() {
     pluginsRepository = mock(PluginsRepository.class);
+    // Returns what a test stubbed as cached, and otherwise loads without caching.
+    when(pluginsRepository.getOrLoadPlugins(any(), any())).thenAnswer(invocation ->
+      lookup(pluginsRepository.getPlugins(invocation.getArgument(0)), invocation.getArgument(1)));
+    when(pluginsRepository.getOrLoadEmbeddedPlugins(any())).thenAnswer(invocation ->
+      lookup(pluginsRepository.getEmbeddedPlugins(), invocation.getArgument(0)));
     storageService = mock(StorageService.class);
     connectionConfigurationStorage = mock(ConnectionConfigurationRepository.class);
     connectionStorage = mock(ConnectionStorage.class);
@@ -267,6 +274,11 @@ class PluginsServiceTest {
     }
     reloaded.countDown();
     return null;
+  }
+
+  private static Lookup<PluginsConfiguration> lookup(@Nullable PluginsConfiguration cached,
+    Supplier<PluginsConfiguration> loader) {
+    return cached != null ? new Lookup<>(cached, false) : new Lookup<>(loader.get(), true);
   }
 
   @Test
@@ -790,8 +802,8 @@ class PluginsServiceTest {
     underTest.onPluginStatusUpdate(new PluginStatusUpdateEvent(null, List.of(activeFromBinaries(SonarLanguage.CPP, Path.of("cpp.jar")))));
     underTest.onPluginStatusUpdate(new PluginStatusUpdateEvent("conn", List.of(synced(SonarLanguage.JAVA))));
 
-    verify(pluginsRepository, never()).setEmbeddedPlugins(any());
-    verify(pluginsRepository, never()).setPlugins(any(), any());
+    verify(pluginsRepository, never()).getOrLoadEmbeddedPlugins(any());
+    verify(pluginsRepository, never()).getOrLoadPlugins(any(), any());
     verify(eventPublisher, never()).publishEvent(any(Object.class));
   }
 
