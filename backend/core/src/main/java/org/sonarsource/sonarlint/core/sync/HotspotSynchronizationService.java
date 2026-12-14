@@ -22,7 +22,6 @@ package org.sonarsource.sonarlint.core.sync;
 import java.net.HttpURLConnection;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
-import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import org.sonarsource.sonarlint.core.SonarQubeClientManager;
 import org.sonarsource.sonarlint.core.commons.Binding;
@@ -46,7 +45,8 @@ public class HotspotSynchronizationService {
   private final SonarQubeClientManager sonarQubeClientManager;
   private final HotspotsAvailabilityService hotspotsAvailabilityService;
 
-  public HotspotSynchronizationService(StorageService storageService, LanguageSupportRepository languageSupportRepository, SonarQubeClientManager sonarQubeClientManager,
+  public HotspotSynchronizationService(StorageService storageService,
+    LanguageSupportRepository languageSupportRepository, SonarQubeClientManager sonarQubeClientManager,
     HotspotsAvailabilityService hotspotsAvailabilityService) {
     this.storageService = storageService;
     this.languageSupportRepository = languageSupportRepository;
@@ -61,45 +61,51 @@ public class HotspotSynchronizationService {
     var hotspotsUpdater = new ServerHotspotUpdater(storage, new HotspotDownloader(enabledLanguagesToSync));
     if (serverApi.hotspot().supportHotspotsPull()) {
       LOG.info("[SYNC] Synchronizing hotspots for project '{}' on branch '{}'", projectKey, branchName);
-      skipIfHotspotApiGone(connectionId, projectKey, branchName, () -> {
-        hotspotsUpdater.sync(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor);
-        return true;
-      });
+      skipIfHotspotApiGone(connectionId, projectKey, branchName,
+        () -> hotspotsUpdater.sync(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor));
     } else {
       LOG.debug("Incremental hotspot sync is not supported. Skipping.");
     }
   }
 
   public void fetchProjectHotspots(Binding binding, String activeBranch, SonarLintCancelMonitor cancelMonitor) {
-    skipIfHotspotApiGone(binding.connectionId(), binding.sonarProjectKey(), activeBranch,
-      () -> sonarQubeClientManager.withActiveClientAndReturn(binding.connectionId(), serverApi ->
-        downloadAllServerHotspots(binding.connectionId(), serverApi, binding.sonarProjectKey(), activeBranch, cancelMonitor)).orElse(false));
+    var connectionId = binding.connectionId();
+    var projectKey = binding.sonarProjectKey();
+    sonarQubeClientManager.withActiveClient(connectionId, serverApi -> skipIfHotspotApiGone(connectionId, projectKey,
+      activeBranch, () -> downloadAllServerHotspots(connectionId, serverApi, projectKey, activeBranch, cancelMonitor)));
   }
 
-  private boolean downloadAllServerHotspots(String connectionId, ServerApi serverApi, String projectKey, String branchName, SonarLintCancelMonitor cancelMonitor) {
+  private void downloadAllServerHotspots(String connectionId, ServerApi serverApi, String projectKey, String branchName,
+    SonarLintCancelMonitor cancelMonitor) {
     var storage = storageService.connection(connectionId);
     var enabledLanguagesToSync = languageSupportRepository.getEnabledLanguagesInConnectedMode().stream().filter(SonarLanguage::shouldSyncInConnectedMode)
       .collect(Collectors.toCollection(LinkedHashSet::new));
     var hotspotsUpdater = new ServerHotspotUpdater(storage, new HotspotDownloader(enabledLanguagesToSync));
     hotspotsUpdater.updateAll(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor);
-    return true;
   }
 
   public void fetchFileHotspots(Binding binding, String activeBranch, Path serverFilePath, SonarLintCancelMonitor cancelMonitor) {
-    skipIfHotspotApiGone(binding.connectionId(), binding.sonarProjectKey(), activeBranch,
-      () -> sonarQubeClientManager.withActiveClientAndReturn(binding.connectionId(), serverApi ->
-        downloadAllServerHotspotsForFile(binding.connectionId(), serverApi, binding.sonarProjectKey(), serverFilePath, activeBranch, cancelMonitor)).orElse(false));
+    var connectionId = binding.connectionId();
+    var projectKey = binding.sonarProjectKey();
+    sonarQubeClientManager.withActiveClient(connectionId, serverApi -> {
+      if (serverApi.hotspot().supportHotspotsPull()) {
+        LOG.debug("Skip downloading file hotspots on SonarQube Server");
+        return;
+      }
+      skipIfHotspotApiGone(connectionId, projectKey, activeBranch,
+        () -> downloadAllServerHotspotsForFile(connectionId, serverApi, projectKey, serverFilePath, activeBranch,
+          cancelMonitor));
+    });
   }
 
   /**
-   * The server may not expose the hotspot API (404/410): keep syncing the other findings and keep the hotspots already stored.
-   * @param hotspotCall returns whether the server was asked for hotspots, and so answered
+   * The server may not expose the hotspot API (404/410): keep syncing the other findings and keep the hotspots
+   * already stored.
    */
-  private void skipIfHotspotApiGone(String connectionId, String projectKey, String branchName, BooleanSupplier hotspotCall) {
+  private void skipIfHotspotApiGone(String connectionId, String projectKey, String branchName, Runnable hotspotCall) {
     try {
-      if (hotspotCall.getAsBoolean()) {
-        hotspotsAvailabilityService.onHotspotApiFound(connectionId);
-      }
+      hotspotCall.run();
+      hotspotsAvailabilityService.onHotspotApiFound(connectionId);
     } catch (NotFoundException e) {
       logHotspotApiGone(projectKey, branchName, e);
       hotspotsAvailabilityService.onHotspotApiMissing(connectionId);
@@ -116,15 +122,13 @@ public class HotspotSynchronizationService {
     LOG.info("[SYNC] Hotspot API not found for project '{}' on branch '{}', skipping hotspots: {}", projectKey, branchName, e.getMessage());
   }
 
-  private boolean downloadAllServerHotspotsForFile(String connectionId, ServerApi serverApi, String projectKey, Path serverRelativeFilePath, String branchName,
-    SonarLintCancelMonitor cancelMonitor) {
+  private void downloadAllServerHotspotsForFile(String connectionId, ServerApi serverApi, String projectKey,
+    Path serverRelativeFilePath, String branchName, SonarLintCancelMonitor cancelMonitor) {
     var storage = storageService.connection(connectionId);
     var enabledLanguagesToSync = languageSupportRepository.getEnabledLanguagesInConnectedMode().stream().filter(SonarLanguage::shouldSyncInConnectedMode)
       .collect(Collectors.toCollection(LinkedHashSet::new));
     var hotspotsUpdater = new ServerHotspotUpdater(storage, new HotspotDownloader(enabledLanguagesToSync));
     hotspotsUpdater.updateForFile(serverApi.hotspot(), projectKey, serverRelativeFilePath, branchName, cancelMonitor);
-    // the updater makes no request when the server supports pulling hotspots
-    return !serverApi.hotspot().supportHotspotsPull();
   }
 
 }

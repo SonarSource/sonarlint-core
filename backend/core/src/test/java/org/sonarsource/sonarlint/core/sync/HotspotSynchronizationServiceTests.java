@@ -21,9 +21,8 @@ package org.sonarsource.sonarlint.core.sync;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
-import java.util.function.Function;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -81,8 +80,10 @@ class HotspotSynchronizationServiceTests {
     var languageSupportRepository = mock(LanguageSupportRepository.class);
     when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of());
     var sonarQubeClientManager = mock(SonarQubeClientManager.class);
-    doAnswer(invocation -> Optional.ofNullable(invocation.<Function<ServerApi, ?>>getArgument(1).apply(serverApi)))
-      .when(sonarQubeClientManager).withActiveClientAndReturn(anyString(), any());
+    doAnswer(invocation -> {
+      invocation.<Consumer<ServerApi>>getArgument(1).accept(serverApi);
+      return null;
+    }).when(sonarQubeClientManager).withActiveClient(anyString(), any());
     when(serverApi.hotspot()).thenReturn(hotspotApi);
     underTest = new HotspotSynchronizationService(storageService, languageSupportRepository, sonarQubeClientManager, hotspotsAvailabilityService);
   }
