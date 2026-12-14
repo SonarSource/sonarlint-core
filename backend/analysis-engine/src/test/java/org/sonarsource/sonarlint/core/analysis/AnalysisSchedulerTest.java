@@ -102,18 +102,50 @@ class AnalysisSchedulerTest {
     }
   }
 
+  @Test
+  void should_run_the_after_reset_action_once_the_new_plugins_are_supplied(@TempDir Path workDir) throws Exception {
+    analysisScheduler = newScheduler(workDir);
+    var supplied = new AtomicBoolean();
+    var afterReset = new CompletableFuture<Boolean>();
+
+    analysisScheduler.reset(() -> {
+      supplied.set(true);
+      return new SchedulerResetConfiguration(configuration(workDir), emptyPlugins());
+    }, () -> afterReset.complete(supplied.get()));
+
+    assertThat(afterReset.get(5, TimeUnit.SECONDS)).isTrue();
+  }
+
+  @Test
+  void should_run_the_after_reset_action_when_the_reset_fails(@TempDir Path workDir) throws Exception {
+    analysisScheduler = newScheduler(workDir);
+    var afterReset = new CountDownLatch(1);
+
+    analysisScheduler.reset(() -> {
+      throw new IllegalStateException("cannot load the plugins");
+    }, afterReset::countDown);
+
+    assertThat(afterReset.await(5, TimeUnit.SECONDS)).isTrue();
+  }
+
   private static AnalysisScheduler newScheduler(Path workDir) {
     return newScheduler(workDir, command -> {
     });
   }
 
   private static AnalysisScheduler newScheduler(Path workDir, Consumer<Command> commandDequeuedHook) {
-    var analysisGlobalConfig = AnalysisSchedulerConfiguration.builder()
+    return new AnalysisScheduler(configuration(workDir), emptyPlugins(), logTester.getLogOutput(), commandDequeuedHook);
+  }
+
+  private static AnalysisSchedulerConfiguration configuration(Path workDir) {
+    return AnalysisSchedulerConfiguration.builder()
       .setClientPid(1234L)
       .setWorkDir(workDir)
       .build();
-    var loadedPlugins = new LoadedPlugins(new HashMap<>(), mock(PluginInstancesLoader.class), Set.of(), Set.of());
-    return new AnalysisScheduler(analysisGlobalConfig, loadedPlugins, logTester.getLogOutput(), commandDequeuedHook);
+  }
+
+  private static LoadedPlugins emptyPlugins() {
+    return new LoadedPlugins(new HashMap<>(), mock(PluginInstancesLoader.class), Set.of(), Set.of());
   }
 
   private static class TestCommand extends Command {

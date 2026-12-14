@@ -59,7 +59,15 @@ public class AnalysisScheduler {
   }
 
   public void reset(Supplier<SchedulerResetConfiguration> pluginsWithConfigSupplier) {
-    post(new ResetPluginsCommand(globalAnalysisContainer, analysisQueue, pluginsWithConfigSupplier));
+    reset(pluginsWithConfigSupplier, () -> {
+    });
+  }
+
+  /**
+   * The reset is asynchronous: {@code afterReset} runs on the analysis thread once it has run. See {@link ResetPluginsCommand}.
+   */
+  public void reset(Supplier<SchedulerResetConfiguration> pluginsWithConfigSupplier, Runnable afterReset) {
+    post(new ResetPluginsCommand(globalAnalysisContainer, analysisQueue, pluginsWithConfigSupplier, afterReset));
   }
 
   public void wakeUp() {

@@ -31,20 +31,30 @@ public class ResetPluginsCommand extends Command {
   private final Supplier<SchedulerResetConfiguration> schedulerResetConfigurationSupplier;
   private final AtomicReference<GlobalAnalysisContainer> globalAnalysisContainer;
   private final AnalysisQueue analysisQueue;
+  private final Runnable afterReset;
 
+  /**
+   * @param afterReset runs on the analysis thread once this reset has run, even if it failed, so a caller can tell when the
+   *                   plugins it supplied are in use. It does not run when the command is cancelled before it starts.
+   */
   public ResetPluginsCommand(AtomicReference<GlobalAnalysisContainer> globalAnalysisContainer, AnalysisQueue analysisQueue,
-    Supplier<SchedulerResetConfiguration> schedulerResetConfigurationSupplier) {
+    Supplier<SchedulerResetConfiguration> schedulerResetConfigurationSupplier, Runnable afterReset) {
     this.schedulerResetConfigurationSupplier = schedulerResetConfigurationSupplier;
     this.globalAnalysisContainer = globalAnalysisContainer;
     this.analysisQueue = analysisQueue;
+    this.afterReset = afterReset;
   }
 
   @Override
   public void execute(ModuleRegistry moduleRegistry) {
-    globalAnalysisContainer.get().stopComponents();
-    var pluginsWithConfig = schedulerResetConfigurationSupplier.get();
-    globalAnalysisContainer.set(new GlobalAnalysisContainer(pluginsWithConfig.config(), pluginsWithConfig.plugins()));
-    globalAnalysisContainer.get().startComponents();
-    analysisQueue.clearAllButAnalysesAndResets();
+    try {
+      globalAnalysisContainer.get().stopComponents();
+      var pluginsWithConfig = schedulerResetConfigurationSupplier.get();
+      globalAnalysisContainer.set(new GlobalAnalysisContainer(pluginsWithConfig.config(), pluginsWithConfig.plugins()));
+      globalAnalysisContainer.get().startComponents();
+      analysisQueue.clearAllButAnalysesAndResets();
+    } finally {
+      afterReset.run();
+    }
   }
 }
