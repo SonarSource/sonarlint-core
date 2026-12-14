@@ -827,7 +827,7 @@ class PluginsServiceTest {
 
   @Test
   void unloadEmbeddedPlugins_should_not_publish_event_when_no_embedded_plugins_were_loaded() {
-    underTest.unloadPlugins(null);
+    underTest.unloadEmbeddedPlugins();
 
     verify(eventPublisher, never()).publishEvent(any(Object.class));
   }

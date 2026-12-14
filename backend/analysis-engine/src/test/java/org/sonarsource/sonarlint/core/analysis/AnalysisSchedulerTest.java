@@ -102,18 +102,100 @@ class AnalysisSchedulerTest {
     }
   }
 
+  @Test
+  void should_run_the_after_reset_action_once_the_new_plugins_are_supplied(@TempDir Path workDir) throws Exception {
+    analysisScheduler = newScheduler(workDir);
+    var supplied = new AtomicBoolean();
+    var afterReset = new CompletableFuture<Boolean>();
+
+    analysisScheduler.reset(() -> {
+      supplied.set(true);
+      return new SchedulerResetConfiguration(configuration(workDir), emptyPlugins());
+    }, () -> afterReset.complete(supplied.get()));
+
+    assertThat(afterReset.get(5, TimeUnit.SECONDS)).isTrue();
+  }
+
+  @Test
+  void should_not_run_the_after_reset_action_when_the_reset_fails(@TempDir Path workDir) throws Exception {
+    analysisScheduler = newScheduler(workDir);
+    var failedReset = new AtomicBoolean();
+    var nextReset = new CompletableFuture<Void>();
+
+    analysisScheduler.reset(() -> {
+      throw new IllegalStateException("cannot load the plugins");
+    }, () -> failedReset.set(true));
+    // Resets run in the order they are posted, so once the next one has run the failed one has run too.
+    analysisScheduler.reset(() -> new SchedulerResetConfiguration(configuration(workDir), emptyPlugins()), () -> nextReset.complete(null));
+
+    nextReset.get(5, TimeUnit.SECONDS);
+    assertThat(failedReset).isFalse();
+  }
+
+  @Test
+  void should_not_run_the_after_reset_action_of_a_reset_cancelled_by_stop(@TempDir Path workDir) throws Exception {
+    analysisScheduler = newScheduler(workDir);
+    var allowCommandToFinish = new CountDownLatch(1);
+    var blocking = new BlockingCommand(allowCommandToFinish);
+    var afterReset = new AtomicBoolean();
+    analysisScheduler.post(blocking);
+    assertThat(blocking.executionStarted().await(5, TimeUnit.SECONDS)).isTrue();
+    analysisScheduler.reset(() -> new SchedulerResetConfiguration(configuration(workDir), emptyPlugins()), () -> afterReset.set(true));
+
+    var stop = CompletableFuture.runAsync(analysisScheduler::stop);
+    assertThat(blocking.interrupted().await(5, TimeUnit.SECONDS)).isTrue();
+    allowCommandToFinish.countDown();
+    stop.get(5, TimeUnit.SECONDS);
+
+    assertThat(afterReset).isFalse();
+  }
+
+  @Test
+  void should_not_run_the_after_reset_action_when_stop_interrupts_the_reset(@TempDir Path workDir) throws Exception {
+    analysisScheduler = newScheduler(workDir);
+    var supplying = new CountDownLatch(1);
+    var afterReset = new AtomicBoolean();
+    analysisScheduler.reset(() -> {
+      supplying.countDown();
+      waitForInterruption();
+      return new SchedulerResetConfiguration(configuration(workDir), emptyPlugins());
+    }, () -> afterReset.set(true));
+    assertThat(supplying.await(5, TimeUnit.SECONDS)).isTrue();
+
+    analysisScheduler.stop();
+
+    assertThat(afterReset).isFalse();
+  }
+
+  /**
+   * Returns normally once interrupted, like a supplier that completes its reload while the scheduler stops.
+   */
+  private static void waitForInterruption() {
+    try {
+      new CountDownLatch(1).await(5, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
   private static AnalysisScheduler newScheduler(Path workDir) {
     return newScheduler(workDir, command -> {
     });
   }
 
   private static AnalysisScheduler newScheduler(Path workDir, Consumer<Command> commandDequeuedHook) {
-    var analysisGlobalConfig = AnalysisSchedulerConfiguration.builder()
+    return new AnalysisScheduler(configuration(workDir), emptyPlugins(), logTester.getLogOutput(), commandDequeuedHook);
+  }
+
+  private static AnalysisSchedulerConfiguration configuration(Path workDir) {
+    return AnalysisSchedulerConfiguration.builder()
       .setClientPid(1234L)
       .setWorkDir(workDir)
       .build();
-    var loadedPlugins = new LoadedPlugins(new HashMap<>(), mock(PluginInstancesLoader.class), Set.of(), Set.of());
-    return new AnalysisScheduler(analysisGlobalConfig, loadedPlugins, logTester.getLogOutput(), commandDequeuedHook);
+  }
+
+  private static LoadedPlugins emptyPlugins() {
+    return new LoadedPlugins(new HashMap<>(), mock(PluginInstancesLoader.class), Set.of(), Set.of());
   }
 
   private static class TestCommand extends Command {
