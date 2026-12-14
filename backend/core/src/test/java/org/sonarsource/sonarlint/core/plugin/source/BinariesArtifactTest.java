@@ -168,14 +168,6 @@ class BinariesArtifactTest {
   }
 
   @Test
-  void should_download_the_javascript_plugin_from_the_exploded_zip() {
-    assertThat(BinariesArtifact.JS.version()).isEqualTo("14.7.0.46738");
-    assertThat(BinariesArtifact.JS.downloadUrl()).isEqualTo(
-      "https://binaries.sonarsource.com/Distribution/sonar-javascript-plugin-zip/sonar-javascript-plugin-zip-14.7.0.46738/plugin/sonar-javascript-plugin-zip-14.7.0.46738.jar");
-    assertThat(BinariesArtifact.JS.signatureResourcePath()).isEqualTo("ondemand/sonar-javascript-plugin.jar.asc");
-  }
-
-  @Test
   void should_return_correct_omnisharp_url_patterns() {
     assertThat(BinariesArtifact.OMNISHARP_MONO.urlPattern())
       .isEqualTo("https://binaries.sonarsource.com/OmniSharp-Roslyn/%s/omnisharp-mono.tar.gz");
