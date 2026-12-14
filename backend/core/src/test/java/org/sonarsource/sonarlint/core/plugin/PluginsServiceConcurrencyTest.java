@@ -63,7 +63,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.never;
@@ -145,6 +145,21 @@ class PluginsServiceConcurrencyTest {
   @ValueSource(booleans = {false, true})
   void should_not_let_an_unload_close_the_plugins_loaded_again_after_it(boolean connected) throws Exception {
     var loadedPlugins = new ArrayList<LoadedPlugins>();
+    // Evicting replaces the cached strategy, which keeps resolving the state from before the unload. An eviction that comes after the
+    // unload waits for the retry to have read the strategy, so that the retry resolves with the stale one.
+    var freshStrategy = mock(ConnectedArtifactsLoadingStrategy.class);
+    when(freshStrategy.resolveArtifacts()).thenReturn(plan("fresh.jar"));
+    var cachedStrategy = new AtomicReference<>(connectedStrategy);
+    var retryReadStrategy = new CountDownLatch(2);
+    when(strategyFactory.getOrCreate(CONNECTION_ID)).thenAnswer(invocation -> {
+      retryReadStrategy.countDown();
+      return cachedStrategy.get();
+    });
+    doAnswer(invocation -> {
+      retryReadStrategy.await(500, TimeUnit.MILLISECONDS);
+      cachedStrategy.set(freshStrategy);
+      return null;
+    }).when(strategyFactory).evict(CONNECTION_ID);
     try (var unloader = Executors.newSingleThreadExecutor();
       var ignored = mockConstruction(PluginsLoader.class, (loader, context) -> when(loader.load(any(), any())).thenAnswer(invocation -> loadResult(loadedPlugins)))) {
       var unload = new AtomicReference<Future<?>>();
@@ -155,7 +170,7 @@ class PluginsServiceConcurrencyTest {
         unload.set(unloader.submit(connected ? () -> underTest.unloadPlugins(CONNECTION_ID) : underTest::unloadEmbeddedPlugins));
         assertThat(unloadEvicting.await(5, TimeUnit.SECONDS)).isTrue();
         return plan("stale.jar");
-      }).thenReturn(plan("fresh.jar"));
+      }).thenReturn(plan(connected ? "stale.jar" : "fresh.jar"));
 
       var config = connected ? underTest.getPlugins(CONNECTION_ID) : underTest.getEmbeddedPlugins();
       unload.get().get(5, TimeUnit.SECONDS);
@@ -165,13 +180,6 @@ class PluginsServiceConcurrencyTest {
       assertThat(loadedPlugins).hasSize(2);
       verify(loadedPlugins.get(0)).close();
       verify(loadedPlugins.get(1), never()).close();
-    }
-    if (connected) {
-      // The retry must not resolve the artifacts with the strategy cached before the unload.
-      var order = inOrder(strategyFactory);
-      order.verify(strategyFactory).getOrCreate(CONNECTION_ID);
-      order.verify(strategyFactory).evict(CONNECTION_ID);
-      order.verify(strategyFactory).getOrCreate(CONNECTION_ID);
     }
   }
 
