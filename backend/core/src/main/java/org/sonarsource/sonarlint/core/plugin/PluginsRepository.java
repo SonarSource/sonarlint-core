@@ -19,7 +19,6 @@
  */
 package org.sonarsource.sonarlint.core.plugin;
 
-import com.google.common.annotations.VisibleForTesting;
 import java.io.IOException;
 import java.util.LinkedList;
 import java.util.Map;
@@ -117,7 +116,6 @@ public class PluginsRepository {
     pluginsByConnectionId.forget(connectionId);
   }
 
-  @VisibleForTesting
   int loadStateCount() {
     return pluginsByConnectionId.loadStateCount();
   }

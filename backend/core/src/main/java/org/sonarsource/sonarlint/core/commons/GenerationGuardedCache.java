@@ -126,7 +126,9 @@ public final class GenerationGuardedCache<K, V> {
     });
   }
 
-  @VisibleForTesting
+  /**
+   * @return the number of keys that hold load state, which {@link #forget} releases
+   */
   public int loadStateCount() {
     return slots.size();
   }
