@@ -26,8 +26,9 @@ import javax.annotation.Nullable;
  * changed, so a listener reads the new plugins without depending on the order of the other listeners.
  * <p>
  * When an analysis scheduler uses the plugins, the reload is asynchronous and this event is published on the analysis thread
- * once the reset has run. Otherwise it is published synchronously on the caller thread, and plugins that were only unloaded are
- * loaded again on next use. A listener must not block or throw: hand any work off to another executor.
+ * once the reset has completed; it is not published when the reset fails or the scheduler stops. Otherwise it is published on the
+ * caller thread once the unload (or reload) has completed, and plugins that were only unloaded are loaded again on next use.
+ * A listener must not block or throw: hand any work off to another executor.
  */
 public record PluginsReloadedEvent(@Nullable String connectionId) {
 }

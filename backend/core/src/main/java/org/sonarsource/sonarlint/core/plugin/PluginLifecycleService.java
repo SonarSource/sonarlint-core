@@ -49,10 +49,10 @@ public class PluginLifecycleService {
 
   /**
    * To be called once the plugins of a connection ({@code null} for the embedded plugins) have been unloaded or reloaded, which is
-   * only after the reset has run when an analysis scheduler uses them. See {@link PluginsReloadedEvent}.
+   * only after the reset has completed when an analysis scheduler uses them. See {@link PluginsReloadedEvent}.
    * <p>
    * A failing listener is logged rather than thrown: the reset calls this from the analysis thread, which would only log it at debug
-   * level or let it hide a failure of the reset itself.
+   * level.
    */
   public void publishPluginsReloaded(@Nullable String connectionId) {
     try {

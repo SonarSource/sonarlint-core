@@ -64,10 +64,15 @@ public class AnalysisScheduler {
   }
 
   /**
-   * The reset is asynchronous: {@code afterReset} runs on the analysis thread once it has run. See {@link ResetPluginsCommand}.
+   * The reset is asynchronous: {@code afterReset} runs on the analysis thread once it has completed, unless the scheduler is
+   * stopping, as {@link #stop()} interrupts the reset it is running. See {@link ResetPluginsCommand}.
    */
   public void reset(Supplier<SchedulerResetConfiguration> pluginsWithConfigSupplier, Runnable afterReset) {
-    post(new ResetPluginsCommand(globalAnalysisContainer, analysisQueue, pluginsWithConfigSupplier, afterReset));
+    post(new ResetPluginsCommand(globalAnalysisContainer, analysisQueue, pluginsWithConfigSupplier, () -> {
+      if (termination.get() == null) {
+        afterReset.run();
+      }
+    }));
   }
 
   public void wakeUp() {
