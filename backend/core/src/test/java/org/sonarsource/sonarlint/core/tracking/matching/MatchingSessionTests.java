@@ -25,10 +25,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import javax.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.sonarsource.sonarlint.core.analysis.RawIssue;
+import org.sonarsource.sonarlint.core.commons.CleanCodeAttribute;
+import org.sonarsource.sonarlint.core.commons.IssueSeverity;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
+import org.sonarsource.sonarlint.core.commons.RuleType;
+import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.AppearedIssue;
 import org.sonarsource.sonarlint.core.tracking.KnownFindings;
+import org.sonarsource.sonarlint.core.tracking.TrackedIssue;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -192,6 +198,99 @@ class MatchingSessionTests {
     assertThat(session.getUnmatchedActiveIssuesByFile(Set.of(FILE))).isEmpty();
   }
 
+  @Test
+  void should_report_new_open_issue_as_appeared_with_raised_event_not_sent() {
+    var session = sessionWithIssues();
+    var issue = trackedIssue(UUID.randomUUID(), "server-1", "rule:A", false);
+
+    assertThat(session.appearedOpenIssues(Map.of(FILE, List.of(issue))))
+      .containsExactly(new AppearedIssue(issue.getId(), "server-1", "rule:A", false));
+  }
+
+  @Test
+  void should_skip_still_active_issues_whether_previously_announced_or_not() {
+    var announced = knownIssue("rule:A", null, true);
+    var preRollout = knownIssue("rule:B", null, false);
+    var session = sessionWithIssues(announced, preRollout);
+    var issues = List.of(
+      trackedIssue(announced.getId(), null, "rule:A", false),
+      trackedIssue(preRollout.getId(), null, "rule:B", false));
+
+    assertThat(session.appearedOpenIssues(Map.of(FILE, issues))).isEmpty();
+  }
+
+  @Test
+  void should_report_reappearing_fixed_issues_preserving_raised_event_sent_flag() {
+    var announcedFixed = knownIssue("rule:A", FIXED_AT, true);
+    var preRolloutFixed = knownIssue("rule:B", FIXED_AT, false);
+    var session = sessionWithIssues(announcedFixed, preRolloutFixed);
+    var issues = List.of(
+      trackedIssue(announcedFixed.getId(), "server-1", "rule:A", false),
+      trackedIssue(preRolloutFixed.getId(), null, "rule:B", false));
+
+    assertThat(session.appearedOpenIssues(Map.of(FILE, issues))).containsExactly(
+      new AppearedIssue(announcedFixed.getId(), "server-1", "rule:A", true),
+      new AppearedIssue(preRolloutFixed.getId(), null, "rule:B", false));
+  }
+
+  @Test
+  void should_skip_resolved_issues_whether_new_or_reappearing() {
+    var announcedFixed = knownIssue("rule:A", FIXED_AT, true);
+    var preRolloutFixed = knownIssue("rule:B", FIXED_AT, false);
+    var session = sessionWithIssues(announcedFixed, preRolloutFixed);
+    var issues = List.of(
+      trackedIssue(UUID.randomUUID(), "server-1", "rule:A", true),
+      trackedIssue(announcedFixed.getId(), "server-2", "rule:A", true),
+      trackedIssue(preRolloutFixed.getId(), "server-3", "rule:B", true));
+
+    assertThat(session.appearedOpenIssues(Map.of(FILE, issues))).isEmpty();
+  }
+
+  @Test
+  void should_report_appeared_issues_across_files_and_ignore_known_hotspots() {
+    var otherFile = Path.of("other.py");
+    var fixedInFile = knownIssue("rule:A", FIXED_AT, true);
+    var activeInOtherFile = knownIssue("rule:B", null, true);
+    var hotspot = knownIssue("rule:H", FIXED_AT, true);
+    var session = new MatchingSession(
+      new KnownFindings(Map.of(FILE, List.of(fixedInFile), otherFile, List.of(activeInOtherFile)), Map.of(FILE, List.of(hotspot))),
+      (path, lines) -> INTRODUCTION_DATE, ACTIVE_RULE_KEYS);
+    var newInOtherFile = trackedIssue(UUID.randomUUID(), null, "rule:A", false);
+    var issuesByFile = Map.of(
+      FILE, List.of(trackedIssue(fixedInFile.getId(), null, "rule:A", false)),
+      otherFile, List.of(trackedIssue(activeInOtherFile.getId(), null, "rule:B", false), newInOtherFile));
+
+    assertThat(session.appearedOpenIssues(issuesByFile)).containsExactlyInAnyOrder(
+      new AppearedIssue(fixedInFile.getId(), null, "rule:A", true),
+      new AppearedIssue(newInOtherFile.getId(), null, "rule:A", false));
+  }
+
+  @Test
+  void should_not_report_retracted_new_issue_as_appeared() {
+    var session = sessionWithIssues();
+    var rawIssue = rawIssue("rule:A");
+    session.matchWithKnownFinding(FILE, rawIssue);
+
+    session.removeMatching(rawIssue);
+
+    assertThat(session.getIssuesPerFile()).isEqualTo(Map.of(FILE, List.of()));
+    assertThat(session.appearedOpenIssues(session.getIssuesPerFile())).isEmpty();
+    assertThat(session.countNewIssues()).isZero();
+  }
+
+  @Test
+  void should_not_report_retracted_fixed_issue_match_as_appeared() {
+    var fixed = knownIssue("rule:A", FIXED_AT, true);
+    var session = sessionWithIssues(fixed);
+    var rawIssue = rawIssue("rule:A");
+    session.matchWithKnownFinding(FILE, rawIssue);
+
+    session.removeMatching(rawIssue);
+
+    assertThat(session.getIssuesPerFile()).isEqualTo(Map.of(FILE, List.of()));
+    assertThat(session.appearedOpenIssues(session.getIssuesPerFile())).isEmpty();
+  }
+
   private static MatchingSession sessionWithIssues(KnownFinding... knownIssues) {
     return sessionWithIssues(ACTIVE_RULE_KEYS, knownIssues);
   }
@@ -200,8 +299,17 @@ class MatchingSessionTests {
     return new MatchingSession(new KnownFindings(Map.of(FILE, List.of(knownIssues)), Map.of()), (path, lines) -> INTRODUCTION_DATE, activeRuleKeys);
   }
 
-  private static KnownFinding knownIssue(String ruleKey, Instant fixedAt) {
-    return KnownFinding.fromStorage(UUID.randomUUID(), null, null, null, ruleKey, "message", INTRODUCTION_DATE, fixedAt, null, false);
+  private static KnownFinding knownIssue(String ruleKey, @Nullable Instant fixedAt) {
+    return knownIssue(ruleKey, fixedAt, false);
+  }
+
+  private static KnownFinding knownIssue(String ruleKey, @Nullable Instant fixedAt, boolean raisedEventSent) {
+    return KnownFinding.fromStorage(UUID.randomUUID(), null, null, null, ruleKey, "message", INTRODUCTION_DATE, fixedAt, null, raisedEventSent);
+  }
+
+  private static TrackedIssue trackedIssue(UUID id, @Nullable String serverKey, String ruleKey, boolean resolved) {
+    return new TrackedIssue(id, "message", INTRODUCTION_DATE, resolved, IssueSeverity.MAJOR, RuleType.CODE_SMELL, ruleKey,
+      null, null, serverKey, Map.of(), List.of(), List.of(), null, null, null, null, CleanCodeAttribute.CONVENTIONAL, null);
   }
 
   private static RawIssue rawIssue(String ruleKey) {

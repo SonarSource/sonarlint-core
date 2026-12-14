@@ -30,9 +30,12 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.stream.Collectors;
+import javax.annotation.CheckForNull;
 import org.sonarsource.sonarlint.core.analysis.RawIssue;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
+import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.AppearedIssue;
 import org.sonarsource.sonarlint.core.tracking.IntroductionDateProvider;
 import org.sonarsource.sonarlint.core.tracking.IssueMapper;
 import org.sonarsource.sonarlint.core.tracking.KnownFindings;
@@ -43,6 +46,7 @@ public class MatchingSession {
   private final Map<Path, IssueMatcher<RawIssue, KnownFinding>> issueMatchersByFile = new HashMap<>();
   private final Map<Path, IssueMatcher<RawIssue, KnownFinding>> hotspotMatchersByFile = new HashMap<>();
   private final Map<Path, List<KnownFinding>> previousActiveIssuesByFile = new HashMap<>();
+  private final Map<UUID, KnownFinding> previousKnownIssuesById;
 
   private final IntroductionDateProvider introductionDateProvider;
   private final ConcurrentHashMap<Path, List<TrackedIssue>> issuesPerFile = new ConcurrentHashMap<>();
@@ -54,7 +58,14 @@ public class MatchingSession {
   public MatchingSession(KnownFindings previousFindings, IntroductionDateProvider introductionDateProvider, Set<String> activeRuleKeys) {
     previousFindings.getIssuesPerFile().forEach((path, issues) -> initFileIssues(path, issues, activeRuleKeys));
     previousFindings.getSecurityHotspotsPerFile().forEach(this::initFileHotspots);
+    this.previousKnownIssuesById = indexIssuesById(previousFindings.getIssuesPerFile());
     this.introductionDateProvider = introductionDateProvider;
+  }
+
+  private static Map<UUID, KnownFinding> indexIssuesById(Map<Path, List<KnownFinding>> issuesPerFile) {
+    return issuesPerFile.values().stream()
+      .flatMap(List::stream)
+      .collect(Collectors.toUnmodifiableMap(KnownFinding::getId, Function.identity()));
   }
 
   private void initFileIssues(Path path, List<KnownFinding> issues, Set<String> activeRuleKeys) {
@@ -190,6 +201,27 @@ public class MatchingSession {
 
   public long countNewIssues() {
     return newIssuesFound;
+  }
+
+  public List<AppearedIssue> appearedOpenIssues(Map<Path, List<TrackedIssue>> issuesByFile) {
+    return issuesByFile.values().stream()
+      .flatMap(List::stream)
+      .map(this::toAppearedOpenIssue)
+      .filter(Objects::nonNull)
+      .toList();
+  }
+
+  @CheckForNull
+  private AppearedIssue toAppearedOpenIssue(TrackedIssue issue) {
+    if (issue.isResolved()) {
+      return null;
+    }
+    var previous = previousKnownIssuesById.get(issue.getId());
+    if (previous != null && !isFixed(previous)) {
+      return null;
+    }
+    var raisedEventSent = previous != null && previous.isRaisedEventSent();
+    return new AppearedIssue(issue.getId(), issue.getServerKey(), issue.getRuleKey(), raisedEventSent);
   }
 
   public Map<Path, List<KnownFinding>> getUnmatchedActiveIssuesByFile(Set<Path> failedFilePaths) {

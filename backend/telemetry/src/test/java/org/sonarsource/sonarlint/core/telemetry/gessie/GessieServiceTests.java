@@ -124,7 +124,7 @@ class GessieServiceTests {
 
   @Test
   void should_skip_empty_issue_change_batches() {
-    service.issueStatusChanged(List.of());
+    assertThat(service.issueStatusChanged(List.of())).isFalse();
 
     verifyNoInteractions(client);
   }
@@ -134,11 +134,11 @@ class GessieServiceTests {
     List<IssueStatusChange> changes = mock();
     when(changes.isEmpty()).thenReturn(false);
 
-    newService(false).issueStatusChanged(changes);
+    assertThat(newService(false).issueStatusChanged(changes)).isFalse();
     verifyNoInteractions(setting, client);
 
     when(setting.isTelemetryEnabledByUser()).thenReturn(false);
-    service.issueStatusChanged(changes);
+    assertThat(service.issueStatusChanged(changes)).isFalse();
 
     verify(changes, times(2)).isEmpty();
     verifyNoMoreInteractions(changes);
@@ -154,7 +154,7 @@ class GessieServiceTests {
     var falsePositive = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.FALSE_POSITIVE);
     when(client.postEvents(anyList(), any())).thenReturn(CompletableFuture.completedFuture(mock(HttpClient.Response.class)));
 
-    service.issueStatusChanged(List.of(raised, fixed, reintroduced, accepted, falsePositive));
+    assertThat(service.issueStatusChanged(List.of(raised, fixed, reintroduced, accepted, falsePositive))).isTrue();
     service.shutdown();
 
     var captor = ArgumentCaptor.<List<GessieEvent>>captor();
@@ -177,7 +177,7 @@ class GessieServiceTests {
 
   @Test
   void should_isolate_issue_change_snapshot_failure() {
-    assertThatCode(() -> service.issueStatusChanged(Collections.singletonList(null))).doesNotThrowAnyException();
+    assertThat(service.issueStatusChanged(Collections.singletonList(null))).isFalse();
 
     verifyNoInteractions(client);
   }

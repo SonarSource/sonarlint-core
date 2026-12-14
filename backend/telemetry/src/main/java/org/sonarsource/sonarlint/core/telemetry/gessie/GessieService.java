@@ -110,11 +110,11 @@ public class GessieService {
     payloads.forEach(payload -> emit("Analytics.Editor.IdeBindingSourceObserved", payload));
   }
 
-  public void issueStatusChanged(List<IssueStatusChange> changes) {
+  public boolean issueStatusChanged(List<IssueStatusChange> changes) {
     if (changes.isEmpty() || issueEventExecutor.isShutdown()) {
-      return;
+      return false;
     }
-    sendIfEnabled(() -> {
+    return sendIfEnabled(() -> {
       var timestamp = currentTimestamp();
       var snapshot = List.copyOf(changes);
       var output = LOG.getTargetForCopy();
@@ -233,14 +233,16 @@ public class GessieService {
     return new GessieEvent(new GessieMetadata(UUID.randomUUID(), source, eventType, timestamp, "1"), payload);
   }
 
-  private void sendIfEnabled(Runnable send) {
+  private boolean sendIfEnabled(Runnable send) {
     try {
       if (isEnabled()) {
         send.run();
+        return true;
       }
     } catch (RuntimeException e) {
       // Do not log input or exception details, which may contain sensitive client data.
       LOG.debugSafely("Failed to submit Gessie telemetry event");
     }
+    return false;
   }
 }

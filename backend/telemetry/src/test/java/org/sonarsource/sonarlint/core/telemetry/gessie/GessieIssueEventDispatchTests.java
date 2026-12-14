@@ -48,7 +48,6 @@ import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieEvent;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -108,14 +107,14 @@ class GessieIssueEventDispatchTests {
 
   @Test
   void should_build_and_post_singletons_in_order_using_the_caller_snapshot_and_timestamp() throws Exception {
-    service.issueStatusChanged(List.of(change()));
+    assertThat(service.issueStatusChanged(List.of(change()))).isTrue();
     var worker = firstPost.get(5, SECONDS).thread();
     assertThat(worker).isNotSameAs(Thread.currentThread());
 
     var nextChange = change();
     var changes = new ArrayList<>(List.of(nextChange));
     var before = System.currentTimeMillis();
-    service.issueStatusChanged(changes);
+    assertThat(service.issueStatusChanged(changes)).isTrue();
     var after = System.currentTimeMillis();
     changes.clear();
 
@@ -162,12 +161,12 @@ class GessieIssueEventDispatchTests {
 
   @Test
   void should_cancel_an_in_flight_request_and_isolate_submissions_after_shutdown() throws Exception {
-    service.issueStatusChanged(List.of(change()));
+    assertThat(service.issueStatusChanged(List.of(change()))).isTrue();
     firstPost.get(5, SECONDS);
 
     service.shutdown();
     assertThat(firstResponse).isCancelled();
-    assertThatCode(() -> service.issueStatusChanged(List.of(change()))).doesNotThrowAnyException();
+    assertThat(service.issueStatusChanged(List.of(change()))).isFalse();
     assertThat(logTester.logs()).doesNotContain("Failed to submit Gessie telemetry event", "Failed to upload issue telemetry to Gessie");
     assertThat(secondPost).isNotDone();
   }
@@ -206,11 +205,12 @@ class GessieIssueEventDispatchTests {
   @Test
   void should_isolate_submission_failure_when_log_output_is_unavailable() {
     SonarLintLogger.get().setTarget(null);
-    assertThatCode(() -> service.issueStatusChanged(Collections.singletonList(null))).doesNotThrowAnyException();
+    assertThat(service.issueStatusChanged(Collections.singletonList(null))).isFalse();
     var closedOutput = mock(LogOutput.class);
     doThrow(new IllegalStateException("log destination closed")).when(closedOutput).log(any(), any(), any());
-    assertThatCode(() -> SonarLintLogger.get().runWithTarget(closedOutput, () -> service.issueStatusChanged(Collections.singletonList(null))))
-      .doesNotThrowAnyException();
+    var submitted = new AtomicBoolean(true);
+    SonarLintLogger.get().runWithTarget(closedOutput, () -> submitted.set(service.issueStatusChanged(Collections.singletonList(null))));
+    assertThat(submitted).isFalse();
     assertThat(firstPost).isNotDone();
   }
 
