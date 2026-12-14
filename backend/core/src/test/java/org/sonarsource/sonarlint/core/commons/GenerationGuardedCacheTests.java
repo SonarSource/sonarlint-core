@@ -20,10 +20,14 @@
 package org.sonarsource.sonarlint.core.commons;
 
 import java.util.ArrayList;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -117,6 +121,60 @@ class GenerationGuardedCacheTests {
     assertThat(evicted).containsExactly("value");
     assertThat(underTest.get("key")).isNull();
     assertThat(underTest.loadStateCount()).isZero();
+  }
+
+  @Test
+  void it_should_discard_a_load_whose_slot_was_forgotten_before_it_started() {
+    var cache = forgettingOnceAfterTheSlotLookup();
+    var discarded = new ArrayList<String>();
+    var loads = new AtomicInteger();
+
+    var lookup = cache.getOrLoad("key", () -> "value" + loads.incrementAndGet(), discarded::add);
+
+    assertThat(discarded).containsExactly("value1");
+    assertThat(lookup.value()).isEqualTo("value2");
+    assertThat(cache.get("key")).isEqualTo("value2");
+  }
+
+  @Test
+  void it_should_keep_one_value_when_a_load_on_a_forgotten_slot_races_a_load_on_the_new_slot() {
+    var cache = forgettingOnceAfterTheSlotLookup();
+    var discarded = new ConcurrentLinkedQueue<String>();
+    var loads = new AtomicInteger();
+    var secondLookup = new AtomicReference<GenerationGuardedCache.Lookup<String>>();
+    var loader = new AtomicReference<Supplier<String>>();
+    loader.set(() -> {
+      var load = loads.incrementAndGet();
+      if (load == 1) {
+        // While the first load runs on the forgotten slot, a second one takes the new slot and stores its value.
+        var second = new FutureTask<>(() -> cache.getOrLoad("key", loader.get(), discarded::add));
+        new Thread(second).start();
+        try {
+          secondLookup.set(second.get(5, TimeUnit.SECONDS));
+        } catch (Exception e) {
+          throw new IllegalStateException(e);
+        }
+      }
+      return "value" + load;
+    });
+
+    var firstLookup = cache.getOrLoad("key", loader.get(), discarded::add);
+
+    assertThat(secondLookup.get().value()).isEqualTo("value2");
+    assertThat(firstLookup.value()).isEqualTo("value2");
+    assertThat(cache.get("key")).isEqualTo("value2");
+    assertThat(discarded).containsExactly("value1");
+  }
+
+  private static GenerationGuardedCache<String, String> forgettingOnceAfterTheSlotLookup() {
+    var forgetOnce = new AtomicBoolean(true);
+    var cache = new AtomicReference<GenerationGuardedCache<String, String>>();
+    cache.set(new GenerationGuardedCache<>(key -> {
+      if (forgetOnce.getAndSet(false)) {
+        cache.get().forget(key);
+      }
+    }));
+    return cache.get();
   }
 
   private FutureTask<String> startLoad(String key, CountDownLatch loading, CountDownLatch release) {
