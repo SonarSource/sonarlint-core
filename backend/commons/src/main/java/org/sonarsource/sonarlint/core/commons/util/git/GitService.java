@@ -46,6 +46,7 @@ import org.eclipse.jgit.api.errors.NoHeadException;
 import org.eclipse.jgit.diff.RawTextComparator;
 import org.eclipse.jgit.ignore.IgnoreNode;
 import org.eclipse.jgit.lib.Constants;
+import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.ObjectLoader;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.lib.RepositoryBuilder;
@@ -104,6 +105,28 @@ public class GitService {
       return builder.getWorkTree() == null ? null : builder.getWorkTree().toPath().toRealPath();
     } catch (IOException | IllegalArgumentException e) {
       LOG.debug("Unable to resolve the work tree of {}: {}", dir, e.getMessage());
+      return null;
+    }
+  }
+
+  @CheckForNull
+  public static String getCommittedBlobId(Path file) {
+    var absoluteFile = file.toAbsolutePath().normalize();
+    var parent = absoluteFile.getParent();
+    if (parent == null) {
+      return null;
+    }
+    try (var repository = buildGitRepository(parent)) {
+      if (repository.isBare()) {
+        return null;
+      }
+      var relativePath = getRelativePath(repository, absoluteFile);
+      var blobId = findCommittedBlobId(repository, FilenameUtils.separatorsToUnix(relativePath.toString()));
+      return blobId == null ? null : blobId.name();
+    } catch (GitRepoNotFoundException e) {
+      return null;
+    } catch (IOException | RuntimeException e) {
+      LOG.debug("Unable to read the committed blob for {}", file, e);
       return null;
     }
   }
@@ -332,25 +355,21 @@ public class GitService {
   }
 
   private static Optional<ObjectLoader> readFileContentFromGitRepo(Repository repository, String fileName) throws IOException {
+    var blobId = findCommittedBlobId(repository, fileName);
+    return blobId == null ? Optional.empty() : Optional.of(repository.open(blobId));
+  }
+
+  @CheckForNull
+  private static ObjectId findCommittedBlobId(Repository repository, String fileName) throws IOException {
     var headId = repository.resolve(Constants.HEAD);
     if (headId == null) {
-      // No commits in the repository
-      return Optional.empty();
+      return null;
     }
 
     try (var revWalk = new RevWalk(repository)) {
       var commit = revWalk.parseCommit(headId);
-
-      try (var treeWalk = new TreeWalk(repository)) {
-        treeWalk.addTree(commit.getTree());
-        treeWalk.setRecursive(true);
-        treeWalk.setFilter(org.eclipse.jgit.treewalk.filter.PathFilter.create(fileName));
-
-        if (!treeWalk.next()) {
-          return Optional.empty();
-        }
-
-        return Optional.of(repository.open(treeWalk.getObjectId(0)));
+      try (var treeWalk = TreeWalk.forPath(repository, fileName, commit.getTree())) {
+        return treeWalk == null || treeWalk.getFileMode(0).getObjectType() != Constants.OBJ_BLOB ? null : treeWalk.getObjectId(0);
       }
     }
   }
