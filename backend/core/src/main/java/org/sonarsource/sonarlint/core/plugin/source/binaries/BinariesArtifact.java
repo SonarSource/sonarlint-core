@@ -57,8 +57,7 @@ public enum BinariesArtifact {
   VBNET_OSS(SonarPlugin.VBNET_OSS),
   // Published as an exploded ZIP: the plugin JAR next to the OmniSharp distributions it fetches as resources. Only downloaded for clients using OmniSharp.
   OMNISHARP(SonarPlugin.SONARLINT_OMNISHARP, "omnisharp.plugin.version",
-    "/Distribution/sonarlint-omnisharp-plugin-zip/sonarlint-omnisharp-plugin-zip-%s/plugin/sonarlint-omnisharp-plugin-zip-%s.jar",
-    "ondemand/sonarlint-omnisharp-plugin.jar.asc");
+    "/Distribution/sonarlint-omnisharp-plugin-zip/sonarlint-omnisharp-plugin-zip-%s/plugin/sonarlint-omnisharp-plugin-zip-%s.jar");
 
   /**
    * System property to override the base URL of every artifact, e.g. for testing with a mock server. An empty value

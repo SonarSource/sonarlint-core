@@ -83,7 +83,7 @@ only loaded once that C# plugin is available, so an analyzer bump does not requi
   caller caches the configuration. A `PluginStatusUpdateEvent` is published when the download finishes
   (with `ACTIVE` or `FAILED`).
 - Integrity is verified after every download, and again when a cached JAR is reused. A plugin published as a JAR is checked
-  against the PGP signature bundled in SonarLint Core. A plugin published as an exploded ZIP (JavaScript) is checked against the
+  against the PGP signature bundled in SonarLint Core. A plugin published as an exploded ZIP (JavaScript, OmniSharp) is checked against the
   SHA-256 and size listed in its `ondemand/<pluginKey>.resources.json`, see below.
 - Concurrent duplicate downloads for the same artifact are deduplicated (`UniqueTaskExecutor`).
 

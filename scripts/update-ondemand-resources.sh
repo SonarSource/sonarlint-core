@@ -5,6 +5,9 @@
 #
 #   scripts/update-ondemand-resources.sh <pluginKey> <version> [<artifactId>]
 #   scripts/update-ondemand-resources.sh javascript 14.7.0.46738
+#   scripts/update-ondemand-resources.sh omnisharp 1.52.0.102286 sonarlint-omnisharp-plugin-zip
+#
+# <artifactId> defaults to sonar-<pluginKey>-plugin-zip.
 #
 # <artifactId> defaults to sonar-<pluginKey>-plugin-zip.
 #

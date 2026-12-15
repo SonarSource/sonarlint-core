@@ -234,17 +234,6 @@
             </configuration>
           </execution>
           <execution>
-            <id>download-omnisharp-signature</id>
-            <phase>generate-resources</phase>
-            <goals>
-              <goal>wget</goal>
-            </goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/Distribution/sonarlint-omnisharp-plugin-zip/sonarlint-omnisharp-plugin-zip-${omnisharp.plugin.version}/plugin/sonarlint-omnisharp-plugin-zip-${omnisharp.plugin.version}.jar.asc</url>
-              <outputFileName>sonarlint-omnisharp-plugin.jar.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
             <id>download-php-signature</id>
             <phase>generate-resources</phase>
             <goals><goal>wget</goal></goals>

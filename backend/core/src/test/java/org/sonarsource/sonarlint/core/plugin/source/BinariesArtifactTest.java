@@ -104,7 +104,6 @@ class BinariesArtifactTest {
   void should_return_correct_signature_resource_paths() {
     assertThat(BinariesArtifact.CFAMILY_PLUGIN.signatureResourcePath()).isEqualTo("ondemand/sonar-cpp-plugin.jar.asc");
     assertThat(BinariesArtifact.CSHARP_OSS.signatureResourcePath()).isEqualTo("ondemand/sonar-cs-plugin.jar.asc");
-    assertThat(BinariesArtifact.OMNISHARP.signatureResourcePath()).isEqualTo("ondemand/sonarlint-omnisharp-plugin.jar.asc");
   }
 
   @Test

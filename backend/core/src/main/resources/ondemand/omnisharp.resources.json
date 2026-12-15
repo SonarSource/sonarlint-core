@@ -1,0 +1,25 @@
+{
+  "version": "1.52.0.102286",
+  "jar": {
+    "path": "plugin/sonarlint-omnisharp-plugin-zip-1.52.0.102286.jar",
+    "hash": "41593ea6644646232a101893c3dbb09591e731653cab0211ce1e465b6f9414ab",
+    "size": 338504
+  },
+  "resources": [
+    {
+      "path": "omnisharp-mono.zip",
+      "hash": "5db0837894b8d2e6a6ede9abff717ec2def723c8f673d381c9afd49fc69788ee",
+      "size": 18428145
+    },
+    {
+      "path": "omnisharp-net472.zip",
+      "hash": "46eb4939d88e51df82271d90aba6a48c5b9b02f91f007ce8c64655d5d14892ab",
+      "size": 27061732
+    },
+    {
+      "path": "omnisharp-net6.0.zip",
+      "hash": "c3a68af931497b320e00bffd5682e3bd30efe3755f9c6d4ba1b96bf7e8ae2867",
+      "size": 19185525
+    }
+  ]
+}
