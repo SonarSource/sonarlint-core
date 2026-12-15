@@ -46,6 +46,8 @@ import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 import org.sonarsource.sonarlint.core.event.PluginStatusUpdateEvent;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.plugin.PluginStatus;
+import org.sonarsource.sonarlint.core.plugin.resources.ResourceIntegrity;
+import org.sonarsource.sonarlint.core.plugin.resources.ResourcesManifest;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactOrigin;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactSource;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactState;
@@ -186,7 +188,18 @@ public class BinariesArtifactSource implements ArtifactSource {
         return false;
       }
     }
-    return signatureVerifier.verify(pluginPath, artifact);
+    return isAuthentic(pluginPath, artifact);
+  }
+
+  /**
+   * A ZIP plugin has the hash of its JAR bundled in its resources manifest, any other plugin is checked against its bundled signature.
+   */
+  private boolean isAuthentic(Path file, BinariesArtifact artifact) {
+    var manifest = ResourcesManifest.load(artifact.artifactKey());
+    if (manifest.isPresent()) {
+      return ResourceIntegrity.matches(file, manifest.get().jar());
+    }
+    return signatureVerifier.verify(file, artifact);
   }
 
   private static ResolvedArtifact toActiveArtifact(BinariesArtifact artifact, Path artifactPath) {
@@ -263,8 +276,9 @@ public class BinariesArtifactSource implements ArtifactSource {
     var tempFile = targetPath.getParent().resolve(targetPath.getFileName() + ".tmp");
     try {
       downloadArtifact(artifact, tempFile);
-      if (!signatureVerifier.verify(tempFile, artifact)) {
-        throw new IOException("Signature verification failed for " + artifact.artifactKey());
+      if (!isAuthentic(tempFile, artifact)) {
+        var check = ResourcesManifest.load(artifact.artifactKey()).isPresent() ? "Hash" : "Signature";
+        throw new IOException(check + " verification failed for " + artifact.artifactKey());
       }
       if (artifact.isArchive()) {
         var tempExtractDir = targetPath.getParent().resolve(targetPath.getFileName() + ".extracting");

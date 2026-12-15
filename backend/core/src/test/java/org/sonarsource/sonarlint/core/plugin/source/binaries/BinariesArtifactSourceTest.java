@@ -59,6 +59,7 @@ import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 import uk.org.webcompere.systemstubs.properties.SystemProperties;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -181,6 +182,44 @@ class BinariesArtifactSourceTest {
       failedStatus(SonarLanguage.CPP),
       failedStatus(SonarLanguage.OBJC));
     await().atMost(5, TimeUnit.SECONDS).until(downloadFuture::isCompletedExceptionally);
+  }
+
+  @Test
+  void load_should_fire_failed_event_when_the_jar_of_a_zip_plugin_does_not_match_its_bundled_hash() throws Exception {
+    mockSuccessfulHttpClient();
+    var source = buildSource();
+
+    var result = source.load(Set.of("javascript"));
+    var downloadFuture = result.pendingDownloads().getFirst().starter().get();
+
+    await().atMost(5, TimeUnit.SECONDS).until(() -> capturedStatuses.size() == BinariesArtifact.JS.getLanguages().size());
+    assertThat(capturedStatuses).containsExactlyInAnyOrderElementsOf(BinariesArtifact.JS.getLanguages().stream().map(BinariesArtifactSourceTest::failedStatus).toList());
+    await().atMost(5, TimeUnit.SECONDS).until(downloadFuture::isCompletedExceptionally);
+    assertThatThrownBy(downloadFuture::get).hasRootCauseMessage("Hash verification failed for javascript");
+    // the hash replaces the signature for a ZIP plugin
+    verifyNoInteractions(signatureVerifier);
+    assertThat(cachedJar(BinariesArtifact.JS)).doesNotExist();
+  }
+
+  @Test
+  void load_should_download_again_a_cached_jar_of_a_zip_plugin_that_does_not_match_its_bundled_hash() throws Exception {
+    mockSuccessfulHttpClient();
+    var cached = cachedJar(BinariesArtifact.JS);
+    Files.createDirectories(cached.getParent());
+    Files.writeString(cached, "tampered");
+    var source = buildSource();
+
+    var result = source.load(Set.of("javascript"));
+
+    assertThat(result.resolvedArtifactsByKey().get("javascript").state()).isEqualTo(ArtifactState.DOWNLOADING);
+    assertThat(result.pendingDownloads()).hasSize(1);
+    assertThat(cached).doesNotExist();
+    verifyNoInteractions(signatureVerifier);
+  }
+
+  private Path cachedJar(BinariesArtifact artifact) {
+    return BinariesArtifactSource.versionDirectory(tempDir, artifact.artifactKey(), artifact.version())
+      .resolve(String.format("sonar-%s-plugin-%s.jar", artifact.artifactKey(), artifact.version()));
   }
 
   /**

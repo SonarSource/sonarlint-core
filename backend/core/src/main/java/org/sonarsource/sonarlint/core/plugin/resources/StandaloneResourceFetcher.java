@@ -40,11 +40,12 @@ import org.sonarsource.sonarlint.core.http.HttpClient;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifactSource;
+import org.sonarsource.sonarlint.core.serverapi.plugins.StaticResource;
 import org.sonarsource.sonarlint.core.serverconnection.storage.StaticResourceStorage;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * Returns a standalone static resource from
+ * Returns a standalone static resource, checked against the SHA-256 and size bundled in {@link ResourcesManifest}, from
  * {@code {storageRoot}/ondemand-plugins/{key}/{version}/resources/{resourcePath}}, downloading it on first use from the
  * {@code resources/} directory of the exploded ZIP that contains the catalog JAR under {@code plugin/}.
  * Resources sit in the plugin's version directory, so they follow its cleanup: a newer plugin download deletes the
@@ -75,13 +76,15 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   @Override
   public Path fetch(String pluginKey, String resourcePath) {
     var entry = requireEntry(pluginKey, resourcePath);
+    var expected = requireListedResource(entry, pluginKey, resourcePath);
     var target = resourceFile(pluginKey, entry.version(), resourcePath);
-    if (Files.isRegularFile(target)) {
+    if (ResourceIntegrity.matches(target, expected)) {
       return target;
     }
     Path temporary = null;
     try {
       temporary = downloader.download(resourceUrl(entry.downloadUrl(), resourcePath), target);
+      verifyDownload(temporary, expected, pluginKey);
       moveAtomically(temporary, target);
       temporary = null;
       return target;
@@ -93,15 +96,16 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
   }
 
   /**
-   * Standalone downloads have no checksum, so a fresh download is extracted from its temporary file and only then moved
-   * into the cache. When extraction fails, an archive that cannot be read, such as a proxy error page, is deleted so the
-   * next call downloads it again. A readable archive is kept, because the failure came from writing the extraction, for
-   * example a full disk.
+   * A fresh download is verified against the bundled hash, extracted from its temporary file, and only then moved into the
+   * cache. An archive that was cached without matching that hash is downloaded again. When extraction fails, an archive that
+   * cannot be read is deleted so the next call downloads it again. A readable archive is kept, because the failure came from
+   * writing the extraction, for example a full disk.
    */
   @Override
   public Path fetchAndExtract(String pluginKey, String resourcePath) {
     var format = ResourceArchive.of(pluginKey, resourcePath);
     var entry = requireEntry(pluginKey, resourcePath);
+    var expected = requireListedResource(entry, pluginKey, resourcePath);
     var archive = resourceFile(pluginKey, entry.version(), resourcePath);
     var destination = archive.resolveSibling(archive.getFileName() + EXTRACTED_SUFFIX);
     ConnectedResourceFetcher.deleteStaleExtractingDirectories(destination);
@@ -113,8 +117,9 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     Path downloaded = null;
     try {
       Files.createDirectories(extracting);
-      if (!Files.isRegularFile(archive)) {
+      if (!ResourceIntegrity.matches(archive, expected)) {
         downloaded = downloader.download(resourceUrl(entry.downloadUrl(), resourcePath), archive);
+        verifyDownload(downloaded, expected, pluginKey);
       }
       extractKeepingReadableArchive(format, downloaded == null ? archive : downloaded, archive, extracting);
       if (downloaded != null) {
@@ -184,6 +189,22 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     }
   }
 
+  /**
+   * Only the files listed in the bundled manifest can be fetched, so this fails before any request for any other path.
+   */
+  private static StaticResource requireListedResource(CatalogEntry entry, String pluginKey, String resourcePath) {
+    var manifest = entry.manifest();
+    if (manifest == null) {
+      throw new IllegalStateException("Plugin '" + pluginKey + "' has no bundled hashes for its resources");
+    }
+    return manifest.resource(resourcePath)
+      .orElseThrow(() -> new IllegalStateException("Plugin '" + pluginKey + "' has no static resource '" + resourcePath + "'"));
+  }
+
+  private static void verifyDownload(Path download, StaticResource expected, String pluginKey) {
+    ResourceIntegrity.verify(download, expected, "Static resource '" + expected.path() + "' for plugin '" + pluginKey + "'");
+  }
+
   private CatalogEntry requireEntry(String pluginKey, String resourcePath) {
     validateResourcePath(resourcePath);
     var entry = catalog.find(pluginKey)
@@ -204,7 +225,7 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
       return Optional.empty();
     }
     return BinariesArtifact.findByKey(pluginKey)
-      .map(artifact -> new CatalogEntry(artifact.version(), artifact.downloadUrl()));
+      .map(artifact -> new CatalogEntry(artifact.version(), artifact.downloadUrl(), ResourcesManifest.load(artifact.artifactKey()).orElse(null)));
   }
 
   private Path resourceFile(String pluginKey, String version, String resourcePath) {
@@ -282,7 +303,10 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     Optional<CatalogEntry> find(String pluginKey);
   }
 
-  record CatalogEntry(String version, String downloadUrl) {
+  /**
+   * @param manifest the bundled hashes of the plugin files, null when none are bundled
+   */
+  record CatalogEntry(String version, String downloadUrl, @Nullable ResourcesManifest manifest) {
   }
 
   /**
