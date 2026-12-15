@@ -242,6 +242,8 @@
             <configuration>
               <url>https://binaries.sonarsource.com/Distribution/sonarlint-omnisharp-plugin-zip/sonarlint-omnisharp-plugin-zip-${omnisharp.plugin.version}/plugin/sonarlint-omnisharp-plugin-zip-${omnisharp.plugin.version}.jar.asc</url>
               <outputFileName>sonarlint-omnisharp-plugin.jar.asc</outputFileName>
+              <!-- The ZIP's JAR has no published signature: its download fails closed until SLCORE-2822 checks it against a bundled hash -->
+              <failOnError>false</failOnError>
             </configuration>
           </execution>
           <execution>
