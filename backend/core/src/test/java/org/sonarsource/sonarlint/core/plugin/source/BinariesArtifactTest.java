@@ -149,11 +149,22 @@ class BinariesArtifactTest {
     for (var artifact : BinariesArtifact.values()) {
       var signatureFileName = Path.of(artifact.signatureResourcePath()).getFileName().toString();
       assertThat(pom).as(artifact.name()).contains("<outputFileName>" + signatureFileName + "</outputFileName>");
-      var signatureUrl = Pattern.compile(Pattern.quote("<url>" + artifact.urlPattern()).replace("%s", "\\E\\$\\{([a-z.]+)\\}\\Q") + Pattern.quote(".asc</url>"));
+      var signatureUrl = Pattern.compile(Pattern.quote("<url>" + signatureUrlPattern(artifact)).replace("%s", "\\E\\$\\{([a-z.]+)\\}\\Q") + Pattern.quote(".asc</url>"));
       var matcher = signatureUrl.matcher(pom);
       assertThat(matcher.find()).as(artifact.name()).isTrue();
       assertThat(catalog).as(artifact.name()).contains("=${" + matcher.group(1) + "}");
     }
+  }
+
+  /**
+   * The signature is downloaded where it is published. For the JavaScript plugin, the exploded ZIP does not hold it: its JAR is
+   * byte for byte the regular one, which is signed under /Distribution/sonar-javascript-plugin/.
+   */
+  private static String signatureUrlPattern(BinariesArtifact artifact) {
+    if (artifact == BinariesArtifact.JS) {
+      return "https://binaries.sonarsource.com/Distribution/sonar-javascript-plugin/sonar-javascript-plugin-%s.jar";
+    }
+    return artifact.urlPattern();
   }
 
   @Test
