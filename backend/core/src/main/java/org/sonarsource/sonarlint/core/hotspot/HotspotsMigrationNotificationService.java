@@ -87,7 +87,7 @@ public class HotspotsMigrationNotificationService {
       }
       unavailableScopeIds.add(scopeId);
       configurationRepository.getEffectiveBinding(scopeId)
-        .filter(binding -> synchronizedBranchesWithHotspotsByBinding.containsKey(binding))
+        .filter(synchronizedBranchesWithHotspotsByBinding::containsKey)
         .ifPresent(binding -> notifyOnce(binding.connectionId(), scopeId));
     });
   }
