@@ -29,6 +29,7 @@ import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarArtifact;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
+import org.sonarsource.sonarlint.core.plugin.resources.ResourcesManifest;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 
 /**
@@ -147,6 +148,22 @@ public enum BinariesArtifact {
     return artifact.getKey();
   }
 
+  /**
+   * The bundled integrity manifest of a plugin published as an exploded ZIP, whose JAR is checked against it. Empty for a plugin
+   * checked against a bundled PGP signature: the way an artifact is verified is declared once, by its constructor, never inferred
+   * from the files that happen to be bundled.
+   */
+  public Optional<ResourcesManifest> manifest() {
+    if (signatureResourcePath != null) {
+      return Optional.empty();
+    }
+    return Optional.of(ResourcesManifest.load(artifactKey())
+      .orElseThrow(() -> new IllegalStateException("No bundled resources manifest for the ZIP plugin " + artifactKey())));
+  }
+
+  /**
+   * The bundled PGP signature of a plugin that is not a ZIP plugin.
+   */
   @CheckForNull
   public String signatureResourcePath() {
     return signatureResourcePath;

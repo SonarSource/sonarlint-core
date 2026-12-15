@@ -20,12 +20,15 @@
 package org.sonarsource.sonarlint.core.plugin.resources;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonParseException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import org.sonarsource.sonarlint.core.serverapi.plugins.StaticResource;
 
 /**
@@ -43,19 +46,30 @@ public record ResourcesManifest(String version, StaticResource jar, List<StaticR
   private static final String RESOURCE_PATH_PREFIX = "ondemand/";
   private static final String RESOURCE_PATH_SUFFIX = ".resources.json";
   private static final Gson GSON = new Gson();
+  private static final Map<String, Optional<ResourcesManifest>> CACHE = new ConcurrentHashMap<>();
 
   /**
-   * The manifest of a plugin, empty when the plugin is not published as a ZIP.
+   * The manifest of a plugin, empty when the plugin is not published as a ZIP. Bundled files never change, so they are parsed once.
    */
   public static Optional<ResourcesManifest> load(String pluginKey) {
+    return CACHE.computeIfAbsent(pluginKey, ResourcesManifest::read);
+  }
+
+  private static Optional<ResourcesManifest> read(String pluginKey) {
     var resourcePath = RESOURCE_PATH_PREFIX + pluginKey + RESOURCE_PATH_SUFFIX;
     try (var stream = ResourcesManifest.class.getClassLoader().getResourceAsStream(resourcePath)) {
       if (stream == null) {
         return Optional.empty();
       }
-      return Optional.of(GSON.fromJson(new InputStreamReader(stream, StandardCharsets.UTF_8), ResourcesManifest.class));
+      var manifest = GSON.fromJson(new InputStreamReader(stream, StandardCharsets.UTF_8), ResourcesManifest.class);
+      if (manifest == null || manifest.version == null || manifest.jar == null || manifest.resources == null) {
+        throw new IllegalStateException(resourcePath + " is empty or incomplete");
+      }
+      return Optional.of(manifest);
     } catch (IOException e) {
       throw new UncheckedIOException("Cannot read " + resourcePath, e);
+    } catch (JsonParseException e) {
+      throw new IllegalStateException(resourcePath + " is not valid", e);
     }
   }
 

@@ -187,6 +187,7 @@ class BinariesArtifactSourceTest {
   @Test
   void load_should_fire_failed_event_when_the_jar_of_a_zip_plugin_does_not_match_its_bundled_hash() throws Exception {
     mockSuccessfulHttpClient();
+    when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(false);
     var source = buildSource();
 
     var result = source.load(Set.of("javascript"));
@@ -195,9 +196,7 @@ class BinariesArtifactSourceTest {
     await().atMost(5, TimeUnit.SECONDS).until(() -> capturedStatuses.size() == BinariesArtifact.JS.getLanguages().size());
     assertThat(capturedStatuses).containsExactlyInAnyOrderElementsOf(BinariesArtifact.JS.getLanguages().stream().map(BinariesArtifactSourceTest::failedStatus).toList());
     await().atMost(5, TimeUnit.SECONDS).until(downloadFuture::isCompletedExceptionally);
-    assertThatThrownBy(downloadFuture::get).hasRootCauseMessage("Hash verification failed for javascript");
-    // the hash replaces the signature for a ZIP plugin
-    verifyNoInteractions(signatureVerifier);
+    assertThatThrownBy(downloadFuture::get).hasRootCauseMessage("Integrity verification failed for javascript");
     assertThat(cachedJar(BinariesArtifact.JS)).doesNotExist();
   }
 
@@ -207,6 +206,7 @@ class BinariesArtifactSourceTest {
     var cached = cachedJar(BinariesArtifact.JS);
     Files.createDirectories(cached.getParent());
     Files.writeString(cached, "tampered");
+    when(signatureVerifier.verify(any(Path.class), any(BinariesArtifact.class))).thenReturn(false);
     var source = buildSource();
 
     var result = source.load(Set.of("javascript"));
@@ -214,7 +214,21 @@ class BinariesArtifactSourceTest {
     assertThat(result.resolvedArtifactsByKey().get("javascript").state()).isEqualTo(ArtifactState.DOWNLOADING);
     assertThat(result.pendingDownloads()).hasSize(1);
     assertThat(cached).doesNotExist();
-    verifyNoInteractions(signatureVerifier);
+  }
+
+  @Test
+  void load_should_use_a_cached_jar_of_a_zip_plugin_that_matches_its_bundled_hash() throws Exception {
+    var cached = cachedJar(BinariesArtifact.JS);
+    Files.createDirectories(cached.getParent());
+    Files.writeString(cached, "genuine");
+    when(signatureVerifier.verify(cached, BinariesArtifact.JS)).thenReturn(true);
+    var source = buildSource();
+
+    var result = source.load(Set.of("javascript"));
+
+    assertThat(result.resolvedArtifactsByKey().get("javascript").state()).isEqualTo(ArtifactState.ACTIVE);
+    assertThat(result.pendingDownloads()).isEmpty();
+    assertThat(cached).exists();
   }
 
   private Path cachedJar(BinariesArtifact artifact) {

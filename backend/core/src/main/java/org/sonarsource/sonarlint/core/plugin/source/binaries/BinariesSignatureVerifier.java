@@ -24,6 +24,7 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -39,9 +40,10 @@ import org.bouncycastle.openpgp.PGPUtil;
 import org.bouncycastle.openpgp.operator.jcajce.JcaKeyFingerprintCalculator;
 import org.bouncycastle.openpgp.operator.jcajce.JcaPGPContentVerifierBuilderProvider;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
+import org.sonarsource.sonarlint.core.plugin.resources.ResourceIntegrity;
 
 /**
- * Verifies the PGP signature of downloaded artifacts using the SonarSource public keys.
+ * Verifies downloaded artifacts: the PGP signature with the SonarSource public keys, or the bundled hash for a ZIP plugin.
  */
 public class BinariesSignatureVerifier {
 
@@ -52,8 +54,22 @@ public class BinariesSignatureVerifier {
     "ondemand/sonarsource-public-legacy.key");
   private static final BouncyCastleProvider BOUNCY_CASTLE_PROVIDER = new BouncyCastleProvider();
 
+  /**
+   * The JAR of a ZIP plugin is checked against the SHA-256 and size bundled in its resources manifest, any other plugin against
+   * its bundled PGP signature.
+   */
   boolean verify(Path artifactFile, BinariesArtifact artifact) {
-    return verify(artifactFile, artifact.signatureResourcePath());
+    var manifest = artifact.manifest();
+    if (manifest.isEmpty()) {
+      return verify(artifactFile, artifact.signatureResourcePath());
+    }
+    try {
+      ResourceIntegrity.verify(artifactFile, manifest.get().jar(), "Plugin " + artifact.artifactKey());
+      return true;
+    } catch (IllegalStateException | UncheckedIOException e) {
+      LOG.error("Integrity check failed: {}", e.getMessage());
+      return false;
+    }
   }
 
   boolean verify(Path artifactFile, String signatureResourcePath) {

@@ -110,6 +110,21 @@ class BinariesArtifactTest {
   }
 
   @Test
+  void a_zip_plugin_is_checked_by_its_manifest_and_any_other_plugin_by_its_signature() {
+    assertThat(BinariesArtifact.JS.manifest()).isPresent();
+    assertThat(BinariesArtifact.CFAMILY_PLUGIN.manifest()).isEmpty();
+  }
+
+  @Test
+  void a_plugin_checked_by_a_signature_has_no_bundled_manifest() {
+    for (var artifact : BinariesArtifact.values()) {
+      if (artifact.signatureResourcePath() != null) {
+        assertThat(ResourcesManifest.load(artifact.artifactKey())).as(artifact.name()).isEmpty();
+      }
+    }
+  }
+
+  @Test
   void should_return_omnisharp_version_from_properties() {
     assertThat(BinariesArtifact.OMNISHARP_MONO.version()).isEqualTo("1.39.15.2-sonar");
     assertThat(BinariesArtifact.OMNISHARP_NET472.version()).isEqualTo("1.39.15.2-sonar");

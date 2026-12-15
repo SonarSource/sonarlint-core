@@ -46,8 +46,6 @@ import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 import org.sonarsource.sonarlint.core.event.PluginStatusUpdateEvent;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.plugin.PluginStatus;
-import org.sonarsource.sonarlint.core.plugin.resources.ResourceIntegrity;
-import org.sonarsource.sonarlint.core.plugin.resources.ResourcesManifest;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactOrigin;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactSource;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactState;
@@ -172,7 +170,7 @@ public class BinariesArtifactSource implements ArtifactSource {
    * Returns {@code true} when the cached artifact at {@code pluginPath} is considered valid and
    * does not need to be re-downloaded.
    *
-   * <p>For <b>JAR artifacts</b> the PGP signature is re-verified against the file on disk.
+   * <p>For <b>JAR artifacts</b> the PGP signature (or, for a ZIP plugin, the bundled hash) is re-verified against the file on disk.
    *
    * <p>For <b>archive artifacts</b> (OmniSharp tar.gz distributions), {@code pluginPath} is the
    * extracted directory. The PGP signature was already verified against the original archive at
@@ -188,18 +186,7 @@ public class BinariesArtifactSource implements ArtifactSource {
         return false;
       }
     }
-    return isAuthentic(pluginPath, artifact);
-  }
-
-  /**
-   * A ZIP plugin has the hash of its JAR bundled in its resources manifest, any other plugin is checked against its bundled signature.
-   */
-  private boolean isAuthentic(Path file, BinariesArtifact artifact) {
-    var manifest = ResourcesManifest.load(artifact.artifactKey());
-    if (manifest.isPresent()) {
-      return ResourceIntegrity.matches(file, manifest.get().jar());
-    }
-    return signatureVerifier.verify(file, artifact);
+    return signatureVerifier.verify(pluginPath, artifact);
   }
 
   private static ResolvedArtifact toActiveArtifact(BinariesArtifact artifact, Path artifactPath) {
@@ -276,9 +263,8 @@ public class BinariesArtifactSource implements ArtifactSource {
     var tempFile = targetPath.getParent().resolve(targetPath.getFileName() + ".tmp");
     try {
       downloadArtifact(artifact, tempFile);
-      if (!isAuthentic(tempFile, artifact)) {
-        var check = ResourcesManifest.load(artifact.artifactKey()).isPresent() ? "Hash" : "Signature";
-        throw new IOException(check + " verification failed for " + artifact.artifactKey());
+      if (!signatureVerifier.verify(tempFile, artifact)) {
+        throw new IOException("Integrity verification failed for " + artifact.artifactKey());
       }
       if (artifact.isArchive()) {
         var tempExtractDir = targetPath.getParent().resolve(targetPath.getFileName() + ".extracting");
