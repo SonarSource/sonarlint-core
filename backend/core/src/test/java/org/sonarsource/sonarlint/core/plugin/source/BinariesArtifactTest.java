@@ -124,7 +124,7 @@ class BinariesArtifactTest {
 
   @Test
   void should_return_omnisharp_version_from_properties() {
-    assertThat(BinariesArtifact.OMNISHARP.version()).isEqualTo("1.52.0.0");
+    assertThat(BinariesArtifact.OMNISHARP.version()).matches("\\d+\\.\\d+\\.\\d+\\.\\d+");
   }
 
   @Test

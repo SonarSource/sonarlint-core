@@ -44,6 +44,7 @@ import org.sonarsource.sonarlint.core.plugin.PluginsConfiguration;
 import org.sonarsource.sonarlint.core.plugin.PluginsReloadedEvent;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.plugin.resources.ConnectedResourceFetcher;
+import org.sonarsource.sonarlint.core.plugin.resources.ConnectedWithFallbackResourceFetcher;
 import org.sonarsource.sonarlint.core.plugin.resources.StandaloneResourceFetcher;
 import org.sonarsource.sonarlint.core.storage.StorageService;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
@@ -145,7 +146,9 @@ public class AnalysisSchedulerCache {
 
   private ResourceFetcher connectedResourceFetcher(String connectionId) {
     var connection = storageService.connection(connectionId);
-    return new ConnectedResourceFetcher(connectionId, connection.plugins().getStoredPluginsByKey(), connection.staticResources(), sonarQubeClientManager);
+    var storedPlugins = connection.plugins().getStoredPluginsByKey();
+    var server = new ConnectedResourceFetcher(connectionId, storedPlugins, connection.staticResources(), sonarQubeClientManager);
+    return new ConnectedWithFallbackResourceFetcher(storedPlugins.keySet(), server, standaloneResourceFetcher);
   }
 
   private SchedulerResetConfiguration toSchedulerResetConfiguration(PluginsConfiguration pluginsConfiguration, @Nullable String connectionId) {
