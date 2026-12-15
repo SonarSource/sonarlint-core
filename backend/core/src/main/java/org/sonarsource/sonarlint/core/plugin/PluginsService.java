@@ -423,16 +423,16 @@ public class PluginsService {
       skippedPluginsRepository.setSkippedPlugins(connectionId, skippedPlugins);
     }
 
-    return new PluginsConfiguration(artifactsResult, pluginsLoadResult.getLoadedPlugins(), buildExtraProperties(connectionId), downloads);
+    return new PluginsConfiguration(artifactsResult, pluginsLoadResult.getLoadedPlugins(), buildExtraProperties(connectionId, artifactsResult), downloads);
   }
 
   private void publishPluginsSynchronized(@Nullable String connectionId) {
     eventPublisher.publishEvent(new PluginsSynchronizedEvent(connectionId));
   }
 
-  private Map<String, String> buildExtraProperties(@Nullable String connectionId) {
+  private Map<String, String> buildExtraProperties(@Nullable String connectionId, ArtifactsLoadingResult result) {
     var properties = new HashMap<String, String>();
-    var dotnetSupport = getDotnetSupport(connectionId);
+    var dotnetSupport = getDotnetSupport(connectionId, result);
     if (dotnetSupport.getActualCsharpAnalyzerPath() != null) {
       properties.put("sonar.cs.internal.analyzerPath", dotnetSupport.getActualCsharpAnalyzerPath().toString());
     }
@@ -479,18 +479,30 @@ public class PluginsService {
     return shouldUseEnterpriseDotNetAnalyzer(connectionId, VBNET_ENTERPRISE_PLUGIN_ID);
   }
 
-  /**
-   * The C# OSS analyzer is embedded in the OmniSharp plugin ZIP, so only the enterprise analyzer of the server is
-   * passed, when the connection uses it.
-   */
-  private DotnetSupport getDotnetSupport(@Nullable String connectionId) {
+  private DotnetSupport getDotnetSupport(@Nullable String connectionId, ArtifactsLoadingResult result) {
+    var ossPath = resolveOssCsharpAnalyzerPath(result);
     if (connectionId == null) {
-      return new DotnetSupport(initializeParams, null, false, false);
+      return new DotnetSupport(initializeParams, ossPath, false, false);
     }
     var useEnterpriseCs = shouldUseEnterpriseCSharpAnalyzer(connectionId);
     var useEnterpriseVb = shouldUseEnterpriseVbAnalyzer(connectionId);
-    var enterprisePath = useEnterpriseCs ? getStoredEnterprisePath(connectionId).orElse(null) : null;
-    return new DotnetSupport(initializeParams, enterprisePath, useEnterpriseCs, useEnterpriseVb);
+    var actualPath = selectCsharpAnalyzerPath(connectionId, ossPath, useEnterpriseCs);
+    return new DotnetSupport(initializeParams, actualPath, useEnterpriseCs, useEnterpriseVb);
+  }
+
+  @Nullable
+  private static Path resolveOssCsharpAnalyzerPath(ArtifactsLoadingResult result) {
+    return result.getResolvedArtifactByKey(SonarPlugin.CS_OSS.getKey())
+      .map(ResolvedArtifact::path)
+      .orElse(null);
+  }
+
+  @Nullable
+  private Path selectCsharpAnalyzerPath(String connectionId, @Nullable Path ossPath, boolean useEnterprise) {
+    if (useEnterprise) {
+      return getStoredEnterprisePath(connectionId).orElse(ossPath);
+    }
+    return ossPath;
   }
 
   private Optional<Path> getStoredEnterprisePath(String connectionId) {

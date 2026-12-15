@@ -459,7 +459,8 @@ class PluginsServiceTest {
 
     var props = underTest.getEmbeddedPlugins().extraProperties();
 
-    assertThat(props).doesNotContainKey("sonar.cs.internal.analyzerPath");
+    assertThat(props)
+      .containsEntry("sonar.cs.internal.analyzerPath", ossPath.toString());
     if (language == Language.CS) {
       assertThat(props).containsEntry("sonar.cs.internal.shouldUseCsharpEnterprise", "false");
     }
@@ -469,7 +470,7 @@ class PluginsServiceTest {
   }
 
   @Test
-  void getPlugins_extraProperties_forCloud_doesNotPassAnalyzerPath_whenEnterpriseNotInStorage() {
+  void getPlugins_extraProperties_forCloud_fallsBackToOss_whenEnterpriseNotInStorage() {
     var connectionId = "SQC";
     var connection = createConnection(connectionId, ConnectionKind.SONARCLOUD);
     mockConnection(connection);
@@ -478,7 +479,7 @@ class PluginsServiceTest {
     var props = underTest.getPlugins(connectionId).extraProperties();
 
     assertThat(props)
-      .doesNotContainKey("sonar.cs.internal.analyzerPath")
+      .containsEntry("sonar.cs.internal.analyzerPath", ossPath.toString())
       .containsEntry("sonar.cs.internal.shouldUseCsharpEnterprise", "true");
   }
 
@@ -540,7 +541,7 @@ class PluginsServiceTest {
     var props = underTest.getPlugins(connectionId).extraProperties();
 
     assertThat(props)
-      .doesNotContainKey("sonar.cs.internal.analyzerPath")
+      .containsEntry("sonar.cs.internal.analyzerPath", ossPath.toString())
       .containsEntry("sonar.cs.internal.shouldUseCsharpEnterprise", "false")
       .containsEntry("sonar.cs.internal.shouldUseVbEnterprise", "true");
   }
