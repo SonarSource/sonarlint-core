@@ -80,6 +80,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.connection.ConnectionS
 import org.sonarsource.sonarlint.core.rpc.protocol.client.embeddedserver.EmbeddedServerStartedParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.event.DidReceiveServerHotspotEvent;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.fix.FixSuggestionDto;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.ShowHotspotsMigrationMessageParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.HotspotDetailsDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.RaisedHotspotDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.http.GetProxyPasswordAuthenticationResponse;
@@ -718,7 +719,7 @@ public class SonarLintBackendFixture {
     Map<String, Map<String, String>> inferredAnalysisPropertiesByScopeId = new HashMap<>();
     Map<String, Boolean> analysisReadinessPerScopeId = new HashMap<>();
     Map<String, List<Boolean>> hotspotsAvailabilityHistoryByScopeId = new ConcurrentHashMap<>();
-    Map<String, List<String>> hotspotsMigrationMessageIdsByScopeId = new ConcurrentHashMap<>();
+    Map<String, List<ShowHotspotsMigrationMessageParams>> hotspotsMigrationMessagesByScopeId = new ConcurrentHashMap<>();
     Map<String, Integer> invalidTokenNotificationsCountPerConnectionId = new HashMap<>();
     int embeddedServerStartedPort = -1;
 
@@ -943,12 +944,12 @@ public class SonarLintBackendFixture {
     }
 
     @Override
-    public void showHotspotsMigrationMessage(String doNotShowAgainId, String configurationScopeId, String text, String docsUrl) {
-      hotspotsMigrationMessageIdsByScopeId.computeIfAbsent(configurationScopeId, k -> new CopyOnWriteArrayList<>()).add(doNotShowAgainId);
+    public void showHotspotsMigrationMessage(ShowHotspotsMigrationMessageParams params) {
+      hotspotsMigrationMessagesByScopeId.computeIfAbsent(params.getConfigurationScopeId(), k -> new CopyOnWriteArrayList<>()).add(params);
     }
 
-    public List<String> getHotspotsMigrationMessageIdsForScope(String configurationScopeId) {
-      return hotspotsMigrationMessageIdsByScopeId.getOrDefault(configurationScopeId, List.of());
+    public List<ShowHotspotsMigrationMessageParams> getHotspotsMigrationMessagesForScope(String configurationScopeId) {
+      return hotspotsMigrationMessagesByScopeId.getOrDefault(configurationScopeId, List.of());
     }
 
     @Override

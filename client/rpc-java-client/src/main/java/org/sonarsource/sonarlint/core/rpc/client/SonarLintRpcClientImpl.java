@@ -385,7 +385,7 @@ public class SonarLintRpcClientImpl implements SonarLintRpcClient {
 
   @Override
   public void showHotspotsMigrationMessage(ShowHotspotsMigrationMessageParams params) {
-    notify(() -> delegate.showHotspotsMigrationMessage(params.getDoNotShowAgainId(), params.getConfigurationScopeId(), params.getText(), params.getDocsUrl()));
+    notify(() -> delegate.showHotspotsMigrationMessage(params));
   }
 
   @Override

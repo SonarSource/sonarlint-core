@@ -35,6 +35,7 @@ import org.sonarsource.sonarlint.core.SonarQubeClientManager;
 import org.sonarsource.sonarlint.core.commons.Binding;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
+import org.sonarsource.sonarlint.core.event.HotspotsSynchronizedEvent;
 import org.sonarsource.sonarlint.core.hotspot.HotspotsAvailabilityService;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.serverapi.ServerApi;
@@ -52,6 +53,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -131,7 +133,9 @@ class HotspotSynchronizationServiceTests {
 
     underTest.syncServerHotspotsForProject(serverApi, CONNECTION_ID, PROJECT_KEY, BRANCH, cancelMonitor);
 
-    verify(eventPublisher).publishEvent(new HotspotsSynchronizedEvent(CONNECTION_ID, PROJECT_KEY));
+    var inOrder = inOrder(hotspotsAvailabilityService, eventPublisher);
+    inOrder.verify(hotspotsAvailabilityService).onHotspotApiFound(CONNECTION_ID);
+    inOrder.verify(eventPublisher).publishEvent(new HotspotsSynchronizedEvent(CONNECTION_ID, PROJECT_KEY, BRANCH));
   }
 
   @ParameterizedTest

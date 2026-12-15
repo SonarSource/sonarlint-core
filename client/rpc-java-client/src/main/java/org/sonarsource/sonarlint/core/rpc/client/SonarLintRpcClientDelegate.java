@@ -44,6 +44,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.connection.ConnectionS
 import org.sonarsource.sonarlint.core.rpc.protocol.client.embeddedserver.EmbeddedServerStartedParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.event.DidReceiveServerHotspotEvent;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.fix.FixSuggestionDto;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.ShowHotspotsMigrationMessageParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.HotspotDetailsDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.RaisedHotspotDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.http.GetProxyPasswordAuthenticationResponse;
@@ -238,7 +239,7 @@ public interface SonarLintRpcClientDelegate {
   /**
    * @see org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient#showHotspotsMigrationMessage
    */
-  default void showHotspotsMigrationMessage(String doNotShowAgainId, String configurationScopeId, String text, String docsUrl) {
+  default void showHotspotsMigrationMessage(ShowHotspotsMigrationMessageParams params) {
   }
 
   default void raiseIssues(String configurationScopeId, Map<URI, List<RaisedIssueDto>> issuesByFileUri, boolean isIntermediatePublication, @Nullable UUID analysisId) {

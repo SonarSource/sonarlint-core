@@ -95,12 +95,16 @@ class ServerFindingRepositoryTests {
   void hasHotspots_is_true_for_a_branch_with_a_stored_hotspot_whatever_its_status() {
     assertThat(repo.hasHotspots(branch)).isFalse();
 
+    repo.replaceAllIssuesOfFile(branch, filePath, List.of(rangeIssue("ISSUE_KEY", filePath, new TextRangeWithHash(1, 10, 1, 20, "hash"))));
+    assertThat(repo.hasHotspots(branch)).isFalse();
+
     repo.replaceAllHotspotsOfFile(branch, filePath,
       List.of(hotspot("HOTSPOT_KEY_1", filePath, 1, HotspotReviewStatus.SAFE, VulnerabilityProbability.MEDIUM, null)));
 
     assertThat(repo.hasHotspots(branch)).isTrue();
     assertThat(repo.hasHotspots("other-branch")).isFalse();
     assertThat(new ServerFindingRepository(db.dsl(), "conn-1", "other-project").hasHotspots(branch)).isFalse();
+    assertThat(new ServerFindingRepository(db.dsl(), "other-conn", "project-1").hasHotspots(branch)).isFalse();
   }
 
   @Test

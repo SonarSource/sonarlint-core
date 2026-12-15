@@ -19,27 +19,25 @@
  */
 package mediumtest.hotspots;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
+import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.io.TempDir;
-import org.sonar.api.server.rule.RulesDefinition;
 import org.sonarsource.sonarlint.core.commons.HotspotReviewStatus;
-import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
-import org.sonarsource.sonarlint.core.test.utils.plugins.Plugin;
 import org.sonarsource.sonarlint.core.test.utils.server.ServerFixture.AbstractServerBuilder.ServerProjectBuilder;
+import org.sonarsource.sonarlint.core.test.utils.storage.ProjectStorageFixture.ProjectStorageBuilder;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
+import static mediumtest.hotspots.HotspotPlugins.javaPlugin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.FULL_SYNCHRONIZATION;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.SECURITY_HOTSPOTS;
-import static org.sonarsource.sonarlint.core.test.utils.plugins.SonarPluginBuilder.newSonarPlugin;
+import static org.sonarsource.sonarlint.core.test.utils.storage.ServerSecurityHotspotFixture.aServerHotspot;
 
 class HotspotsMigrationMessageMediumTests {
 
@@ -51,8 +49,7 @@ class HotspotsMigrationMessageMediumTests {
   @SonarLintTest
   void it_should_ask_to_migrate_once_when_hotspots_are_unavailable_and_the_server_has_only_reviewed_hotspots(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var plugin = javaPlugin(MigratedRulesDefinition.class, baseDir);
-    var server = harness.newFakeSonarQubeServer()
-      .withProject(PROJECT_KEY, withHotspot(HotspotReviewStatus.SAFE)).start();
+    var server = harness.newFakeSonarQubeServer().withProject(PROJECT_KEY, withHotspot(HotspotReviewStatus.SAFE)).start();
     var client = harness.newFakeClient().withMatchedBranch(CONFIG_SCOPE_ID, "main").build();
 
     harness.newBackend()
@@ -62,7 +59,8 @@ class HotspotsMigrationMessageMediumTests {
       .withBackendCapability(FULL_SYNCHRONIZATION, SECURITY_HOTSPOTS)
       .start(client);
 
-    await().untilAsserted(() -> assertThat(client.getHotspotsMigrationMessageIdsForScope(CONFIG_SCOPE_ID)).containsExactly(MESSAGE_ID));
+    await().untilAsserted(() -> assertThat(client.getHotspotsMigrationMessagesForScope(CONFIG_SCOPE_ID))
+      .singleElement().satisfies(message -> assertThat(message.getDoNotShowAgainId()).isEqualTo(MESSAGE_ID)));
     assertThat(client.getHotspotsAvailabilityHistoryForScope(CONFIG_SCOPE_ID)).containsExactly(false);
   }
 
@@ -72,7 +70,7 @@ class HotspotsMigrationMessageMediumTests {
     var server = harness.newFakeSonarQubeServer().withProject(PROJECT_KEY, project -> project.withBranch("main")).start();
     var client = harness.newFakeClient().withMatchedBranch(CONFIG_SCOPE_ID, "main").build();
 
-    harness.newBackend()
+    var backend = harness.newBackend()
       .withConnectedEmbeddedPluginAndEnabledLanguage(plugin)
       .withSonarQubeConnection(CONNECTION_ID, server, storage -> storage.withPlugin(plugin))
       .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)
@@ -81,17 +79,17 @@ class HotspotsMigrationMessageMediumTests {
 
     client.waitForSynchronization();
     await().untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope(CONFIG_SCOPE_ID)).containsExactly(false));
-    assertThat(client.getHotspotsMigrationMessageIdsForScope(CONFIG_SCOPE_ID)).isEmpty();
+    backend.shutdown().join();
+    assertThat(client.getHotspotsMigrationMessagesForScope(CONFIG_SCOPE_ID)).isEmpty();
   }
 
   @SonarLintTest
   void it_should_not_ask_to_migrate_when_hotspots_are_still_available(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var plugin = javaPlugin(HotspotRulesDefinition.class, baseDir);
-    var server = harness.newFakeSonarQubeServer()
-      .withProject(PROJECT_KEY, withHotspot(HotspotReviewStatus.TO_REVIEW)).start();
+    var server = harness.newFakeSonarQubeServer().withProject(PROJECT_KEY, withHotspot(HotspotReviewStatus.TO_REVIEW)).start();
     var client = harness.newFakeClient().withMatchedBranch(CONFIG_SCOPE_ID, "main").build();
 
-    harness.newBackend()
+    var backend = harness.newBackend()
       .withConnectedEmbeddedPluginAndEnabledLanguage(plugin)
       .withSonarQubeConnection(CONNECTION_ID, server, storage -> storage.withPlugin(plugin))
       .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)
@@ -100,28 +98,54 @@ class HotspotsMigrationMessageMediumTests {
 
     client.waitForSynchronization();
     await().untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope(CONFIG_SCOPE_ID)).containsExactly(true));
-    assertThat(client.getHotspotsMigrationMessageIdsForScope(CONFIG_SCOPE_ID)).isEmpty();
+    backend.shutdown().join();
+    assertThat(client.getHotspotsMigrationMessagesForScope(CONFIG_SCOPE_ID)).isEmpty();
+  }
+
+  @SonarLintTest
+  void it_should_not_ask_to_migrate_from_stored_hotspots_when_the_hotspot_api_is_gone(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var plugin = javaPlugin(MigratedRulesDefinition.class, baseDir);
+    var server = harness.newFakeSonarQubeServer("2025.1").withProject(PROJECT_KEY, project -> project.withBranch("main")).start();
+    server.getMockServer().stubFor(get(urlPathMatching("/api/hotspots/.*")).willReturn(aResponse().withStatus(404)));
+    var client = harness.newFakeClient().withMatchedBranch(CONFIG_SCOPE_ID, "main").build();
+
+    var backend = harness.newBackend()
+      .withConnectedEmbeddedPluginAndEnabledLanguage(plugin)
+      .withSonarQubeConnection(CONNECTION_ID, server, storage -> storage.withPlugin(plugin).withProject(PROJECT_KEY, withStoredHotspot()))
+      .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)
+      .withBackendCapability(FULL_SYNCHRONIZATION, SECURITY_HOTSPOTS)
+      .start(client);
+
+    client.waitForSynchronization();
+    await().untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope(CONFIG_SCOPE_ID)).endsWith(false));
+    backend.shutdown().join();
+    assertThat(client.getHotspotsMigrationMessagesForScope(CONFIG_SCOPE_ID)).isEmpty();
+  }
+
+  @SonarLintTest
+  void it_should_not_ask_to_migrate_from_stored_hotspots_without_the_hotspots_capability(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var plugin = javaPlugin(HotspotRulesDefinition.class, baseDir);
+    var server = harness.newFakeSonarQubeServer().withProject(PROJECT_KEY, project -> project.withBranch("main")).start();
+    var client = harness.newFakeClient().withMatchedBranch(CONFIG_SCOPE_ID, "main").build();
+
+    var backend = harness.newBackend()
+      .withConnectedEmbeddedPluginAndEnabledLanguage(plugin)
+      .withSonarQubeConnection(CONNECTION_ID, server, storage -> storage.withPlugin(plugin).withProject(PROJECT_KEY, withStoredHotspot()))
+      .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)
+      .withBackendCapability(FULL_SYNCHRONIZATION)
+      .start(client);
+
+    client.waitForSynchronization();
+    await().untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope(CONFIG_SCOPE_ID)).containsExactly(false));
+    backend.shutdown().join();
+    assertThat(client.getHotspotsMigrationMessagesForScope(CONFIG_SCOPE_ID)).isEmpty();
   }
 
   private static UnaryOperator<ServerProjectBuilder> withHotspot(HotspotReviewStatus status) {
     return project -> project.withBranch("main", branch -> branch.withHotspot("hotspotKey", hotspot -> hotspot.withFilePath("file/path").withStatus(status)));
   }
 
-  private static Plugin javaPlugin(Class<? extends RulesDefinition> rulesDefinition, Path folder) {
-    try {
-      Files.createDirectories(folder);
-    } catch (IOException e) {
-      throw new IllegalStateException(e);
-    }
-    var path = newSonarPlugin("java").withRulesDefinition(rulesDefinition).generate(folder);
-    return new Plugin(Language.JAVA, path, "1.0", md5(path));
-  }
-
-  private static String md5(Path path) {
-    try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(Files.readAllBytes(path)));
-    } catch (IOException | NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
+  private static Consumer<ProjectStorageBuilder> withStoredHotspot() {
+    return project -> project.withMainBranch("main", branch -> branch.withHotspot(aServerHotspot("storedHotspot").withFilePath("file/path")));
   }
 }
