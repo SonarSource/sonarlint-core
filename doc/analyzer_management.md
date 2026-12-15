@@ -217,6 +217,7 @@ The JAR and each resource are verified with the SHA-256 and the size listed in
 
 ```
 scripts/update-ondemand-resources.sh <pluginKey> <version> [<artifactId>]
+scripts/update-ondemand-resources.sh omnisharp 1.52.0.102286 sonarlint-omnisharp-plugin-zip
 ```
 
 which downloads the ZIP and its `.asc`, verifies the signature with the keys bundled in `ondemand/`, and hashes the content.
