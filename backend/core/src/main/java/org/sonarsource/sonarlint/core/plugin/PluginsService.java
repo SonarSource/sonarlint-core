@@ -38,6 +38,7 @@ import org.sonarsource.sonarlint.core.commons.ConnectionKind;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
+import org.sonarsource.sonarlint.core.event.ConnectionConfigurationRemovedEvent;
 import org.sonarsource.sonarlint.core.event.PluginStatusUpdateEvent;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.plugin.commons.PluginsLoader;
@@ -345,23 +346,13 @@ public class PluginsService {
   }
 
   public PluginsConfiguration getEmbeddedPlugins() {
-    var cached = pluginsRepository.getEmbeddedPlugins();
-    if (cached == null) {
-      cached = loadPlugins(null);
-      pluginsRepository.setEmbeddedPlugins(cached);
-      return publishStatusesAndStart(null, cached);
-    }
-    return cached;
+    var lookup = pluginsRepository.getOrLoadEmbeddedPlugins(() -> loadPlugins(null));
+    return lookup.loaded() ? publishStatusesAndStart(null, lookup.value()) : lookup.value();
   }
 
   public PluginsConfiguration getPlugins(String connectionId) {
-    var cached = pluginsRepository.getPlugins(connectionId);
-    if (cached == null) {
-      cached = loadPlugins(connectionId);
-      pluginsRepository.setPlugins(connectionId, cached);
-      return publishStatusesAndStart(connectionId, cached);
-    }
-    return cached;
+    var lookup = pluginsRepository.getOrLoadPlugins(connectionId, () -> loadPlugins(connectionId));
+    return lookup.loaded() ? publishStatusesAndStart(connectionId, lookup.value()) : lookup.value();
   }
 
   private PluginsConfiguration publishStatusesAndStart(@Nullable String connectionId, PluginsConfiguration config) {
@@ -457,8 +448,10 @@ public class PluginsService {
 
   public void unloadPlugins(String connectionId) {
     logger.debug("Evict loaded plugins for connection '{}'", connectionId);
-    pluginsRepository.unload(connectionId);
+    // Evicted first, so a load that overlapped the unload and retries resolves the artifacts again instead of reusing
+    // the stale strategy.
     connectedArtifactsLoadingStrategyFactory.evict(connectionId);
+    pluginsRepository.unload(connectionId);
   }
 
   public boolean shouldUseEnterpriseCSharpAnalyzer(String connectionId) {
@@ -521,6 +514,11 @@ public class PluginsService {
   public void unloadEmbeddedPlugins() {
     logger.debug("Evict loaded embedded plugins");
     pluginsRepository.unloadEmbedded();
+  }
+
+  @EventListener
+  public void onConnectionRemoved(ConnectionConfigurationRemovedEvent event) {
+    pluginsRepository.forget(event.removedConnectionId());
   }
 
   @PreDestroy

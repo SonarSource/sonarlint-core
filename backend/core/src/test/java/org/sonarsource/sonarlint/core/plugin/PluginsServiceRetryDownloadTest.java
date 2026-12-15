@@ -201,7 +201,7 @@ class PluginsServiceRetryDownloadTest {
     });
     var standalone = new PluginsConfiguration(new ArtifactsLoadingResult(Map.of(CPP, ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND))), mock(LoadedPlugins.class),
       Map.of(), failedBatch);
-    pluginsRepository.setEmbeddedPlugins(standalone);
+    pluginsRepository.getOrLoadEmbeddedPlugins(() -> standalone);
 
     underTest.retryDownload(null, SonarLanguage.CPP);
 
@@ -264,13 +264,13 @@ class PluginsServiceRetryDownloadTest {
 
   private PluginsConfiguration loadStandalone(ResolvedArtifact cpp) {
     var config = configuration(cpp);
-    pluginsRepository.setEmbeddedPlugins(config);
+    pluginsRepository.getOrLoadEmbeddedPlugins(() -> config);
     return config;
   }
 
   private PluginsConfiguration loadConnection(String connectionId, ResolvedArtifact cpp) {
     var config = configuration(cpp);
-    pluginsRepository.setPlugins(connectionId, config);
+    pluginsRepository.getOrLoadPlugins(connectionId, () -> config);
     return config;
   }
 
