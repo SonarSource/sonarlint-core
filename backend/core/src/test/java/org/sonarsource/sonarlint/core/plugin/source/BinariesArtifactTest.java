@@ -22,9 +22,11 @@ package org.sonarsource.sonarlint.core.plugin.source;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.sonarsource.sonarlint.core.plugin.resources.ResourcesManifest;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
 import uk.org.webcompere.systemstubs.jupiter.SystemStub;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
@@ -108,6 +110,21 @@ class BinariesArtifactTest {
   }
 
   @Test
+  void a_zip_plugin_is_checked_by_its_manifest_and_any_other_plugin_by_its_signature() {
+    assertThat(BinariesArtifact.JS.manifest()).isPresent();
+    assertThat(BinariesArtifact.CFAMILY_PLUGIN.manifest()).isEmpty();
+  }
+
+  @Test
+  void a_plugin_checked_by_a_signature_has_no_bundled_manifest() {
+    for (var artifact : BinariesArtifact.values()) {
+      if (artifact.signatureResourcePath() != null) {
+        assertThat(ResourcesManifest.load(artifact.artifactKey())).as(artifact.name()).isEmpty();
+      }
+    }
+  }
+
+  @Test
   void should_return_omnisharp_version_from_properties() {
     assertThat(BinariesArtifact.OMNISHARP_MONO.version()).isEqualTo("1.39.15.2-sonar");
     assertThat(BinariesArtifact.OMNISHARP_NET472.version()).isEqualTo("1.39.15.2-sonar");
@@ -140,16 +157,21 @@ class BinariesArtifactTest {
 
   /**
    * The build downloads one signature per artifact. Each artifact needs an execution with its URL, versioned by a property
-   * that plugins.properties exposes, and its signature file name, or the signature check fails at runtime.
+   * that plugins.properties exposes, and its signature file name, or the signature check fails at runtime. The exception is a
+   * ZIP plugin, whose JAR is checked against the hash bundled in its resources manifest instead.
    */
   @Test
   void every_artifact_has_its_signature_downloaded_by_the_build() throws IOException {
     var pom = Files.readString(Path.of("pom.xml"));
     var catalog = Files.readString(Path.of("src/main/resources/ondemand/plugins.properties"));
     for (var artifact : BinariesArtifact.values()) {
+      if (artifact.signatureResourcePath() == null) {
+        assertThat(ResourcesManifest.load(artifact.artifactKey())).as(artifact.name()).isPresent();
+        continue;
+      }
       var signatureFileName = Path.of(artifact.signatureResourcePath()).getFileName().toString();
       assertThat(pom).as(artifact.name()).contains("<outputFileName>" + signatureFileName + "</outputFileName>");
-      var signatureUrl = Pattern.compile(Pattern.quote("<url>" + signatureUrlPattern(artifact)).replace("%s", "\\E\\$\\{([a-z.]+)\\}\\Q") + Pattern.quote(".asc</url>"));
+      var signatureUrl = Pattern.compile(Pattern.quote("<url>" + artifact.urlPattern()).replace("%s", "\\E\\$\\{([a-z.]+)\\}\\Q") + Pattern.quote(".asc</url>"));
       var matcher = signatureUrl.matcher(pom);
       assertThat(matcher.find()).as(artifact.name()).isTrue();
       assertThat(catalog).as(artifact.name()).contains("=${" + matcher.group(1) + "}");
@@ -157,14 +179,32 @@ class BinariesArtifactTest {
   }
 
   /**
-   * The signature is downloaded where it is published. For the JavaScript plugin, the exploded ZIP does not hold it: its JAR is
-   * byte for byte the regular one, which is signed under /Distribution/sonar-javascript-plugin/.
+   * Bumping the version of a ZIP plugin without regenerating its hashes with scripts/update-ondemand-resources.sh would make
+   * every download fail its integrity check.
    */
-  private static String signatureUrlPattern(BinariesArtifact artifact) {
-    if (artifact == BinariesArtifact.JS) {
-      return "https://binaries.sonarsource.com/Distribution/sonar-javascript-plugin/sonar-javascript-plugin-%s.jar";
+  @Test
+  void every_resources_manifest_is_generated_for_the_version_of_its_plugin() throws IOException {
+    var manifests = new ArrayList<String>();
+    try (var files = Files.list(Path.of("src/main/resources/ondemand"))) {
+      files.map(file -> file.getFileName().toString()).filter(name -> name.endsWith(".resources.json")).forEach(manifests::add);
     }
-    return artifact.urlPattern();
+    assertThat(manifests).isNotEmpty();
+    for (var name : manifests) {
+      var pluginKey = name.substring(0, name.length() - ".resources.json".length());
+      var artifact = BinariesArtifact.findByKey(pluginKey);
+      assertThat(artifact).as(name + " has a plugin").isPresent();
+      var manifest = ResourcesManifest.load(pluginKey).orElseThrow();
+      assertThat(manifest.version()).as(name).isEqualTo(artifact.get().version());
+      assertThat(manifest.jar().path()).as(name).startsWith("plugin/").endsWith(manifest.version() + ".jar");
+      assertThat(manifest.jar().hash()).as(name).matches("[0-9a-f]{64}");
+      assertThat(manifest.jar().size()).as(name).isPositive();
+      assertThat(artifact.get().downloadUrl()).as(name).endsWith("/" + manifest.jar().path());
+      assertThat(artifact.get().signatureResourcePath()).as(name + " is checked by its hashes, not by a signature").isNull();
+      assertThat(manifest.resources()).as(name).isNotEmpty().allSatisfy(resource -> {
+        assertThat(resource.hash()).matches("[0-9a-f]{64}");
+        assertThat(resource.size()).isNotNegative();
+      });
+    }
   }
 
   @Test

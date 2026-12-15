@@ -1,0 +1,80 @@
+{
+  "version": "14.7.0.46738",
+  "jar": {
+    "path": "plugin/sonar-javascript-plugin-zip-14.7.0.46738.jar",
+    "hash": "7b1b67f752f9936a4afca8d3f55661da94aecadb1429365374c3c4c2dd73b7dd",
+    "size": 19575770
+  },
+  "resources": [
+    {
+      "path": "darwin-arm64/bin/node.xz",
+      "hash": "337bf11a33122da700b8217de848879c5756c73710cec4d5001249879c770183",
+      "size": 25059312
+    },
+    {
+      "path": "darwin-arm64/version.txt",
+      "hash": "1f77799e47cdb90afd6d1e9c6e19875277b7697f045899702895b708c24cc621",
+      "size": 8
+    },
+    {
+      "path": "darwin-x64/bin/node.xz",
+      "hash": "957622057c2b9814e5224f92efbbdab0b4f77d81eb75485651c0832e192a2466",
+      "size": 26833712
+    },
+    {
+      "path": "darwin-x64/version.txt",
+      "hash": "1f77799e47cdb90afd6d1e9c6e19875277b7697f045899702895b708c24cc621",
+      "size": 8
+    },
+    {
+      "path": "linux-arm64-musl/bin/node.xz",
+      "hash": "d6e6bd9980b0038f6e38d6ca51e9c79473b24fe96e06b8028c3cfa070f6db81b",
+      "size": 30443272
+    },
+    {
+      "path": "linux-arm64-musl/version.txt",
+      "hash": "1f77799e47cdb90afd6d1e9c6e19875277b7697f045899702895b708c24cc621",
+      "size": 8
+    },
+    {
+      "path": "linux-arm64/bin/node.xz",
+      "hash": "4c354348eee373c8ef9511b5acc3bd5745e646a02c5f1127ab508456b1c837a2",
+      "size": 28617192
+    },
+    {
+      "path": "linux-arm64/version.txt",
+      "hash": "1f77799e47cdb90afd6d1e9c6e19875277b7697f045899702895b708c24cc621",
+      "size": 8
+    },
+    {
+      "path": "linux-x64-musl/bin/node.xz",
+      "hash": "28f164f990d456042159f462135ef04481af83a1d261ff4b668cff62c8134d6a",
+      "size": 31138244
+    },
+    {
+      "path": "linux-x64-musl/version.txt",
+      "hash": "1f77799e47cdb90afd6d1e9c6e19875277b7697f045899702895b708c24cc621",
+      "size": 8
+    },
+    {
+      "path": "linux-x64/bin/node.xz",
+      "hash": "70391035031a1817ebcfa86fcf8c1e887207c272edc493da61779e10fa0b0fae",
+      "size": 29773756
+    },
+    {
+      "path": "linux-x64/version.txt",
+      "hash": "1f77799e47cdb90afd6d1e9c6e19875277b7697f045899702895b708c24cc621",
+      "size": 8
+    },
+    {
+      "path": "win-x64/node.exe.xz",
+      "hash": "9dc294e956527721b34c5d2f837de761a81d2c07dab57fd10d120ed38f39cbeb",
+      "size": 23553560
+    },
+    {
+      "path": "win-x64/version.txt",
+      "hash": "1f77799e47cdb90afd6d1e9c6e19875277b7697f045899702895b708c24cc621",
+      "size": 8
+    }
+  ]
+}

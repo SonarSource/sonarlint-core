@@ -170,7 +170,7 @@ public class BinariesArtifactSource implements ArtifactSource {
    * Returns {@code true} when the cached artifact at {@code pluginPath} is considered valid and
    * does not need to be re-downloaded.
    *
-   * <p>For <b>JAR artifacts</b> the PGP signature is re-verified against the file on disk.
+   * <p>For <b>JAR artifacts</b> the PGP signature (or, for a ZIP plugin, the bundled hash) is re-verified against the file on disk.
    *
    * <p>For <b>archive artifacts</b> (OmniSharp tar.gz distributions), {@code pluginPath} is the
    * extracted directory. The PGP signature was already verified against the original archive at
@@ -264,7 +264,7 @@ public class BinariesArtifactSource implements ArtifactSource {
     try {
       downloadArtifact(artifact, tempFile);
       if (!signatureVerifier.verify(tempFile, artifact)) {
-        throw new IOException("Signature verification failed for " + artifact.artifactKey());
+        throw new IOException("Integrity verification failed for " + artifact.artifactKey());
       }
       if (artifact.isArchive()) {
         var tempExtractDir = targetPath.getParent().resolve(targetPath.getFileName() + ".extracting");

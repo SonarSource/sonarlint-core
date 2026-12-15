@@ -60,6 +60,20 @@ class BinariesSignatureVerifierTest {
     Assertions.assertThat(underTest.verify(tamperedJar, BinariesArtifact.CFAMILY_PLUGIN)).isFalse();
   }
 
+  @Test
+  void should_return_false_when_the_jar_of_a_zip_plugin_does_not_match_its_bundled_hash() throws IOException {
+    var jar = tempDir.resolve("sonar-javascript-plugin.jar");
+    Files.write(jar, "tampered content".getBytes());
+
+    assertThat(underTest.verify(jar, BinariesArtifact.JS)).isFalse();
+    assertThat(logTester.logs()).anyMatch(log -> log.contains("Integrity check failed") && log.contains("javascript"));
+  }
+
+  @Test
+  void should_return_false_when_the_jar_of_a_zip_plugin_is_missing() {
+    assertThat(underTest.verify(tempDir.resolve("missing.jar"), BinariesArtifact.JS)).isFalse();
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"cpp-unknownkey", "cpp-corrupt", "cpp-nosig"})
   void should_return_false_for_invalid_signatures(String pluginKey) throws IOException {

@@ -267,15 +267,6 @@
             </configuration>
           </execution>
           <execution>
-            <id>download-javascript-signature</id>
-            <phase>generate-resources</phase>
-            <goals><goal>wget</goal></goals>
-            <configuration>
-              <url>https://binaries.sonarsource.com/Distribution/sonar-javascript-plugin/sonar-javascript-plugin-${javascript.plugin.version}.jar.asc</url>
-              <outputFileName>sonar-javascript-plugin.jar.asc</outputFileName>
-            </configuration>
-          </execution>
-          <execution>
             <id>download-php-signature</id>
             <phase>generate-resources</phase>
             <goals><goal>wget</goal></goals>

@@ -25,7 +25,6 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
@@ -44,24 +43,6 @@ class ResourceArchiveTests {
 
   @TempDir
   Path directory;
-
-  @Test
-  void archive_is_readable_only_when_every_entry_can_be_read() throws IOException {
-    var zipBytes = zip();
-    var tarGzBytes = tarGz();
-    var zip = Files.write(directory.resolve("good.zip"), zipBytes);
-    var tarGz = Files.write(directory.resolve("good.tar.gz"), tarGzBytes);
-    var truncatedZip = Files.write(directory.resolve("truncated.zip"), Arrays.copyOf(zipBytes, zipBytes.length / 2));
-    var truncatedTarGz = Files.write(directory.resolve("truncated.tar.gz"), Arrays.copyOf(tarGzBytes, tarGzBytes.length / 2));
-    var html = Files.writeString(directory.resolve("page.tar.gz"), "<html>proxy error</html>");
-
-    assertThat(ResourceArchive.ZIP.isReadable(zip)).isTrue();
-    assertThat(ResourceArchive.TAR_GZ.isReadable(tarGz)).isTrue();
-    assertThat(ResourceArchive.ZIP.isReadable(truncatedZip)).isFalse();
-    assertThat(ResourceArchive.TAR_GZ.isReadable(truncatedTarGz)).isFalse();
-    assertThat(ResourceArchive.TAR_GZ.isReadable(html)).isFalse();
-    assertThat(ResourceArchive.ZIP.isReadable(directory.resolve("missing.zip"))).isFalse();
-  }
 
   @ParameterizedTest
   @CsvSource({

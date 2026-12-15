@@ -104,7 +104,7 @@ class OnDemandAnalyzersMediumTests {
       .withUnboundConfigScope("scopeId")
       .start(client);
 
-    assertDownloadFailedAndLoggedError(client, binariesServer, 1, "Signature verification failed for cpp");
+    assertDownloadFailedAndLoggedError(client, binariesServer, 1, "Integrity verification failed for cpp");
   }
 
   @SonarLintTest

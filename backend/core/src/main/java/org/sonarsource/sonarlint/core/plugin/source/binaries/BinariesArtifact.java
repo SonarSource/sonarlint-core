@@ -24,10 +24,12 @@ import java.util.Arrays;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
+import javax.annotation.CheckForNull;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarArtifact;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
+import org.sonarsource.sonarlint.core.plugin.resources.ResourcesManifest;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 
 /**
@@ -43,9 +45,7 @@ public enum BinariesArtifact {
   CSHARP_OSS(SonarPlugin.CS_OSS, "csharp.plugin.version", "/Distribution/sonar-csharp-plugin/sonar-csharp-plugin-%s.jar",
     "ondemand/sonar-cs-plugin.jar.asc"),
   JS(SonarPlugin.JS, "javascript.plugin.version",
-    "/Distribution/sonar-javascript-plugin-zip/sonar-javascript-plugin-zip-%s/plugin/sonar-javascript-plugin-zip-%s.jar",
-    // The ZIP's JAR is byte for byte the regular JAR published under /Distribution/sonar-javascript-plugin/, which holds the signature
-    "ondemand/sonar-javascript-plugin.jar.asc"),
+    "/Distribution/sonar-javascript-plugin-zip/sonar-javascript-plugin-zip-%s/plugin/sonar-javascript-plugin-zip-%s.jar"),
   PHP(SonarPlugin.PHP),
   PYTHON(SonarPlugin.PYTHON),
   KOTLIN(SonarPlugin.KOTLIN),
@@ -77,6 +77,7 @@ public enum BinariesArtifact {
   private final SonarArtifact artifact;
   private final String versionKey;
   private final String urlPattern;
+  @Nullable
   private final String signatureResourcePath;
 
   /**
@@ -96,7 +97,15 @@ public enum BinariesArtifact {
       "ondemand/sonar-" + distributionName + "-plugin.jar.asc");
   }
 
-  BinariesArtifact(SonarArtifact artifact, String versionKey, String urlPattern, String signatureResourcePath) {
+  /**
+   * A plugin published as an exploded ZIP. Its JAR is checked against the hash listed in {@code ondemand/<plugin key>.resources.json}
+   * instead of a bundled signature.
+   */
+  BinariesArtifact(SonarArtifact artifact, String versionKey, String urlPattern) {
+    this(artifact, versionKey, urlPattern, null);
+  }
+
+  BinariesArtifact(SonarArtifact artifact, String versionKey, String urlPattern, @Nullable String signatureResourcePath) {
     this.artifact = artifact;
     this.versionKey = versionKey;
     this.urlPattern = urlPattern;
@@ -139,6 +148,23 @@ public enum BinariesArtifact {
     return artifact.getKey();
   }
 
+  /**
+   * The bundled integrity manifest of a plugin published as an exploded ZIP, whose JAR is checked against it. Empty for a plugin
+   * checked against a bundled PGP signature: the way an artifact is verified is declared once, by its constructor, never inferred
+   * from the files that happen to be bundled.
+   */
+  public Optional<ResourcesManifest> manifest() {
+    if (signatureResourcePath != null) {
+      return Optional.empty();
+    }
+    return Optional.of(ResourcesManifest.load(artifactKey())
+      .orElseThrow(() -> new IllegalStateException("No bundled resources manifest for the ZIP plugin " + artifactKey())));
+  }
+
+  /**
+   * The bundled PGP signature of a plugin that is not a ZIP plugin.
+   */
+  @CheckForNull
   public String signatureResourcePath() {
     return signatureResourcePath;
   }

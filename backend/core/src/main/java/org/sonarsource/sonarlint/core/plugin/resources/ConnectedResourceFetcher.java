@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.io.FileUtils;
 import org.sonar.api.scanner.ResourceFetcher;
@@ -89,13 +90,20 @@ public class ConnectedResourceFetcher implements ResourceFetcher {
   public Path fetchAndExtract(String pluginKey, String resourcePath) {
     var format = ResourceArchive.of(pluginKey, resourcePath);
     var resource = requireResource(requirePlugin(pluginKey), pluginKey, resourcePath);
-    var destination = storage.extractionDirectory(resource.hash());
+    return extract(format, storage.extractionDirectory(resource.hash()), () -> fetch(pluginKey, resourcePath), pluginKey, resourcePath);
+  }
+
+  /**
+   * Extracts the verified archive into {@code destination}, a directory named after the hash of that archive, so a complete
+   * directory is always the extraction of the expected archive. The archive is only fetched when there is no complete extraction.
+   */
+  static Path extract(ResourceArchive format, Path destination, Supplier<Path> archiveSupplier, String pluginKey, String resourcePath) {
     deleteStaleExtractingDirectories(destination);
     var complete = destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE);
     if (Files.isRegularFile(complete)) {
       return destination;
     }
-    var archive = fetch(pluginKey, resourcePath);
+    var archive = archiveSupplier.get();
     var extracting = destination.resolveSibling(EXTRACTING_PREFIX + UUID.randomUUID());
     try {
       Files.createDirectories(extracting);
