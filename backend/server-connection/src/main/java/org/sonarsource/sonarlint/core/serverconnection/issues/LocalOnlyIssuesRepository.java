@@ -21,8 +21,10 @@ package org.sonarsource.sonarlint.core.serverconnection.issues;
 
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.jooq.Configuration;
 import org.jooq.DSLContext;
@@ -34,6 +36,7 @@ import org.sonarsource.sonarlint.core.commons.LocalOnlyIssueResolution;
 import org.sonarsource.sonarlint.core.commons.api.TextRangeWithHash;
 
 import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.LOCAL_ONLY_ISSUES;
+import static org.sonarsource.sonarlint.core.serverconnection.storage.InClauseChunks.collectToSet;
 
 public class LocalOnlyIssuesRepository {
 
@@ -159,6 +162,20 @@ public class LocalOnlyIssuesRepository {
       .where(LOCAL_ONLY_ISSUES.ID.eq(issueId))
       .fetchOne();
     return issue == null ? Optional.empty() : Optional.of(recordToLocalOnlyIssue(issue));
+  }
+
+  public Set<UUID> findResolvedIssueIds(Collection<UUID> issueIds) {
+    return collectToSet(issueIds, this::findChunkResolvedIssueIds);
+  }
+
+  private List<UUID> findChunkResolvedIssueIds(List<UUID> ids) {
+    return database
+      .select(LOCAL_ONLY_ISSUES.ID)
+      .from(LOCAL_ONLY_ISSUES)
+      .where(LOCAL_ONLY_ISSUES.ID.in(ids)
+        .and(LOCAL_ONLY_ISSUES.RESOLUTION_STATUS.isNotNull())
+        .and(LOCAL_ONLY_ISSUES.RESOLUTION_DATE.isNotNull()))
+      .fetch(LOCAL_ONLY_ISSUES.ID);
   }
 
   public void purgeIssuesOlderThan(Instant limit) {
