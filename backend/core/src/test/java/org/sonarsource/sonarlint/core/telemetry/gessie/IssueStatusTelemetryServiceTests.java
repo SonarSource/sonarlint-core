@@ -29,10 +29,12 @@ import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.IssueSummary;
 import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepository;
 import org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange.Resolution;
+import org.sonarsource.sonarlint.core.tracking.IssueResolutionLookup;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
@@ -45,14 +47,19 @@ import static org.mockito.Mockito.when;
 
 class IssueStatusTelemetryServiceTests {
 
+  private static final String CONFIG_SCOPE_ID = "configScopeId";
+
   private final GessieService gessieService = mock(GessieService.class);
   private final KnownFindingsRepository knownFindingsRepository = mock(KnownFindingsRepository.class);
-  private final IssueStatusTelemetryService underTest = new IssueStatusTelemetryService(gessieService, knownFindingsRepository);
+  private final IssueResolutionLookup issueResolutionLookup = mock(IssueResolutionLookup.class);
+  private final IssueStatusTelemetryService underTest = new IssueStatusTelemetryService(
+    gessieService, knownFindingsRepository, issueResolutionLookup);
 
   @BeforeEach
   void setUp() {
     when(gessieService.isEnabled()).thenReturn(true);
     doAnswer(IssueStatusTelemetryServiceTests::runOnDelivered).when(gessieService).issueStatusChanged(anyList(), any());
+    when(issueResolutionLookup.filterOpenIssues(anyString(), anyList())).thenAnswer(IssueStatusTelemetryServiceTests::returnAllIssues);
   }
 
   @Test
@@ -115,18 +122,19 @@ class IssueStatusTelemetryServiceTests {
     underTest.onMatchingSessionEnded(sessionEnded(List.of()));
 
     verify(gessieService, never()).issueStatusChanged(anyList(), any());
-    verifyNoInteractions(knownFindingsRepository);
+    verifyNoInteractions(knownFindingsRepository, issueResolutionLookup);
   }
 
   @Test
   void should_do_nothing_when_gessie_is_disabled() {
     when(gessieService.isEnabled()).thenReturn(false);
-    var issue = new IssueSummary(UUID.randomUUID(), null, "java:S1234", false);
+    var appeared = new IssueSummary(UUID.randomUUID(), null, "java:S1234", false);
+    var fixed = new IssueSummary(UUID.randomUUID(), "server-1", "java:S5678", true);
 
-    underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
+    underTest.onMatchingSessionEnded(sessionEnded(List.of(appeared), List.of(fixed)));
 
     verify(gessieService, never()).issueStatusChanged(anyList(), any());
-    verifyNoInteractions(knownFindingsRepository);
+    verifyNoInteractions(knownFindingsRepository, issueResolutionLookup);
   }
 
   @Test
@@ -171,12 +179,108 @@ class IssueStatusTelemetryServiceTests {
     verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
   }
 
+  @Test
+  void should_skip_unannounced_fixed_issues_without_resolution_lookup() {
+    var preRolloutFixed = new IssueSummary(UUID.randomUUID(), "server-1", "java:S1234", false);
+
+    underTest.onMatchingSessionEnded(sessionEnded(List.of(), List.of(preRolloutFixed)));
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
+    verifyNoInteractions(knownFindingsRepository, issueResolutionLookup);
+  }
+
+  @Test
+  void should_send_fixed_for_open_announced_issues_and_suppress_resolved_ones() {
+    var openServer = new IssueSummary(UUID.randomUUID(), "server-open", "java:S100", true);
+    var resolvedServer = new IssueSummary(UUID.randomUUID(), "server-resolved", "java:S200", true);
+    var openLocal = new IssueSummary(UUID.randomUUID(), null, "java:S300", true);
+    when(issueResolutionLookup.filterOpenIssues(CONFIG_SCOPE_ID, List.of(openServer, resolvedServer, openLocal)))
+      .thenReturn(List.of(openServer, openLocal));
+
+    underTest.onMatchingSessionEnded(sessionEnded(List.of(), List.of(openServer, resolvedServer, openLocal)));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(
+      new IssueStatusChange(openServer.id(), "server-open", "java:S100", Resolution.FIXED),
+      new IssueStatusChange(openLocal.id(), null, "java:S300", Resolution.FIXED))), any());
+    verifyNoInteractions(knownFindingsRepository);
+  }
+
+  @Test
+  void should_do_nothing_when_all_announced_fixed_issues_are_already_resolved() {
+    var resolved = new IssueSummary(UUID.randomUUID(), "server-1", "java:S1234", true);
+    when(issueResolutionLookup.filterOpenIssues(CONFIG_SCOPE_ID, List.of(resolved))).thenReturn(List.of());
+
+    underTest.onMatchingSessionEnded(sessionEnded(List.of(), List.of(resolved)));
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
+    verifyNoInteractions(knownFindingsRepository);
+  }
+
+  @Test
+  void should_batch_raised_reintroduced_and_fixed_in_one_call_and_mark_only_raised() {
+    var raised = new IssueSummary(UUID.randomUUID(), null, "java:S100", false);
+    var reintroduced = new IssueSummary(UUID.randomUUID(), "server-reintro", "java:S200", true);
+    var fixedOpenServer = new IssueSummary(UUID.randomUUID(), "server-open", "java:S300", true);
+    var fixedResolvedServer = new IssueSummary(UUID.randomUUID(), "server-resolved", "java:S400", true);
+    var fixedOpenLocal = new IssueSummary(UUID.randomUUID(), null, "java:S500", true);
+    var fixedPreRollout = new IssueSummary(UUID.randomUUID(), "server-pre", "java:S600", false);
+
+    when(issueResolutionLookup.filterOpenIssues(CONFIG_SCOPE_ID, List.of(fixedOpenServer, fixedResolvedServer, fixedOpenLocal)))
+      .thenReturn(List.of(fixedOpenServer, fixedOpenLocal));
+
+    underTest.onMatchingSessionEnded(sessionEnded(
+      List.of(raised, reintroduced),
+      List.of(fixedOpenServer, fixedResolvedServer, fixedOpenLocal, fixedPreRollout)));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(
+      new IssueStatusChange(raised.id(), null, "java:S100", Resolution.RAISED),
+      new IssueStatusChange(reintroduced.id(), "server-reintro", "java:S200", Resolution.REINTRODUCED),
+      new IssueStatusChange(fixedOpenServer.id(), "server-open", "java:S300", Resolution.FIXED),
+      new IssueStatusChange(fixedOpenLocal.id(), null, "java:S500", Resolution.FIXED))), any());
+    verify(knownFindingsRepository).markRaisedEventSent(List.of(raised.id()));
+  }
+
+  @Test
+  void should_isolate_failure_when_resolution_lookup_throws_and_still_send_appeared_issues() {
+    var raised = new IssueSummary(UUID.randomUUID(), null, "java:S100", false);
+    var fixed = new IssueSummary(UUID.randomUUID(), "server-1", "java:S200", true);
+    when(issueResolutionLookup.filterOpenIssues(CONFIG_SCOPE_ID, List.of(fixed)))
+      .thenThrow(new IllegalStateException("db closed"));
+    var event = sessionEnded(List.of(raised), List.of(fixed));
+
+    assertThatCode(() -> underTest.onMatchingSessionEnded(event)).doesNotThrowAnyException();
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(raised.id(), null, "java:S100", Resolution.RAISED))), any());
+    verify(knownFindingsRepository).markRaisedEventSent(List.of(raised.id()));
+  }
+
+  @Test
+  void should_isolate_failure_when_resolution_lookup_throws_with_only_fixed_issues() {
+    var fixed = new IssueSummary(UUID.randomUUID(), null, "java:S200", true);
+    when(issueResolutionLookup.filterOpenIssues(CONFIG_SCOPE_ID, List.of(fixed)))
+      .thenThrow(new IllegalStateException("db closed"));
+    var event = sessionEnded(List.of(), List.of(fixed));
+
+    assertThatCode(() -> underTest.onMatchingSessionEnded(event)).doesNotThrowAnyException();
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
+    verifyNoInteractions(knownFindingsRepository);
+  }
+
   private static Void runOnDelivered(InvocationOnMock invocation) {
     invocation.<Runnable>getArgument(1).run();
     return null;
   }
 
+  private static List<IssueSummary> returnAllIssues(InvocationOnMock invocation) {
+    return invocation.getArgument(1);
+  }
+
   private static MatchingSessionEndedEvent sessionEnded(List<IssueSummary> appearedIssues) {
-    return new MatchingSessionEndedEvent("configScopeId", appearedIssues.size(), 0, appearedIssues, List.of());
+    return sessionEnded(appearedIssues, List.of());
+  }
+
+  private static MatchingSessionEndedEvent sessionEnded(List<IssueSummary> appearedIssues, List<IssueSummary> fixedIssues) {
+    return new MatchingSessionEndedEvent(CONFIG_SCOPE_ID, appearedIssues.size(), fixedIssues.size(), appearedIssues, fixedIssues);
   }
 }
