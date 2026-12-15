@@ -110,34 +110,37 @@ public class GessieService {
     payloads.forEach(payload -> emit("Analytics.Editor.IdeBindingSourceObserved", payload));
   }
 
-  public boolean issueStatusChanged(List<IssueStatusChange> changes) {
+  public void issueStatusChanged(List<IssueStatusChange> changes, Runnable onDelivered) {
     if (changes.isEmpty() || issueEventExecutor.isShutdown()) {
-      return false;
+      return;
     }
-    return sendIfEnabled(() -> {
+    sendIfEnabled(() -> {
       var timestamp = currentTimestamp();
       var snapshot = List.copyOf(changes);
       var output = LOG.getTargetForCopy();
-      issueEventExecutor.execute(() -> LOG.runWithTarget(output, () -> sendIfEnabled(() -> sendIssueEvents(snapshot, timestamp))));
+      issueEventExecutor.execute(() -> LOG.runWithTarget(output, () -> sendIfEnabled(() -> sendIssueEvents(snapshot, timestamp, onDelivered))));
     });
   }
 
-  private void sendIssueEvents(List<IssueStatusChange> changes, String timestamp) {
+  private void sendIssueEvents(List<IssueStatusChange> changes, String timestamp, Runnable onDelivered) {
     if (!maySendIssueEvents()) {
       return;
     }
     var events = issueEvents(changes, timestamp);
     var request = client.postEvents(events, this::maySendIssueEvents);
     inFlightIssueRequest.set(request);
+    var delivered = false;
     try {
       // Shutdown may have started before the transport returned its future.
       if (stopIssueSends) {
         abandonIssueRequest(request);
-        return;
-      }
-      try (var response = request.get(ISSUE_REQUEST_TIMEOUT_SECONDS, SECONDS)) {
-        if (!response.isSuccessful()) {
-          LOG.debugSafely("Failed to upload issue telemetry to Gessie (HTTP {})", response.code());
+      } else {
+        try (var response = request.get(ISSUE_REQUEST_TIMEOUT_SECONDS, SECONDS)) {
+          if (response.isSuccessful()) {
+            delivered = !stopIssueSends;
+          } else {
+            LOG.debugSafely("Failed to upload issue telemetry to Gessie (HTTP {})", response.code());
+          }
         }
       }
     } catch (TimeoutException e) {
@@ -155,6 +158,9 @@ public class GessieService {
       LOG.debugSafely("Failed to upload issue telemetry to Gessie");
     } finally {
       inFlightIssueRequest.set(null);
+    }
+    if (delivered) {
+      onDelivered.run();
     }
   }
 
@@ -233,16 +239,14 @@ public class GessieService {
     return new GessieEvent(new GessieMetadata(UUID.randomUUID(), source, eventType, timestamp, "1"), payload);
   }
 
-  private boolean sendIfEnabled(Runnable send) {
+  private void sendIfEnabled(Runnable send) {
     try {
       if (isEnabled()) {
         send.run();
-        return true;
       }
     } catch (RuntimeException e) {
       // Do not log input or exception details, which may contain sensitive client data.
       LOG.debugSafely("Failed to submit Gessie telemetry event");
     }
-    return false;
   }
 }

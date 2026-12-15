@@ -124,25 +124,28 @@ class GessieServiceTests {
 
   @Test
   void should_skip_empty_issue_change_batches() {
-    assertThat(service.issueStatusChanged(List.of())).isFalse();
+    var onDelivered = mock(Runnable.class);
 
-    verifyNoInteractions(client);
+    service.issueStatusChanged(List.of(), onDelivered);
+
+    verifyNoInteractions(client, onDelivered);
   }
 
   @Test
   void should_gate_issue_change_batches_on_capability_and_current_consent() {
     List<IssueStatusChange> changes = mock();
     when(changes.isEmpty()).thenReturn(false);
+    var onDelivered = mock(Runnable.class);
 
-    assertThat(newService(false).issueStatusChanged(changes)).isFalse();
-    verifyNoInteractions(setting, client);
+    newService(false).issueStatusChanged(changes, onDelivered);
+    verifyNoInteractions(setting, client, onDelivered);
 
     when(setting.isTelemetryEnabledByUser()).thenReturn(false);
-    assertThat(service.issueStatusChanged(changes)).isFalse();
+    service.issueStatusChanged(changes, onDelivered);
 
     verify(changes, times(2)).isEmpty();
     verifyNoMoreInteractions(changes);
-    verifyNoInteractions(client);
+    verifyNoInteractions(client, onDelivered);
   }
 
   @Test
@@ -152,10 +155,15 @@ class GessieServiceTests {
     var reintroduced = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.REINTRODUCED);
     var accepted = new IssueStatusChange(UUID.randomUUID(), "another-server-issue", "java:S5678", Resolution.ACCEPTED);
     var falsePositive = new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", Resolution.FALSE_POSITIVE);
-    when(client.postEvents(anyList(), any())).thenReturn(CompletableFuture.completedFuture(mock(HttpClient.Response.class)));
+    var response = mock(HttpClient.Response.class);
+    when(response.isSuccessful()).thenReturn(true);
+    when(client.postEvents(anyList(), any())).thenReturn(CompletableFuture.completedFuture(response));
+    var onDelivered = mock(Runnable.class);
 
-    assertThat(service.issueStatusChanged(List.of(raised, fixed, reintroduced, accepted, falsePositive))).isTrue();
+    service.issueStatusChanged(List.of(raised, fixed, reintroduced, accepted, falsePositive), onDelivered);
     service.shutdown();
+
+    verify(onDelivered).run();
 
     var captor = ArgumentCaptor.<List<GessieEvent>>captor();
     verify(client).postEvents(captor.capture(), any());
@@ -177,9 +185,11 @@ class GessieServiceTests {
 
   @Test
   void should_isolate_issue_change_snapshot_failure() {
-    assertThat(service.issueStatusChanged(Collections.singletonList(null))).isFalse();
+    var onDelivered = mock(Runnable.class);
 
-    verifyNoInteractions(client);
+    service.issueStatusChanged(Collections.singletonList(null), onDelivered);
+
+    verifyNoInteractions(client, onDelivered);
   }
 
   @Test

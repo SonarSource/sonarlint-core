@@ -147,10 +147,10 @@ class GessieIntegrationMediumTests {
       .inScenario("Issue batch retry").whenScenarioStateIs(Scenario.STARTED).willSetStateTo(FAILED_ONCE)
       .willReturn(aResponse().withStatus(503).withHeader("Retry-After", "1")));
 
-    service.issueStatusChanged(List.of(first, issueChange()));
+    service.issueStatusChanged(List.of(first, issueChange()), () -> {});
     await().untilAsserted(() -> gessieEndpointMock.verify(postRequestedFor(urlEqualTo(IDE_ENDPOINT))
       .withRequestBody(containing(first.issueKeyFromIde().toString()))));
-    service.issueStatusChanged(List.of(next));
+    service.issueStatusChanged(List.of(next), () -> {});
 
     verifyBatchAttempts(first, 2, next);
   }
@@ -163,8 +163,8 @@ class GessieIntegrationMediumTests {
     gessieEndpointMock.stubFor(post(IDE_ENDPOINT).withRequestBody(containing(first.issueKeyFromIde().toString()))
       .willReturn(aResponse().withStatus(503)));
 
-    service.issueStatusChanged(List.of(first));
-    service.issueStatusChanged(List.of(next));
+    service.issueStatusChanged(List.of(first), () -> {});
+    service.issueStatusChanged(List.of(next), () -> {});
 
     verifyBatchAttempts(first, 3, next);
   }
@@ -176,7 +176,7 @@ class GessieIntegrationMediumTests {
     gessieEndpointMock.stubFor(post(IDE_ENDPOINT).withRequestBody(batch)
       .willReturn(aResponse().withStatus(503).withHeader("Retry-After", "2")));
 
-    service.issueStatusChanged(List.of(issueChange()));
+    service.issueStatusChanged(List.of(issueChange()), () -> {});
     var request = postRequestedFor(urlEqualTo(IDE_ENDPOINT)).withRequestBody(batch);
     await().untilAsserted(() -> gessieEndpointMock.verify(1, request));
     service.shutdown();

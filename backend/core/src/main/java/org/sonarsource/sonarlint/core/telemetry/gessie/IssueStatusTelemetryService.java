@@ -49,20 +49,17 @@ public class IssueStatusTelemetryService {
     var changes = appearedIssues.stream()
       .map(IssueStatusTelemetryService::toStatusChange)
       .toList();
-    var submitted = gessieService.issueStatusChanged(changes);
-    if (!submitted) {
-      return;
-    }
     var raisedIds = appearedIssues.stream()
       .filter(IssueStatusTelemetryService::isFirstRaise)
       .map(AppearedIssue::id)
       .toList();
-    if (!raisedIds.isEmpty()) {
-      markRaisedEventSentSafely(raisedIds);
-    }
+    gessieService.issueStatusChanged(changes, () -> markRaisedEventSentSafely(raisedIds));
   }
 
   private void markRaisedEventSentSafely(List<UUID> raisedIds) {
+    if (raisedIds.isEmpty()) {
+      return;
+    }
     try {
       knownFindingsRepository.markRaisedEventSent(raisedIds);
     } catch (RuntimeException e) {

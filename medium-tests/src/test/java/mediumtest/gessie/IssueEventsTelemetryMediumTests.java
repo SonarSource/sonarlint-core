@@ -54,6 +54,7 @@ import utils.TestPlugin;
 import utils.TrackedAnalysisWorkspace;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -100,44 +101,42 @@ class IssueEventsTelemetryMediumTests {
     var firstIssue = singleIssue(issuesByFile, firstFile.toUri());
     var secondIssue = singleIssue(issuesByFile, secondFile.toUri());
 
-    await().untilAsserted(() -> assertThat(issueBatches()).hasSize(1));
+    await().untilAsserted(() -> assertIssueBatchCount(1));
     assertThat(issueBatches().getFirst()).containsExactlyInAnyOrder(
       new IssueEventRecord(firstIssue.getId(), null, TODO_RULE_KEY, "raised"),
       new IssueEventRecord(secondIssue.getId(), null, TODO_RULE_KEY, "raised"));
-    assertThat(workspace.loadKnownIssues(baseDir.relativize(firstFile)))
-      .extracting(KnownFinding::getId, KnownFinding::isRaisedEventSent)
-      .containsExactly(tuple(firstIssue.getId(), true));
-    assertThat(workspace.loadKnownIssues(baseDir.relativize(secondFile)))
-      .extracting(KnownFinding::getId, KnownFinding::isRaisedEventSent)
-      .containsExactly(tuple(secondIssue.getId(), true));
+    await().untilAsserted(() -> assertKnownIssueRaisedSent(workspace, baseDir.relativize(firstFile), firstIssue.getId(), true));
+    await().untilAsserted(() -> assertKnownIssueRaisedSent(workspace, baseDir.relativize(secondFile), secondIssue.getId(), true));
   }
 
   @SonarLintTest
   void should_not_send_raised_again_when_same_file_is_analyzed_twice(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var filePath = createFile(baseDir, "file.py", "# TODO try this\n");
     var fileUri = filePath.toUri();
+    var relativePath = baseDir.relativize(filePath);
     var workspace = startStandalonePython(harness, baseDir, filePath);
 
     var firstIssue = workspace.analyzeSingleIssue(fileUri);
-    await().untilAsserted(() -> assertThat(issueBatches()).hasSize(1));
+    await().untilAsserted(() -> assertIssueBatchCount(1));
+    await().untilAsserted(() -> assertKnownIssueRaisedSent(workspace, relativePath, firstIssue.getId(), true));
     endpoint.resetRequests();
 
     var secondIssue = workspace.analyzeSingleIssue(fileUri);
 
     assertThat(secondIssue.getId()).isEqualTo(firstIssue.getId());
     assertNoIssueBatches();
-    assertThat(workspace.loadKnownIssues(baseDir.relativize(filePath)))
-      .extracting(KnownFinding::getId, KnownFinding::isRaisedEventSent)
-      .containsExactly(tuple(firstIssue.getId(), true));
+    assertKnownIssueRaisedSent(workspace, relativePath, firstIssue.getId(), true);
   }
 
   @SonarLintTest
   void should_send_reintroduced_with_same_issue_id_when_announced_fixed_issue_reappears(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var filePath = createFile(baseDir, "file.py", "# TODO try this\n");
     var fileUri = filePath.toUri();
+    var relativePath = baseDir.relativize(filePath);
     var workspace = startStandalonePython(harness, baseDir, filePath);
     var originalIssue = workspace.analyzeSingleIssue(fileUri);
-    await().untilAsserted(() -> assertThat(issueBatches()).hasSize(1));
+    await().untilAsserted(() -> assertIssueBatchCount(1));
+    await().untilAsserted(() -> assertKnownIssueRaisedSent(workspace, relativePath, originalIssue.getId(), true));
 
     editFile(baseDir, "file.py", "print('hello')\n");
     assertThat(workspace.analyzeAllIssues(fileUri)).isEmpty();
@@ -147,25 +146,24 @@ class IssueEventsTelemetryMediumTests {
     var reintroducedIssue = workspace.analyzeSingleIssue(fileUri);
 
     assertThat(reintroducedIssue.getId()).isEqualTo(originalIssue.getId());
-    await().untilAsserted(() -> assertThat(issueBatches()).hasSize(1));
+    await().untilAsserted(() -> assertIssueBatchCount(1));
     assertThat(issueBatches().getFirst()).containsExactly(
       new IssueEventRecord(originalIssue.getId(), null, TODO_RULE_KEY, "reintroduced"));
-    assertThat(workspace.loadKnownIssues(baseDir.relativize(filePath)))
-      .extracting(KnownFinding::getId, KnownFinding::getFixedAt, KnownFinding::isRaisedEventSent)
-      .containsExactly(tuple(originalIssue.getId(), null, true));
+    assertKnownIssueReappeared(workspace, relativePath, originalIssue.getId(), true);
   }
 
   @SonarLintTest
   void should_send_raised_and_mark_sent_when_pre_rollout_fixed_issue_reappears(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var filePath = createFile(baseDir, "file.py", "# TODO try this\n");
     var fileUri = filePath.toUri();
+    var relativePath = baseDir.relativize(filePath);
     var workspace = startStandalonePython(harness, baseDir, filePath);
     setTelemetryEnabled(workspace.backend(), false);
 
     var originalIssue = workspace.analyzeSingleIssue(fileUri);
     editFile(baseDir, "file.py", "print('hello')\n");
     assertThat(workspace.analyzeAllIssues(fileUri)).isEmpty();
-    assertThat(workspace.loadKnownIssues(baseDir.relativize(filePath)))
+    assertThat(workspace.loadKnownIssues(relativePath))
       .singleElement()
       .satisfies(known -> assertPreRolloutFixedIssue(known, originalIssue.getId()));
     assertNoIssueBatches();
@@ -175,12 +173,42 @@ class IssueEventsTelemetryMediumTests {
     var returningIssue = workspace.analyzeSingleIssue(fileUri);
 
     assertThat(returningIssue.getId()).isEqualTo(originalIssue.getId());
-    await().untilAsserted(() -> assertThat(issueBatches()).hasSize(1));
+    await().untilAsserted(() -> assertIssueBatchCount(1));
     assertThat(issueBatches().getFirst()).containsExactly(
       new IssueEventRecord(originalIssue.getId(), null, TODO_RULE_KEY, "raised"));
-    assertThat(workspace.loadKnownIssues(baseDir.relativize(filePath)))
-      .extracting(KnownFinding::getId, KnownFinding::getFixedAt, KnownFinding::isRaisedEventSent)
-      .containsExactly(tuple(originalIssue.getId(), null, true));
+    await().untilAsserted(() -> assertKnownIssueReappeared(workspace, relativePath, originalIssue.getId(), true));
+  }
+
+  @SonarLintTest
+  void should_keep_raised_event_sent_false_when_gessie_returns_503(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    endpoint.stubFor(post("/ide")
+      .withRequestBody(matchingJsonPath("$.events"))
+      .willReturn(aResponse().withStatus(503)));
+    var filePath = createFile(baseDir, "file.py", "# TODO try this\n");
+    var fileUri = filePath.toUri();
+    var relativePath = baseDir.relativize(filePath);
+    var workspace = startStandalonePython(harness, baseDir, filePath);
+
+    var originalIssue = workspace.analyzeSingleIssue(fileUri);
+
+    await().untilAsserted(() -> assertIssueBatchCount(3));
+    assertKnownIssueRaisedSent(workspace, relativePath, originalIssue.getId(), false);
+
+    endpoint.stubFor(post("/ide")
+      .withRequestBody(matchingJsonPath("$.events"))
+      .willReturn(aResponse().withStatus(202)));
+    endpoint.resetRequests();
+
+    editFile(baseDir, "file.py", "print('hello')\n");
+    assertThat(workspace.analyzeAllIssues(fileUri)).isEmpty();
+    editFile(baseDir, "file.py", "# TODO try this\n");
+    var returningIssue = workspace.analyzeSingleIssue(fileUri);
+
+    assertThat(returningIssue.getId()).isEqualTo(originalIssue.getId());
+    await().untilAsserted(() -> assertIssueBatchCount(1));
+    assertThat(issueBatches().getFirst()).containsExactly(
+      new IssueEventRecord(originalIssue.getId(), null, TODO_RULE_KEY, "raised"));
+    await().untilAsserted(() -> assertKnownIssueReappeared(workspace, relativePath, originalIssue.getId(), true));
   }
 
   @SonarLintTest
@@ -230,16 +258,12 @@ class IssueEventsTelemetryMediumTests {
     var localOnly = findIssueByServerKey(raisedIssues, null);
     assertThat(resolvedMatched.isResolved()).isTrue();
 
-    await().untilAsserted(() -> assertThat(issueBatches()).hasSize(1));
+    await().untilAsserted(() -> assertIssueBatchCount(1));
     assertThat(issueBatches().getFirst()).containsExactlyInAnyOrder(
       new IssueEventRecord(openMatched.getId(), "server-open", TODO_RULE_KEY, "raised"),
       new IssueEventRecord(localOnly.getId(), null, TODO_RULE_KEY, "raised"));
-    assertThat(workspace.loadKnownIssues(baseDir.relativize(filePath)))
-      .extracting(KnownFinding::getId, KnownFinding::isRaisedEventSent)
-      .containsExactlyInAnyOrder(
-        tuple(openMatched.getId(), true),
-        tuple(resolvedMatched.getId(), false),
-        tuple(localOnly.getId(), true));
+    var relativePath = baseDir.relativize(filePath);
+    await().untilAsserted(() -> assertConnectedKnownIssuesRaisedSent(workspace, relativePath, openMatched.getId(), resolvedMatched.getId(), localOnly.getId()));
   }
 
   @SonarLintTest
@@ -375,6 +399,31 @@ class IssueEventsTelemetryMediumTests {
       .filter(issue -> Objects.equals(issue.getServerKey(), serverKey))
       .findFirst()
       .orElseThrow();
+  }
+
+  private static void assertIssueBatchCount(int expectedCount) {
+    assertThat(issueBatches()).hasSize(expectedCount);
+  }
+
+  private static void assertKnownIssueRaisedSent(TrackedAnalysisWorkspace workspace, Path relativePath, UUID expectedId, boolean expectedRaisedEventSent) {
+    assertThat(workspace.loadKnownIssues(relativePath))
+      .extracting(KnownFinding::getId, KnownFinding::isRaisedEventSent)
+      .containsExactly(tuple(expectedId, expectedRaisedEventSent));
+  }
+
+  private static void assertKnownIssueReappeared(TrackedAnalysisWorkspace workspace, Path relativePath, UUID expectedId, boolean expectedRaisedEventSent) {
+    assertThat(workspace.loadKnownIssues(relativePath))
+      .extracting(KnownFinding::getId, KnownFinding::getFixedAt, KnownFinding::isRaisedEventSent)
+      .containsExactly(tuple(expectedId, null, expectedRaisedEventSent));
+  }
+
+  private static void assertConnectedKnownIssuesRaisedSent(TrackedAnalysisWorkspace workspace, Path relativePath, UUID openId, UUID resolvedId, UUID localId) {
+    assertThat(workspace.loadKnownIssues(relativePath))
+      .extracting(KnownFinding::getId, KnownFinding::isRaisedEventSent)
+      .containsExactlyInAnyOrder(
+        tuple(openId, true),
+        tuple(resolvedId, false),
+        tuple(localId, true));
   }
 
   private static void assertPreRolloutFixedIssue(KnownFinding known, UUID expectedId) {

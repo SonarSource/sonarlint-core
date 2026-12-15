@@ -23,13 +23,19 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.invocation.InvocationOnMock;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.AppearedIssue;
 import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepository;
 import org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange.Resolution;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -46,7 +52,7 @@ class IssueStatusTelemetryServiceTests {
   @BeforeEach
   void setUp() {
     when(gessieService.isEnabled()).thenReturn(true);
-    when(gessieService.issueStatusChanged(anyList())).thenReturn(true);
+    doAnswer(IssueStatusTelemetryServiceTests::runOnDelivered).when(gessieService).issueStatusChanged(anyList(), any());
   }
 
   @Test
@@ -56,7 +62,7 @@ class IssueStatusTelemetryServiceTests {
 
     underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
 
-    verify(gessieService).issueStatusChanged(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.RAISED)));
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.RAISED))), any());
     verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
   }
 
@@ -67,7 +73,7 @@ class IssueStatusTelemetryServiceTests {
 
     underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
 
-    verify(gessieService).issueStatusChanged(List.of(new IssueStatusChange(issueId, "server-key-1", "java:S1234", Resolution.RAISED)));
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, "server-key-1", "java:S1234", Resolution.RAISED))), any());
     verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
   }
 
@@ -78,7 +84,7 @@ class IssueStatusTelemetryServiceTests {
 
     underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
 
-    verify(gessieService).issueStatusChanged(List.of(new IssueStatusChange(issueId, "server-key-2", "java:S1234", Resolution.REINTRODUCED)));
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, "server-key-2", "java:S1234", Resolution.REINTRODUCED))), any());
     verifyNoInteractions(knownFindingsRepository);
   }
 
@@ -96,11 +102,11 @@ class IssueStatusTelemetryServiceTests {
 
     underTest.onMatchingSessionEnded(sessionEnded(issues));
 
-    verify(gessieService).issueStatusChanged(List.of(
+    verify(gessieService).issueStatusChanged(eq(List.of(
       new IssueStatusChange(newLocalId, null, "java:S100", Resolution.RAISED),
       new IssueStatusChange(newServerId, "server-1", "java:S200", Resolution.RAISED),
       new IssueStatusChange(reintroducedId, null, "java:S300", Resolution.REINTRODUCED),
-      new IssueStatusChange(preRolloutFixedId, "server-2", "java:S400", Resolution.RAISED)));
+      new IssueStatusChange(preRolloutFixedId, "server-2", "java:S400", Resolution.RAISED))), any());
     verify(knownFindingsRepository).markRaisedEventSent(List.of(newLocalId, newServerId, preRolloutFixedId));
   }
 
@@ -108,7 +114,7 @@ class IssueStatusTelemetryServiceTests {
   void should_do_nothing_when_no_issues_appeared() {
     underTest.onMatchingSessionEnded(sessionEnded(List.of()));
 
-    verify(gessieService, never()).issueStatusChanged(anyList());
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
     verifyNoInteractions(knownFindingsRepository);
   }
 
@@ -119,20 +125,37 @@ class IssueStatusTelemetryServiceTests {
 
     underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
 
-    verify(gessieService, never()).issueStatusChanged(anyList());
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
     verifyNoInteractions(knownFindingsRepository);
   }
 
   @Test
-  void should_not_mark_raised_event_sent_when_gessie_does_not_accept_the_batch() {
-    when(gessieService.issueStatusChanged(anyList())).thenReturn(false);
+  void should_not_mark_raised_event_sent_when_gessie_delivery_fails() {
+    doNothing().when(gessieService).issueStatusChanged(anyList(), any());
     var issueId = UUID.randomUUID();
     var issue = new AppearedIssue(issueId, null, "java:S1234", false);
 
     underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
 
-    verify(gessieService).issueStatusChanged(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.RAISED)));
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.RAISED))), any());
     verifyNoInteractions(knownFindingsRepository);
+  }
+
+  @Test
+  void should_mark_raised_event_sent_only_after_delivery_succeeds() {
+    doNothing().when(gessieService).issueStatusChanged(anyList(), any());
+    var issueId = UUID.randomUUID();
+    var issue = new AppearedIssue(issueId, null, "java:S1234", false);
+
+    underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
+
+    var onDelivered = ArgumentCaptor.forClass(Runnable.class);
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.RAISED))), onDelivered.capture());
+    verifyNoInteractions(knownFindingsRepository);
+
+    onDelivered.getValue().run();
+
+    verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
   }
 
   @Test
@@ -144,8 +167,13 @@ class IssueStatusTelemetryServiceTests {
 
     assertThatCode(() -> underTest.onMatchingSessionEnded(event)).doesNotThrowAnyException();
 
-    verify(gessieService).issueStatusChanged(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.RAISED)));
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.RAISED))), any());
     verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
+  }
+
+  private static Void runOnDelivered(InvocationOnMock invocation) {
+    invocation.<Runnable>getArgument(1).run();
+    return null;
   }
 
   private static MatchingSessionEndedEvent sessionEnded(List<AppearedIssue> appearedIssues) {
