@@ -3,8 +3,10 @@
 # Regenerates backend/core/src/main/resources/ondemand/<pluginKey>.resources.json for a ZIP plugin published on
 # binaries.sonarsource.com (SLCORE-2822). Run it every time the version of a ZIP plugin is bumped.
 #
-#   scripts/update-ondemand-resources.sh <pluginKey> <version>
+#   scripts/update-ondemand-resources.sh <pluginKey> <version> [<artifactId>]
 #   scripts/update-ondemand-resources.sh javascript 14.7.0.46738
+#
+# <artifactId> defaults to sonar-<pluginKey>-plugin-zip.
 #
 # 1. downloads <aid>-<version>.zip and <aid>-<version>.zip.asc
 # 2. verifies the ZIP signature with the public keys bundled in SLCore, and stops on failure
@@ -13,8 +15,8 @@
 # Requires: curl, gpg, unzip, jq, sha256sum. BINARIES_URL overrides https://binaries.sonarsource.com (tests only).
 set -euo pipefail
 
-if [[ $# -ne 2 ]]; then
-  echo "Usage: $0 <pluginKey> <version>" >&2
+if [[ $# -lt 2 || $# -gt 3 ]]; then
+  echo "Usage: $0 <pluginKey> <version> [<artifactId>]" >&2
   exit 2
 fi
 plugin_key=$1
@@ -23,7 +25,7 @@ version=$2
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 ondemand="$root/backend/core/src/main/resources/ondemand"
 base_url=${BINARIES_URL:-https://binaries.sonarsource.com}
-artifact_id="sonar-${plugin_key}-plugin-zip"
+artifact_id=${3:-sonar-${plugin_key}-plugin-zip}
 url="$base_url/Distribution/$artifact_id/$artifact_id-$version"
 
 work=$(mktemp -d)
