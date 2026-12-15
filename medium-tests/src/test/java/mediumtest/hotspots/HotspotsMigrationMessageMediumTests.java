@@ -32,6 +32,7 @@ import org.sonarsource.sonarlint.core.test.utils.storage.ProjectStorageFixture.P
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static mediumtest.hotspots.HotspotPlugins.javaPlugin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -70,7 +71,7 @@ class HotspotsMigrationMessageMediumTests {
     var server = harness.newFakeSonarQubeServer().withProject(PROJECT_KEY, project -> project.withBranch("main")).start();
     var client = harness.newFakeClient().withMatchedBranch(CONFIG_SCOPE_ID, "main").build();
 
-    var backend = harness.newBackend()
+    harness.newBackend()
       .withConnectedEmbeddedPluginAndEnabledLanguage(plugin)
       .withSonarQubeConnection(CONNECTION_ID, server, storage -> storage.withPlugin(plugin))
       .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)
@@ -79,8 +80,7 @@ class HotspotsMigrationMessageMediumTests {
 
     client.waitForSynchronization();
     await().untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope(CONFIG_SCOPE_ID)).containsExactly(false));
-    backend.shutdown().join();
-    assertThat(client.getHotspotsMigrationMessagesForScope(CONFIG_SCOPE_ID)).isEmpty();
+    await().during(2, SECONDS).atMost(5, SECONDS).untilAsserted(() -> assertThat(client.getHotspotsMigrationMessagesForScope(CONFIG_SCOPE_ID)).isEmpty());
   }
 
   @SonarLintTest
@@ -89,7 +89,7 @@ class HotspotsMigrationMessageMediumTests {
     var server = harness.newFakeSonarQubeServer().withProject(PROJECT_KEY, withHotspot(HotspotReviewStatus.TO_REVIEW)).start();
     var client = harness.newFakeClient().withMatchedBranch(CONFIG_SCOPE_ID, "main").build();
 
-    var backend = harness.newBackend()
+    harness.newBackend()
       .withConnectedEmbeddedPluginAndEnabledLanguage(plugin)
       .withSonarQubeConnection(CONNECTION_ID, server, storage -> storage.withPlugin(plugin))
       .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)
@@ -98,8 +98,7 @@ class HotspotsMigrationMessageMediumTests {
 
     client.waitForSynchronization();
     await().untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope(CONFIG_SCOPE_ID)).containsExactly(true));
-    backend.shutdown().join();
-    assertThat(client.getHotspotsMigrationMessagesForScope(CONFIG_SCOPE_ID)).isEmpty();
+    await().during(2, SECONDS).atMost(5, SECONDS).untilAsserted(() -> assertThat(client.getHotspotsMigrationMessagesForScope(CONFIG_SCOPE_ID)).isEmpty());
   }
 
   @SonarLintTest
@@ -109,7 +108,7 @@ class HotspotsMigrationMessageMediumTests {
     server.getMockServer().stubFor(get(urlPathMatching("/api/hotspots/.*")).willReturn(aResponse().withStatus(404)));
     var client = harness.newFakeClient().withMatchedBranch(CONFIG_SCOPE_ID, "main").build();
 
-    var backend = harness.newBackend()
+    harness.newBackend()
       .withConnectedEmbeddedPluginAndEnabledLanguage(plugin)
       .withSonarQubeConnection(CONNECTION_ID, server, storage -> storage.withPlugin(plugin).withProject(PROJECT_KEY, withStoredHotspot()))
       .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)
@@ -118,8 +117,7 @@ class HotspotsMigrationMessageMediumTests {
 
     client.waitForSynchronization();
     await().untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope(CONFIG_SCOPE_ID)).endsWith(false));
-    backend.shutdown().join();
-    assertThat(client.getHotspotsMigrationMessagesForScope(CONFIG_SCOPE_ID)).isEmpty();
+    await().during(2, SECONDS).atMost(5, SECONDS).untilAsserted(() -> assertThat(client.getHotspotsMigrationMessagesForScope(CONFIG_SCOPE_ID)).isEmpty());
   }
 
   @SonarLintTest
@@ -128,7 +126,7 @@ class HotspotsMigrationMessageMediumTests {
     var server = harness.newFakeSonarQubeServer().withProject(PROJECT_KEY, project -> project.withBranch("main")).start();
     var client = harness.newFakeClient().withMatchedBranch(CONFIG_SCOPE_ID, "main").build();
 
-    var backend = harness.newBackend()
+    harness.newBackend()
       .withConnectedEmbeddedPluginAndEnabledLanguage(plugin)
       .withSonarQubeConnection(CONNECTION_ID, server, storage -> storage.withPlugin(plugin).withProject(PROJECT_KEY, withStoredHotspot()))
       .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)
@@ -137,8 +135,7 @@ class HotspotsMigrationMessageMediumTests {
 
     client.waitForSynchronization();
     await().untilAsserted(() -> assertThat(client.getHotspotsAvailabilityHistoryForScope(CONFIG_SCOPE_ID)).containsExactly(false));
-    backend.shutdown().join();
-    assertThat(client.getHotspotsMigrationMessagesForScope(CONFIG_SCOPE_ID)).isEmpty();
+    await().during(2, SECONDS).atMost(5, SECONDS).untilAsserted(() -> assertThat(client.getHotspotsMigrationMessagesForScope(CONFIG_SCOPE_ID)).isEmpty());
   }
 
   private static UnaryOperator<ServerProjectBuilder> withHotspot(HotspotReviewStatus status) {
