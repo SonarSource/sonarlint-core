@@ -181,7 +181,11 @@ class BinariesArtifactTest {
       var manifest = ResourcesManifest.load(pluginKey).orElseThrow();
       assertThat(manifest.version()).as(name).isEqualTo(artifact.get().version());
       assertThat(manifest.jar().path()).as(name).startsWith("plugin/").endsWith(manifest.version() + ".jar");
-      assertThat(manifest.resources()).as(name).allSatisfy(resource -> {
+      assertThat(manifest.jar().hash()).as(name).matches("[0-9a-f]{64}");
+      assertThat(manifest.jar().size()).as(name).isPositive();
+      assertThat(artifact.get().downloadUrl()).as(name).endsWith("/" + manifest.jar().path());
+      assertThat(artifact.get().signatureResourcePath()).as(name + " is checked by its hashes, not by a signature").isNull();
+      assertThat(manifest.resources()).as(name).isNotEmpty().allSatisfy(resource -> {
         assertThat(resource.hash()).matches("[0-9a-f]{64}");
         assertThat(resource.size()).isNotNegative();
       });

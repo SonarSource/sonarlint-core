@@ -52,19 +52,25 @@ if [[ ${#jars[@]} -ne 1 || ! -f ${jars[0]} ]]; then
 fi
 
 entry() { # <file> <path in the manifest>
-  jq -n --arg path "$2" --arg hash "$(sha256sum "$1" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$1")" \
-    '{path: $path, hash: $hash, size: $size}'
+  local hash size
+  hash=$(sha256sum "$1" | cut -d' ' -f1)
+  size=$(wc -c < "$1" | tr -d ' ')
+  jq -n --arg path "$2" --arg hash "$hash" --argjson size "$size" '{path: $path, hash: $hash, size: $size}'
 }
 
 jar_entry=$(entry "${jars[0]}" "plugin/$(basename "${jars[0]}")")
-resources=$(
-  cd "$work/content/resources" 2>/dev/null && find . -type f | sed 's|^\./||' | LC_ALL=C sort | while read -r file; do
-    entry "$work/content/resources/$file" "$file"
-  done | jq -s '.'
-) || resources='[]'
-[[ -n $resources ]] || resources='[]'
+resources='[]'
+if [[ -d "$work/content/resources" ]]; then
+  resources=$(
+    cd "$work/content/resources"
+    find . -type f | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r file; do
+      entry "$work/content/resources/$file" "$file" || exit 1
+    done | jq -s '.'
+  )
+fi
 
 target="$ondemand/$plugin_key.resources.json"
 jq -n --arg version "$version" --argjson jar "$jar_entry" --argjson resources "$resources" \
-  '{version: $version, jar: $jar, resources: $resources}' > "$target"
+  '{version: $version, jar: $jar, resources: $resources}' > "$work/manifest.json"
+mv "$work/manifest.json" "$target"
 echo "Written $target"
