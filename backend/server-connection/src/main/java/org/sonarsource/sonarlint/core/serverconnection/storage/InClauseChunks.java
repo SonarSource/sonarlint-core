@@ -25,7 +25,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 
 public final class InClauseChunks {
@@ -41,10 +40,6 @@ public final class InClauseChunks {
    */
   public static <T> void forEachChunk(Collection<T> values, Consumer<List<T>> action) {
     chunks(values).forEach(action);
-  }
-
-  public static <T> int sumByChunk(Collection<T> values, ToIntFunction<List<T>> action) {
-    return chunks(values).stream().mapToInt(action).sum();
   }
 
   public static <T, R> Set<R> collectToSet(Collection<T> values, Function<List<T>, Collection<R>> action) {

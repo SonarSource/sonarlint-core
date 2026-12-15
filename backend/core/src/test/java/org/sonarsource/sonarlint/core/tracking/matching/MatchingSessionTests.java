@@ -32,7 +32,7 @@ import org.sonarsource.sonarlint.core.commons.CleanCodeAttribute;
 import org.sonarsource.sonarlint.core.commons.IssueSeverity;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.commons.RuleType;
-import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.AppearedIssue;
+import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.IssueSummary;
 import org.sonarsource.sonarlint.core.tracking.KnownFindings;
 import org.sonarsource.sonarlint.core.tracking.TrackedIssue;
 
@@ -204,7 +204,7 @@ class MatchingSessionTests {
     var issue = trackedIssue(UUID.randomUUID(), "server-1", "rule:A", false);
 
     assertThat(session.appearedOpenIssues(Map.of(FILE, List.of(issue))))
-      .containsExactly(new AppearedIssue(issue.getId(), "server-1", "rule:A", false));
+      .containsExactly(new IssueSummary(issue.getId(), "server-1", "rule:A", false));
   }
 
   @Test
@@ -229,8 +229,8 @@ class MatchingSessionTests {
       trackedIssue(preRolloutFixed.getId(), null, "rule:B", false));
 
     assertThat(session.appearedOpenIssues(Map.of(FILE, issues))).containsExactly(
-      new AppearedIssue(announcedFixed.getId(), "server-1", "rule:A", true),
-      new AppearedIssue(preRolloutFixed.getId(), null, "rule:B", false));
+      new IssueSummary(announcedFixed.getId(), "server-1", "rule:A", true),
+      new IssueSummary(preRolloutFixed.getId(), null, "rule:B", false));
   }
 
   @Test
@@ -261,8 +261,8 @@ class MatchingSessionTests {
       otherFile, List.of(trackedIssue(activeInOtherFile.getId(), null, "rule:B", false), newInOtherFile));
 
     assertThat(session.appearedOpenIssues(issuesByFile)).containsExactlyInAnyOrder(
-      new AppearedIssue(fixedInFile.getId(), null, "rule:A", true),
-      new AppearedIssue(newInOtherFile.getId(), null, "rule:A", false));
+      new IssueSummary(fixedInFile.getId(), null, "rule:A", true),
+      new IssueSummary(newInOtherFile.getId(), null, "rule:A", false));
   }
 
   @Test

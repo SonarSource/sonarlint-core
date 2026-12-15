@@ -23,14 +23,15 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.jooq.Configuration;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.commons.KnownFindingType;
 
 import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.KNOWN_FINDINGS;
+import static org.sonarsource.sonarlint.core.serverconnection.storage.InClauseChunks.collectToSet;
 import static org.sonarsource.sonarlint.core.serverconnection.storage.InClauseChunks.forEachChunk;
-import static org.sonarsource.sonarlint.core.serverconnection.storage.InClauseChunks.sumByChunk;
 
 public class KnownFindingsTransaction {
 
@@ -48,20 +49,21 @@ public class KnownFindingsTransaction {
     storeKnownFindings(configurationScopeId, clientRelativePath, newKnownSecurityHotspots, KnownFindingType.HOTSPOT);
   }
 
-  public int markAsFixed(Collection<UUID> ids, Instant fixedAt) {
-    return sumByChunk(ids, chunk -> markChunkAsFixed(chunk, fixedAt));
+  public Set<UUID> markAsFixed(Collection<UUID> ids, Instant fixedAt) {
+    return collectToSet(ids, chunk -> markChunkAsFixed(chunk, fixedAt));
   }
 
   public void markRaisedEventSent(Collection<UUID> ids) {
     forEachChunk(ids, this::markChunkRaisedEventSent);
   }
 
-  private int markChunkAsFixed(List<UUID> ids, Instant fixedAt) {
+  private List<UUID> markChunkAsFixed(List<UUID> ids, Instant fixedAt) {
     return trx.dsl()
       .update(KNOWN_FINDINGS)
       .set(KNOWN_FINDINGS.FIXED_AT, fixedAt)
       .where(KNOWN_FINDINGS.ID.in(ids).and(KNOWN_FINDINGS.FIXED_AT.isNull()))
-      .execute();
+      .returningResult(KNOWN_FINDINGS.ID)
+      .fetch(KNOWN_FINDINGS.ID);
   }
 
   private void markChunkRaisedEventSent(List<UUID> ids) {

@@ -20,12 +20,16 @@
 package org.sonarsource.sonarlint.core.tracking;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.analysis.RawIssue;
 import org.sonarsource.sonarlint.core.commons.IssueStatus;
+import org.sonarsource.sonarlint.core.commons.KnownFinding;
+import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.IssueSummary;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.issue.ResolutionStatus;
 
 import static org.sonarsource.sonarlint.core.tracking.TextRangeUtils.getLineWithHash;
@@ -49,6 +53,20 @@ public class IssueMapper {
 
   public static ResolutionStatus mapStatus(@Nullable IssueStatus status) {
     return STATUS_MAPPING.get(status);
+  }
+
+  public static IssueSummary toIssueSummary(TrackedIssue issue, boolean raisedEventSent) {
+    return new IssueSummary(issue.getId(), issue.getServerKey(), issue.getRuleKey(), raisedEventSent);
+  }
+
+  public static IssueSummary toIssueSummary(KnownFinding finding) {
+    return new IssueSummary(finding.getId(), finding.getServerKey(), finding.getRuleKey(), finding.isRaisedEventSent());
+  }
+
+  public static List<IssueSummary> toIssueSummaries(Collection<KnownFinding> findings) {
+    return findings.stream()
+      .map(IssueMapper::toIssueSummary)
+      .toList();
   }
 
   private static EnumMap<IssueStatus, ResolutionStatus> statusMapping() {

@@ -23,7 +23,7 @@ import java.util.List;
 import java.util.UUID;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent;
-import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.AppearedIssue;
+import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.IssueSummary;
 import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepository;
 import org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange.Resolution;
 import org.springframework.context.event.EventListener;
@@ -51,7 +51,7 @@ public class IssueStatusTelemetryService {
       .toList();
     var raisedIds = appearedIssues.stream()
       .filter(IssueStatusTelemetryService::isFirstRaise)
-      .map(AppearedIssue::id)
+      .map(IssueSummary::id)
       .toList();
     gessieService.issueStatusChanged(changes, () -> markRaisedEventSentSafely(raisedIds));
   }
@@ -67,12 +67,12 @@ public class IssueStatusTelemetryService {
     }
   }
 
-  private static IssueStatusChange toStatusChange(AppearedIssue issue) {
+  private static IssueStatusChange toStatusChange(IssueSummary issue) {
     var resolution = issue.raisedEventSent() ? Resolution.REINTRODUCED : Resolution.RAISED;
     return new IssueStatusChange(issue.id(), issue.serverKey(), issue.ruleKey(), resolution);
   }
 
-  private static boolean isFirstRaise(AppearedIssue issue) {
+  private static boolean isFirstRaise(IssueSummary issue) {
     return !issue.raisedEventSent();
   }
 }

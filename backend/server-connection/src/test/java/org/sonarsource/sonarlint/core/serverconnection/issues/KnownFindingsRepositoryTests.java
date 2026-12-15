@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
@@ -192,21 +193,21 @@ class KnownFindingsRepositoryTests {
   }
 
   @Test
-  void should_return_the_number_of_findings_that_changed_when_marking_as_fixed() {
+  void should_return_only_the_ids_of_findings_that_changed_when_marking_as_fixed() {
     var path = Path.of("path");
     var activeId = UUID.randomUUID();
     var alreadyFixedId = UUID.randomUUID();
     repo.storeKnownIssues("configScope", path, List.of(newFinding(activeId), newFinding(alreadyFixedId)));
     repo.markAsFixed(List.of(alreadyFixedId), FIXED_AT);
 
-    var updatedCount = repo.markAsFixed(List.of(activeId, alreadyFixedId, UUID.randomUUID()), FIXED_AT.plusSeconds(3600));
+    var updatedIds = repo.markAsFixed(List.of(activeId, alreadyFixedId, UUID.randomUUID()), FIXED_AT.plusSeconds(3600));
 
-    assertThat(updatedCount).isEqualTo(1);
+    assertThat(updatedIds).containsExactly(activeId);
   }
 
   @Test
-  void should_return_zero_when_marking_an_empty_list_as_fixed() {
-    assertThat(repo.markAsFixed(List.of(), FIXED_AT)).isZero();
+  void should_return_empty_when_marking_an_empty_list_as_fixed() {
+    assertThat(repo.markAsFixed(List.of(), FIXED_AT)).isEmpty();
   }
 
   @Test
@@ -278,9 +279,9 @@ class KnownFindingsRepositoryTests {
     var lastId = UUID.randomUUID();
     repo.storeKnownIssues("configScope", path, List.of(newFinding(firstId), newFinding(lastId)));
 
-    var updatedCount = repo.markAsFixed(idsAround(firstId, lastId), FIXED_AT);
+    var updatedIds = repo.markAsFixed(idsAround(firstId, lastId), FIXED_AT);
 
-    assertThat(updatedCount).isEqualTo(2);
+    assertThat(updatedIds).containsExactlyInAnyOrder(firstId, lastId);
     var loaded = repo.loadIssuesForFile("configScope", path);
     assertThat(loaded).usingRecursiveComparison().ignoringCollectionOrder()
       .isEqualTo(List.of(findingWith(firstId, FIXED_AT, false), findingWith(lastId, FIXED_AT, false)));
@@ -307,9 +308,9 @@ class KnownFindingsRepositoryTests {
     var hotspotId = UUID.randomUUID();
     repo.storeKnownIssues("configScope", path, List.of(newFinding(issueId)));
 
-    var fixedCount = repo.inTransactionResult(tx -> storeHotspotAndMarkAsFixed(tx, path, hotspotId, issueId));
+    var fixedIds = repo.inTransactionResult(tx -> storeHotspotAndMarkAsFixed(tx, path, hotspotId, issueId));
 
-    assertThat(fixedCount).isEqualTo(1);
+    assertThat(fixedIds).containsExactly(issueId);
     assertThat(repo.loadIssuesForFile("configScope", path)).usingRecursiveComparison().isEqualTo(List.of(findingWith(issueId, FIXED_AT, false)));
     assertThat(repo.loadSecurityHotspotsForFile("configScope", path)).usingRecursiveComparison().isEqualTo(List.of(findingWith(hotspotId, null, false)));
   }
@@ -327,7 +328,7 @@ class KnownFindingsRepositoryTests {
     assertThat(repo.loadIssuesForFile("configScope", path)).usingRecursiveComparison().isEqualTo(List.of(findingWith(alreadyKnownId, null, false)));
   }
 
-  private static int storeHotspotAndMarkAsFixed(KnownFindingsTransaction tx, Path path, UUID hotspotId, UUID issueId) {
+  private static Set<UUID> storeHotspotAndMarkAsFixed(KnownFindingsTransaction tx, Path path, UUID hotspotId, UUID issueId) {
     tx.storeKnownSecurityHotspots("configScope", path, List.of(newFinding(hotspotId)));
     return tx.markAsFixed(List.of(issueId), FIXED_AT);
   }

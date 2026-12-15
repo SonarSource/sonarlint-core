@@ -35,7 +35,7 @@ import java.util.stream.Collectors;
 import javax.annotation.CheckForNull;
 import org.sonarsource.sonarlint.core.analysis.RawIssue;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
-import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.AppearedIssue;
+import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.IssueSummary;
 import org.sonarsource.sonarlint.core.tracking.IntroductionDateProvider;
 import org.sonarsource.sonarlint.core.tracking.IssueMapper;
 import org.sonarsource.sonarlint.core.tracking.KnownFindings;
@@ -203,7 +203,7 @@ public class MatchingSession {
     return newIssuesFound;
   }
 
-  public List<AppearedIssue> appearedOpenIssues(Map<Path, List<TrackedIssue>> issuesByFile) {
+  public List<IssueSummary> appearedOpenIssues(Map<Path, List<TrackedIssue>> issuesByFile) {
     return issuesByFile.values().stream()
       .flatMap(List::stream)
       .map(this::toAppearedOpenIssue)
@@ -212,7 +212,7 @@ public class MatchingSession {
   }
 
   @CheckForNull
-  private AppearedIssue toAppearedOpenIssue(TrackedIssue issue) {
+  private IssueSummary toAppearedOpenIssue(TrackedIssue issue) {
     if (issue.isResolved()) {
       return null;
     }
@@ -221,7 +221,7 @@ public class MatchingSession {
       return null;
     }
     var raisedEventSent = previous != null && previous.isRaisedEventSent();
-    return new AppearedIssue(issue.getId(), issue.getServerKey(), issue.getRuleKey(), raisedEventSent);
+    return IssueMapper.toIssueSummary(issue, raisedEventSent);
   }
 
   public Map<Path, List<KnownFinding>> getUnmatchedActiveIssuesByFile(Set<Path> failedFilePaths) {

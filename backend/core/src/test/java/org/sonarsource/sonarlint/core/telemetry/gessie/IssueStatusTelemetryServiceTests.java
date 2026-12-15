@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.invocation.InvocationOnMock;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent;
-import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.AppearedIssue;
+import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.IssueSummary;
 import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepository;
 import org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange.Resolution;
 
@@ -58,7 +58,7 @@ class IssueStatusTelemetryServiceTests {
   @Test
   void should_send_raised_and_mark_sent_for_unannounced_appeared_issue() {
     var issueId = UUID.randomUUID();
-    var issue = new AppearedIssue(issueId, null, "java:S1234", false);
+    var issue = new IssueSummary(issueId, null, "java:S1234", false);
 
     underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
 
@@ -69,7 +69,7 @@ class IssueStatusTelemetryServiceTests {
   @Test
   void should_include_server_key_when_present() {
     var issueId = UUID.randomUUID();
-    var issue = new AppearedIssue(issueId, "server-key-1", "java:S1234", false);
+    var issue = new IssueSummary(issueId, "server-key-1", "java:S1234", false);
 
     underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
 
@@ -80,7 +80,7 @@ class IssueStatusTelemetryServiceTests {
   @Test
   void should_send_reintroduced_without_marking_for_previously_announced_issue() {
     var issueId = UUID.randomUUID();
-    var issue = new AppearedIssue(issueId, "server-key-2", "java:S1234", true);
+    var issue = new IssueSummary(issueId, "server-key-2", "java:S1234", true);
 
     underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
 
@@ -95,10 +95,10 @@ class IssueStatusTelemetryServiceTests {
     var reintroducedId = UUID.randomUUID();
     var preRolloutFixedId = UUID.randomUUID();
     var issues = List.of(
-      new AppearedIssue(newLocalId, null, "java:S100", false),
-      new AppearedIssue(newServerId, "server-1", "java:S200", false),
-      new AppearedIssue(reintroducedId, null, "java:S300", true),
-      new AppearedIssue(preRolloutFixedId, "server-2", "java:S400", false));
+      new IssueSummary(newLocalId, null, "java:S100", false),
+      new IssueSummary(newServerId, "server-1", "java:S200", false),
+      new IssueSummary(reintroducedId, null, "java:S300", true),
+      new IssueSummary(preRolloutFixedId, "server-2", "java:S400", false));
 
     underTest.onMatchingSessionEnded(sessionEnded(issues));
 
@@ -121,7 +121,7 @@ class IssueStatusTelemetryServiceTests {
   @Test
   void should_do_nothing_when_gessie_is_disabled() {
     when(gessieService.isEnabled()).thenReturn(false);
-    var issue = new AppearedIssue(UUID.randomUUID(), null, "java:S1234", false);
+    var issue = new IssueSummary(UUID.randomUUID(), null, "java:S1234", false);
 
     underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
 
@@ -133,7 +133,7 @@ class IssueStatusTelemetryServiceTests {
   void should_not_mark_raised_event_sent_when_gessie_delivery_fails() {
     doNothing().when(gessieService).issueStatusChanged(anyList(), any());
     var issueId = UUID.randomUUID();
-    var issue = new AppearedIssue(issueId, null, "java:S1234", false);
+    var issue = new IssueSummary(issueId, null, "java:S1234", false);
 
     underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
 
@@ -145,7 +145,7 @@ class IssueStatusTelemetryServiceTests {
   void should_mark_raised_event_sent_only_after_delivery_succeeds() {
     doNothing().when(gessieService).issueStatusChanged(anyList(), any());
     var issueId = UUID.randomUUID();
-    var issue = new AppearedIssue(issueId, null, "java:S1234", false);
+    var issue = new IssueSummary(issueId, null, "java:S1234", false);
 
     underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
 
@@ -161,7 +161,7 @@ class IssueStatusTelemetryServiceTests {
   @Test
   void should_isolate_failure_when_marking_raised_event_sent_throws() {
     var issueId = UUID.randomUUID();
-    var issue = new AppearedIssue(issueId, null, "java:S1234", false);
+    var issue = new IssueSummary(issueId, null, "java:S1234", false);
     var event = sessionEnded(List.of(issue));
     doThrow(new IllegalStateException("db closed")).when(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
 
@@ -176,7 +176,7 @@ class IssueStatusTelemetryServiceTests {
     return null;
   }
 
-  private static MatchingSessionEndedEvent sessionEnded(List<AppearedIssue> appearedIssues) {
-    return new MatchingSessionEndedEvent(appearedIssues.size(), 0, appearedIssues);
+  private static MatchingSessionEndedEvent sessionEnded(List<IssueSummary> appearedIssues) {
+    return new MatchingSessionEndedEvent("configScopeId", appearedIssues.size(), 0, appearedIssues, List.of());
   }
 }

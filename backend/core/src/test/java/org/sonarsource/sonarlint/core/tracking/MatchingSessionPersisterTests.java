@@ -80,28 +80,40 @@ class MatchingSessionPersisterTests {
   }
 
   @Test
-  void should_mark_unmatched_active_issues_as_fixed_and_return_how_many() {
+  void should_mark_unmatched_active_issues_as_fixed_and_return_them() {
     var stale = knownIssue("rule:stale");
     var kept = knownIssue("rule:kept");
     repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(stale, kept));
 
-    var fixedCount = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(stale)), FIXED_AT);
+    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(stale)), FIXED_AT);
 
-    assertThat(fixedCount).isEqualTo(1);
+    assertThat(fixed).containsExactly(stale);
     assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().ignoringCollectionOrder()
       .isEqualTo(List.of(stored(stale.getId(), stale.getRuleKey(), FIXED_AT), stored(kept.getId(), kept.getRuleKey(), null)));
   }
 
   @Test
-  void should_not_count_an_unmatched_issue_that_was_already_fixed() {
+  void should_not_return_an_unmatched_issue_that_was_already_fixed() {
     var alreadyFixed = knownIssue("rule:fixed");
     repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(alreadyFixed));
     repo.markAsFixed(List.of(alreadyFixed.getId()), FIXED_AT);
 
-    var fixedCount = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(alreadyFixed)), FIXED_AT.plusSeconds(3600));
+    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(alreadyFixed)), FIXED_AT.plusSeconds(3600));
 
-    assertThat(fixedCount).isZero();
+    assertThat(fixed).isEmpty();
     assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().isEqualTo(List.of(stored(alreadyFixed.getId(), alreadyFixed.getRuleKey(), FIXED_AT)));
+  }
+
+  @Test
+  void should_return_only_newly_fixed_issues_when_batch_includes_already_fixed_ones() {
+    var newlyFixed = knownIssue("rule:new");
+    var alreadyFixed = knownIssue("rule:already");
+    repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(newlyFixed, alreadyFixed));
+    repo.markAsFixed(List.of(alreadyFixed.getId()), FIXED_AT);
+
+    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(newlyFixed, alreadyFixed)), FIXED_AT.plusSeconds(3600));
+
+    assertThat(fixed).containsExactly(newlyFixed);
   }
 
   private static TrackedIssue trackedIssue(UUID id, String ruleKey) {
