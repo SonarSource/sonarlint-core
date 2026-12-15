@@ -9,8 +9,6 @@
 #
 # <artifactId> defaults to sonar-<pluginKey>-plugin-zip.
 #
-# <artifactId> defaults to sonar-<pluginKey>-plugin-zip.
-#
 # 1. downloads <aid>-<version>.zip and <aid>-<version>.zip.asc
 # 2. verifies the ZIP signature with the public keys bundled in SLCore, and stops on failure
 # 3. writes the SHA-256 and size of every file under plugin/ and resources/
