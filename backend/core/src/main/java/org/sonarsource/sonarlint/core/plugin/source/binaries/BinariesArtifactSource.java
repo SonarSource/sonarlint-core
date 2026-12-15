@@ -109,7 +109,8 @@ public class BinariesArtifactSource implements ArtifactSource {
     return Arrays.stream(BinariesArtifact.values())
       .filter(this::isEnabledByClientRuntime)
       .filter(artifact -> artifact.getLanguages().stream().anyMatch(enabledLanguages::contains))
-      .map(artifact -> new AvailableArtifact(artifact.artifactKey(), Version.create(artifact.version()), false, SonarPlugin.findByKey(artifact.artifactKey()).<SonarArtifact>map(p -> p)))
+      .map(artifact -> new AvailableArtifact(artifact.artifactKey(), Version.create(artifact.version()), false,
+        SonarPlugin.findByKey(artifact.artifactKey()).<SonarArtifact>map(p -> p)))
       .toList();
   }
 
