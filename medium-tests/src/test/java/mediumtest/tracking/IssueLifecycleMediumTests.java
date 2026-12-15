@@ -260,22 +260,15 @@ class IssueLifecycleMediumTests {
   void it_should_record_new_issues_and_keep_known_issues_active_for_a_failed_file(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var filePath = createFile(baseDir, "Foo.java", "ISSUE_1\n");
     var fileUri = filePath.toUri();
-    var client = harness.newFakeClient()
-      .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(getClientFileDto(baseDir, filePath)))
-      .build();
     var pluginPath = newSonarPlugin("java")
       .withSensor(FailingFileSensor.class)
       .withRulesDefinition(FailingFileRulesDefinition.class)
       .generate(baseDir);
-    var backend = harness.newBackend()
-      .withUnboundConfigScope(CONFIG_SCOPE_ID)
-      .withStandaloneEmbeddedPlugin(pluginPath)
-      .withEnabledLanguageInStandaloneMode(Language.JAVA)
-      .start(client);
-    var initialIssueId = analyzeFileAndGetIssue(backend, client, fileUri).getId();
+    var workspace = startStandalone(harness, baseDir, pluginPath, Language.JAVA, filePath);
+    var initialIssueId = workspace.analyzeSingleIssue(fileUri).getId();
 
     changeFileContent(baseDir, "Foo.java", "ISSUE_2\nFAIL\n");
-    var outcome = analyzeFiles(backend, client, List.of(fileUri));
+    var outcome = workspace.analyzeFiles(fileUri);
 
     assertThat(outcome.failedAnalysisFiles()).containsExactly(fileUri);
     var raisedIssues = outcome.raisedIssuesByFile().get(fileUri);
@@ -284,7 +277,7 @@ class IssueLifecycleMediumTests {
       .containsExactly("repo:rule2");
     var newIssueId = raisedIssues.get(0).getId();
     assertThat(newIssueId).isNotEqualTo(initialIssueId);
-    assertThat(loadKnownIssues(backend, baseDir.relativize(filePath)))
+    assertThat(workspace.loadKnownIssues(baseDir.relativize(filePath)))
       .satisfiesExactlyInAnyOrder(
         knownIssue -> assertKnownIssue(knownIssue, initialIssueId, false),
         knownIssue -> assertKnownIssue(knownIssue, newIssueId, false));
@@ -299,14 +292,25 @@ class IssueLifecycleMediumTests {
   }
 
   private static StandaloneWorkspace startStandalone(SonarLintTestHarness harness, Path baseDir, Plugin plugin, Path... filePaths) {
+    return startStandalone(harness, baseDir, plugin.getPath(), plugin.getLanguages(), filePaths);
+  }
+
+  private static StandaloneWorkspace startStandalone(SonarLintTestHarness harness, Path baseDir, Path pluginPath, Language language, Path... filePaths) {
+    return startStandalone(harness, baseDir, pluginPath, Set.of(language), filePaths);
+  }
+
+  private static StandaloneWorkspace startStandalone(SonarLintTestHarness harness, Path baseDir, Path pluginPath, Set<Language> languages, Path... filePaths) {
     var clientFiles = Arrays.stream(filePaths).map(filePath -> getClientFileDto(baseDir, filePath)).toList();
     var client = harness.newFakeClient()
       .withInitialFs(CONFIG_SCOPE_ID, baseDir, clientFiles)
       .build();
-    var backend = harness.newBackend()
+    var backendBuilder = harness.newBackend()
       .withUnboundConfigScope(CONFIG_SCOPE_ID)
-      .withStandaloneEmbeddedPluginAndEnabledLanguage(plugin)
-      .start(client);
+      .withStandaloneEmbeddedPlugin(pluginPath);
+    for (var language : languages) {
+      backendBuilder = backendBuilder.withEnabledLanguageInStandaloneMode(language);
+    }
+    var backend = backendBuilder.start(client);
     return new StandaloneWorkspace(client, backend);
   }
 

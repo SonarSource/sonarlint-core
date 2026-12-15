@@ -204,7 +204,7 @@ public class TrackingService {
     return new MatchingResult(issuesToReport, hotspotsToReport);
   }
 
-  private void persistSessionResults(String configurationScopeId, MatchingSession matchingSession, MatchingResult result, Set<URI> failedAnalysisFiles) {
+  private void persistSessionResults(String configurationScopeId, MatchingSession matchingSession, MatchingResult result, Set<Path> failedAnalysisFiles) {
     var fixedIssuesCount = matchingSessionPersister.persist(configurationScopeId, result.issuesToReport, result.hotspotsToReport,
       matchingSession.getUnmatchedActiveIssuesByFile(failedAnalysisFiles), Instant.now());
     eventPublisher.publishEvent(new MatchingSessionEndedEvent(matchingSession.countNewIssues(), fixedIssuesCount));
@@ -294,7 +294,7 @@ public class TrackingService {
       .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadSecurityHotspotsForFile(configurationScopeId, relativePath)));
     var introductionDateProvider = getIntroductionDateProvider(configurationScopeId, fileRelativePaths, fileUris, event.getFileContentProvider());
     var previousFindings = new KnownFindings(issuesByRelativePath, hotspotsByRelativePath);
-    return new MatchingSession(previousFindings, introductionDateProvider, event.getActiveRuleKeys(), event.getFileRelativePathsByUri());
+    return new MatchingSession(previousFindings, introductionDateProvider, event.getActiveRuleKeys());
   }
 
   private IntroductionDateProvider getIntroductionDateProvider(String configurationScopeId, Set<Path> fileRelativePaths, Set<URI> fileUris,

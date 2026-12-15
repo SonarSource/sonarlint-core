@@ -19,7 +19,6 @@
  */
 package org.sonarsource.sonarlint.core.tracking.matching;
 
-import java.net.URI;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -38,7 +37,6 @@ import static org.mockito.Mockito.when;
 class MatchingSessionTests {
 
   private static final Path FILE = Path.of("file.py");
-  private static final URI FILE_URI = URI.create("file:///project/file.py");
   private static final Instant INTRODUCTION_DATE = Instant.parse("2026-01-01T10:00:00Z");
   private static final Instant FIXED_AT = Instant.parse("2026-02-03T04:05:06Z");
   private static final Set<String> ACTIVE_RULE_KEYS = Set.of("rule:A", "rule:B", "rule:H");
@@ -139,7 +137,7 @@ class MatchingSessionTests {
   void should_not_return_known_hotspots() {
     var hotspot = knownIssue("rule:H", null);
     var session = new MatchingSession(new KnownFindings(Map.of(FILE, List.of()), Map.of(FILE, List.of(hotspot))), (path, lines) -> INTRODUCTION_DATE,
-      ACTIVE_RULE_KEYS, Map.of(FILE_URI, FILE));
+      ACTIVE_RULE_KEYS);
 
     assertThat(session.getUnmatchedActiveIssuesByFile(Set.of())).isEqualTo(Map.of(FILE, List.of()));
   }
@@ -147,11 +145,10 @@ class MatchingSessionTests {
   @Test
   void should_return_unmatched_known_issues_of_every_file() {
     var otherFile = Path.of("other.py");
-    var otherFileUri = URI.create("file:///project/other.py");
     var inFile = knownIssue("rule:A", null);
     var inOtherFile = knownIssue("rule:B", null);
     var session = new MatchingSession(new KnownFindings(Map.of(FILE, List.of(inFile), otherFile, List.of(inOtherFile)), Map.of()),
-      (path, lines) -> INTRODUCTION_DATE, ACTIVE_RULE_KEYS, Map.of(FILE_URI, FILE, otherFileUri, otherFile));
+      (path, lines) -> INTRODUCTION_DATE, ACTIVE_RULE_KEYS);
 
     assertThat(session.getUnmatchedActiveIssuesByFile(Set.of())).isEqualTo(Map.of(FILE, List.of(inFile), otherFile, List.of(inOtherFile)));
   }
@@ -161,27 +158,26 @@ class MatchingSessionTests {
     var active = knownIssue("rule:A", null);
     var session = sessionWithIssues(active);
 
-    assertThat(session.getUnmatchedActiveIssuesByFile(Set.of(FILE_URI))).isEmpty();
+    assertThat(session.getUnmatchedActiveIssuesByFile(Set.of(FILE))).isEmpty();
   }
 
   @Test
   void should_return_unmatched_known_issues_of_other_files_when_one_file_failed() {
     var otherFile = Path.of("other.py");
-    var otherFileUri = URI.create("file:///project/other.py");
     var inFailedFile = knownIssue("rule:A", null);
     var inOtherFile = knownIssue("rule:B", null);
     var session = new MatchingSession(new KnownFindings(Map.of(FILE, List.of(inFailedFile), otherFile, List.of(inOtherFile)), Map.of()),
-      (path, lines) -> INTRODUCTION_DATE, ACTIVE_RULE_KEYS, Map.of(FILE_URI, FILE, otherFileUri, otherFile));
+      (path, lines) -> INTRODUCTION_DATE, ACTIVE_RULE_KEYS);
 
-    assertThat(session.getUnmatchedActiveIssuesByFile(Set.of(FILE_URI))).isEqualTo(Map.of(otherFile, List.of(inOtherFile)));
+    assertThat(session.getUnmatchedActiveIssuesByFile(Set.of(FILE))).isEqualTo(Map.of(otherFile, List.of(inOtherFile)));
   }
 
   @Test
-  void should_ignore_failed_file_uri_unknown_to_the_session() {
+  void should_ignore_failed_file_path_unknown_to_the_session() {
     var active = knownIssue("rule:A", null);
     var session = sessionWithIssues(active);
 
-    assertThat(session.getUnmatchedActiveIssuesByFile(Set.of(URI.create("file:///project/unknown.py")))).isEqualTo(Map.of(FILE, List.of(active)));
+    assertThat(session.getUnmatchedActiveIssuesByFile(Set.of(Path.of("unknown.py")))).isEqualTo(Map.of(FILE, List.of(active)));
   }
 
   @Test
@@ -193,7 +189,7 @@ class MatchingSessionTests {
 
     assertThat(session.getIssuesPerFile()).isEqualTo(Map.of(FILE, List.of(trackedNew)));
     assertThat(session.countNewIssues()).isEqualTo(1);
-    assertThat(session.getUnmatchedActiveIssuesByFile(Set.of(FILE_URI))).isEmpty();
+    assertThat(session.getUnmatchedActiveIssuesByFile(Set.of(FILE))).isEmpty();
   }
 
   private static MatchingSession sessionWithIssues(KnownFinding... knownIssues) {
@@ -201,8 +197,7 @@ class MatchingSessionTests {
   }
 
   private static MatchingSession sessionWithIssues(Set<String> activeRuleKeys, KnownFinding... knownIssues) {
-    return new MatchingSession(new KnownFindings(Map.of(FILE, List.of(knownIssues)), Map.of()), (path, lines) -> INTRODUCTION_DATE, activeRuleKeys,
-      Map.of(FILE_URI, FILE));
+    return new MatchingSession(new KnownFindings(Map.of(FILE, List.of(knownIssues)), Map.of()), (path, lines) -> INTRODUCTION_DATE, activeRuleKeys);
   }
 
   private static KnownFinding knownIssue(String ruleKey, Instant fixedAt) {

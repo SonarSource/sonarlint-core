@@ -787,9 +787,9 @@ class TelemetryMediumTests {
     var phpFile = startBackendWithPhpFile(harness, baseDir, filePath);
     assertThat(phpFile.analyze()).hasSize(1);
 
-    phpFile.updateContent(baseDir, filePath, brokenContent);
+    phpFile.updateContent(brokenContent);
     phpFile.analyzeExpectingFailure();
-    phpFile.updateContent(baseDir, filePath, validContent);
+    phpFile.updateContent(validContent);
     assertThat(phpFile.analyze()).hasSize(1);
 
     var backend = phpFile.backend();
@@ -836,10 +836,10 @@ class TelemetryMediumTests {
       .withUnboundConfigScope(CONFIG_SCOPE)
       .withTelemetryEnabled()
       .start(fakeClient);
-    return new AnalyzedFile(fakeClient, backend, fileUri, language);
+    return new AnalyzedFile(fakeClient, backend, baseDir, filePath, fileUri, language);
   }
 
-  private record AnalyzedFile(SonarLintBackendFixture.FakeSonarLintRpcClient client, SonarLintTestRpcServer backend, URI uri, Language language) {
+  private record AnalyzedFile(SonarLintBackendFixture.FakeSonarLintRpcClient client, SonarLintTestRpcServer backend, Path baseDir, Path filePath, URI uri, Language language) {
     List<RaisedIssueDto> analyze() {
       return analyzeFileAndGetIssues(uri, client, backend, CONFIG_SCOPE);
     }
@@ -854,7 +854,7 @@ class TelemetryMediumTests {
       assertThat(analysisResult.getFailedAnalysisFiles()).containsExactly(uri);
     }
 
-    void updateContent(Path baseDir, Path filePath, String newContent) {
+    void updateContent(String newContent) {
       var updatedFile = new ClientFileDto(uri, baseDir.relativize(filePath), CONFIG_SCOPE, false, null, filePath, newContent, language, true);
       backend.getFileService().didUpdateFileSystem(new DidUpdateFileSystemParams(List.of(), List.of(updatedFile), List.of()));
     }
