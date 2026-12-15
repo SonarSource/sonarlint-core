@@ -259,7 +259,7 @@ class StandaloneResourceFetcherTests {
 
     assertThat(extracted).isEqualTo(cached("some/nested/native.zip.extracted"));
     assertThat(extracted.resolve("hello.txt")).hasContent("hello");
-    assertThat(extracted.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isEmptyFile();
+    assertThat(extracted.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isNotEmptyFile();
   }
 
   @Test
@@ -271,7 +271,7 @@ class StandaloneResourceFetcherTests {
 
     assertThat(again).isEqualTo(extracted);
     assertThat(again.resolve("hello.txt")).hasContent("hello");
-    assertThat(again.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isEmptyFile();
+    assertThat(again.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).hasContent(DigestUtils.sha256Hex(zip("hello.txt", "hello")));
     assertThat(requests).hasSize(1);
     assertThat(cached(ZIP)).isRegularFile();
   }
@@ -281,7 +281,7 @@ class StandaloneResourceFetcherTests {
     var destination = cached("some/nested/native.zip.extracted");
     Files.createDirectories(destination);
     Files.writeString(destination.resolve("hello.txt"), "hello");
-    Files.writeString(destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), "");
+    Files.writeString(destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), DigestUtils.sha256Hex(zip("hello.txt", "hello")));
     var staleExtraction = destination.resolveSibling(".extracting-stale");
     var currentExtraction = destination.resolveSibling(".extracting-current");
     Files.createDirectories(staleExtraction);
@@ -313,6 +313,37 @@ class StandaloneResourceFetcherTests {
     assertThat(notes).hasContent("keep");
   }
 
+  @Test
+  void fetch_and_extract_extracts_again_an_extraction_made_without_a_verified_archive() throws IOException {
+    var destination = cached("some/nested/native.zip.extracted");
+    Files.createDirectories(destination);
+    Files.writeString(destination.resolve("hello.txt"), "unverified");
+    // an empty marker is what extractions wrote before the archives were verified
+    Files.writeString(destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), "");
+    var fetcher = serving(Map.of(ZIP, zip("hello.txt", "hello")));
+
+    var extracted = fetcher.fetchAndExtract("text", ZIP);
+
+    assertThat(extracted).isEqualTo(destination);
+    assertThat(extracted.resolve("hello.txt")).hasContent("hello");
+    assertThat(extracted.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).hasContent(DigestUtils.sha256Hex(zip("hello.txt", "hello")));
+    assertThat(requests).hasSize(1);
+  }
+
+  @Test
+  void fetch_and_extract_extracts_again_an_extraction_made_from_another_archive() throws IOException {
+    var destination = cached("some/nested/native.zip.extracted");
+    Files.createDirectories(destination);
+    Files.writeString(destination.resolve("hello.txt"), "old");
+    Files.writeString(destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), DigestUtils.sha256Hex("another archive"));
+    var fetcher = serving(Map.of(ZIP, zip("hello.txt", "hello")));
+
+    var extracted = fetcher.fetchAndExtract("text", ZIP);
+
+    assertThat(extracted.resolve("hello.txt")).hasContent("hello");
+    assertThat(extracted.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).hasContent(DigestUtils.sha256Hex(zip("hello.txt", "hello")));
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"some/nested/native.tar.gz", "some/nested/native.tgz"})
   void fetch_and_extract_unpacks_a_tar_gz(String resourcePath) {
@@ -322,7 +353,7 @@ class StandaloneResourceFetcherTests {
 
     assertThat(extracted).isEqualTo(cached(resourcePath + ".extracted"));
     assertThat(extracted.resolve("hello.txt")).hasContent("hello");
-    assertThat(extracted.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isEmptyFile();
+    assertThat(extracted.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isNotEmptyFile();
   }
 
   @Test
@@ -365,7 +396,7 @@ class StandaloneResourceFetcherTests {
 
     assertThat(requests).hasSize(2);
     assertThat(extracted.resolve("hello.txt")).hasContent("hello");
-    assertThat(extracted.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isEmptyFile();
+    assertThat(extracted.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isNotEmptyFile();
   }
 
   @Test
@@ -447,8 +478,8 @@ class StandaloneResourceFetcherTests {
     assertThat(second).isEqualTo(cached("some/nested/b.zip.extracted"));
     assertThat(first.resolve("from-a.txt")).hasContent("a");
     assertThat(second.resolve("from-b.txt")).hasContent("b");
-    assertThat(first.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isEmptyFile();
-    assertThat(second.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isEmptyFile();
+    assertThat(first.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isNotEmptyFile();
+    assertThat(second.resolve(StaticResourceStorage.EXTRACTION_COMPLETE)).isNotEmptyFile();
     assertThat(plain)
       .isEqualTo(cached("some/nested/extracted"))
       .hasContent("plain");

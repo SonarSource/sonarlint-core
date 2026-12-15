@@ -100,6 +100,9 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
    * cache. An archive that was cached without matching that hash is downloaded again. When extraction fails, an archive that
    * cannot be read is deleted so the next call downloads it again. A readable archive is kept, because the failure came from
    * writing the extraction, for example a full disk.
+   * <p>
+   * The completion marker of an extraction holds the hash of the verified archive it was made from. An extraction is reused only
+   * when that hash is the bundled one, so an extraction made without this check is extracted again.
    */
   @Override
   public Path fetchAndExtract(String pluginKey, String resourcePath) {
@@ -110,8 +113,12 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     var destination = archive.resolveSibling(archive.getFileName() + EXTRACTED_SUFFIX);
     ConnectedResourceFetcher.deleteStaleExtractingDirectories(destination);
     var complete = destination.resolve(StaticResourceStorage.EXTRACTION_COMPLETE);
-    if (Files.isRegularFile(complete)) {
+    if (isCompleteFor(complete, expected)) {
       return destination;
+    }
+    if (Files.isRegularFile(complete)) {
+      // complete, but not from an archive verified against this hash (e.g. extracted before the hashes were bundled): extract again
+      FileUtils.deleteQuietly(destination.toFile());
     }
     var extracting = destination.resolveSibling(ConnectedResourceFetcher.EXTRACTING_PREFIX + UUID.randomUUID());
     Path downloaded = null;
@@ -126,7 +133,7 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
         moveAtomically(downloaded, archive);
         downloaded = null;
       }
-      Files.writeString(extracting.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), "");
+      Files.writeString(extracting.resolve(StaticResourceStorage.EXTRACTION_COMPLETE), expected.hash());
       publishExtraction(extracting, destination);
       if (!ConnectedResourceFetcher.extractionRemainsComplete(complete)) {
         throw new IOException("Extracted resource '" + resourcePath + "' for plugin '" + pluginKey + "' is incomplete");
@@ -199,6 +206,14 @@ public class StandaloneResourceFetcher implements ResourceFetcher {
     }
     return manifest.resource(resourcePath)
       .orElseThrow(() -> new IllegalStateException("Plugin '" + pluginKey + "' has no static resource '" + resourcePath + "'"));
+  }
+
+  private static boolean isCompleteFor(Path complete, StaticResource expected) {
+    try {
+      return Files.isRegularFile(complete) && Files.readString(complete).strip().equalsIgnoreCase(expected.hash());
+    } catch (IOException e) {
+      return false;
+    }
   }
 
   private static void verifyDownload(Path download, StaticResource expected, String pluginKey) {
