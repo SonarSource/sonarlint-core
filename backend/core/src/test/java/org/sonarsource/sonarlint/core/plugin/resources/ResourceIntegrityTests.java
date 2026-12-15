@@ -26,7 +26,9 @@ import java.nio.file.attribute.PosixFilePermissions;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.serverapi.plugins.StaticResource;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -34,6 +36,9 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ResourceIntegrityTests {
+
+  @RegisterExtension
+  private static final SonarLintLogTester logTester = new SonarLintLogTester();
 
   @TempDir
   Path directory;
@@ -93,6 +98,7 @@ class ResourceIntegrityTests {
     Assumptions.assumeFalse(Files.isReadable(file), "running as a user that ignores file permissions");
 
     assertThat(ResourceIntegrity.matches(file, expected)).isFalse();
+    assertThat(logTester.logs()).anyMatch(log -> log.contains("Cannot read") && log.contains("to check its integrity"));
   }
 
   private Path file(String content) throws IOException {
