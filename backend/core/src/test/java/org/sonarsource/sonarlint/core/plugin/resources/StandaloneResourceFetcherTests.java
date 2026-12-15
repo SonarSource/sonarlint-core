@@ -454,7 +454,7 @@ class StandaloneResourceFetcherTests {
   }
 
   @Test
-  void a_marker_written_by_another_process_never_replaces_the_verified_content() throws IOException {
+  void a_marker_written_by_another_process_never_replaces_the_verified_content() {
     // another process, such as an older IDE, left an empty marker in the directory of the old layout: it is not ours to trust
     var archive = zip("hello.txt", "ours");
     var other = BinariesArtifactSource.versionDirectory(storage, "text", TEXT_VERSION).resolve("resources").resolve(ZIP + ".extracted");
