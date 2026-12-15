@@ -221,7 +221,7 @@ scripts/update-ondemand-resources.sh <pluginKey> <version>
 which downloads the ZIP and its `.asc`, verifies the signature with the keys bundled in `ondemand/`, and hashes the content.
 Run it every time the version of a ZIP plugin is bumped: a unit test fails when the `version` of the file and the plugin version
 property differ. `StandaloneResourceFetcher` refuses a path that is not listed (without any request), and a file that does not
-match its hash or size is deleted and not cached. Cached files are verified before being reused.
+match its hash or size is deleted and not cached. A cached JAR, resource or archive is verified before being reused, and downloaded again when it does not match or cannot be read. An extraction that is already complete is reused as is: it was made from an archive verified at that time. A new ZIP plugin needs its file generated once with the script, otherwise its resources cannot be fetched.
 
 ### 4. Background Download
 

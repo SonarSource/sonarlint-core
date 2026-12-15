@@ -20,11 +20,11 @@
 package org.sonarsource.sonarlint.core.plugin.resources;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.apache.commons.codec.digest.DigestUtils;
+import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.serverapi.plugins.StaticResource;
 
 /**
@@ -32,15 +32,21 @@ import org.sonarsource.sonarlint.core.serverapi.plugins.StaticResource;
  */
 public final class ResourceIntegrity {
 
+  private static final SonarLintLogger LOG = SonarLintLogger.get();
+
   private ResourceIntegrity() {
     // utility class
   }
 
+  /**
+   * A file that cannot be read does not match, so that the caller downloads it again.
+   */
   public static boolean matches(Path file, StaticResource expected) {
     try {
       return Files.isRegularFile(file) && Files.size(file) == expected.size() && sha256(file).equalsIgnoreCase(expected.hash());
     } catch (IOException e) {
-      throw new UncheckedIOException("Cannot read " + file, e);
+      LOG.debug("Cannot read {} to check its integrity: {}", file, e.getMessage());
+      return false;
     }
   }
 
@@ -63,7 +69,7 @@ public final class ResourceIntegrity {
   }
 
   private static String sha256(Path file) throws IOException {
-    try (InputStream stream = Files.newInputStream(file)) {
+    try (var stream = Files.newInputStream(file)) {
       return DigestUtils.sha256Hex(stream);
     }
   }

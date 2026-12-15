@@ -22,7 +22,9 @@ package org.sonarsource.sonarlint.core.plugin.resources;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import org.apache.commons.codec.digest.DigestUtils;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.serverapi.plugins.StaticResource;
@@ -79,6 +81,18 @@ class ResourceIntegrityTests {
     var expected = new StaticResource("a", DigestUtils.sha256Hex("content"), 7);
 
     assertThat(ResourceIntegrity.matches(directory.resolve("missing"), expected)).isFalse();
+  }
+
+  @Test
+  void rejects_a_file_that_cannot_be_read() throws IOException {
+    var file = file("content");
+    var expected = new StaticResource("a", DigestUtils.sha256Hex("content"), 7);
+    var permissions = PosixFilePermissions.fromString("---------");
+    Assumptions.assumeTrue(directory.getFileSystem().supportedFileAttributeViews().contains("posix"));
+    Files.setPosixFilePermissions(file, permissions);
+    Assumptions.assumeFalse(Files.isReadable(file), "running as a user that ignores file permissions");
+
+    assertThat(ResourceIntegrity.matches(file, expected)).isFalse();
   }
 
   private Path file(String content) throws IOException {
