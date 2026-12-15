@@ -165,6 +165,18 @@ class HotspotsMigrationNotificationServiceTests {
   }
 
   @Test
+  void it_should_keep_a_branch_with_hotspots_when_another_branch_of_the_project_has_none() {
+    when(projectStorage.findings().hasHotspots("feature")).thenReturn(false);
+
+    underTest.onHotspotsSynchronized(SYNCHRONIZED);
+    underTest.onHotspotsSynchronized(new HotspotsSynchronizedEvent(CONNECTION_ID, PROJECT_KEY, "feature"));
+    underTest.onHotspotsAvailabilityChanged(UNAVAILABLE);
+    underTest.shutdown();
+
+    verify(client).showHotspotsMigrationMessage(any());
+  }
+
+  @Test
   void it_should_forget_hotspots_that_were_migrated_since_the_previous_synchronization() {
     when(projectStorage.findings().hasHotspots(BRANCH)).thenReturn(true, false);
 

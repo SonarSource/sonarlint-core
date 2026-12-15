@@ -21,7 +21,9 @@ package org.sonarsource.sonarlint.core.hotspot;
 
 import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -44,7 +46,7 @@ import org.springframework.context.event.EventListener;
 /**
  * Asks the client to tell the user, once per connection, that the server still holds hotspots to migrate, when hotspots
  * are not available anymore for a bound scope.
- * It only trusts what happened since the backend started: a hotspot synchronization of the project that succeeded, which
+ * It only trusts what happened since the backend started: a hotspot synchronization of a branch of the project that succeeded, which
  * also means that the hotspot API exists and that the client handles hotspots, and the availability the client was told.
  * The stored hotspots are not read before that, as they can be older than the server state.
  * SonarQube Cloud is not concerned: Sonar migrates its organizations.
@@ -64,7 +66,7 @@ public class HotspotsMigrationNotificationService {
   private final StorageService storageService;
   private final ExecutorService executorService = FailSafeExecutors.newSingleThreadExecutor("Hotspots Migration Notification");
   private final Set<String> unavailableScopeIds = new HashSet<>();
-  private final Set<Binding> synchronizedBindingsWithHotspots = new HashSet<>();
+  private final Map<Binding, Set<String>> synchronizedBranchesWithHotspotsByBinding = new HashMap<>();
   private final Set<String> notifiedConnectionIds = new HashSet<>();
 
   public HotspotsMigrationNotificationService(SonarLintRpcClient client, ConfigurationRepository configurationRepository,
@@ -85,7 +87,7 @@ public class HotspotsMigrationNotificationService {
       }
       unavailableScopeIds.add(scopeId);
       configurationRepository.getEffectiveBinding(scopeId)
-        .filter(synchronizedBindingsWithHotspots::contains)
+        .filter(binding -> synchronizedBranchesWithHotspotsByBinding.containsKey(binding))
         .ifPresent(binding -> notifyOnce(binding.connectionId(), scopeId));
     });
   }
@@ -99,10 +101,10 @@ public class HotspotsMigrationNotificationService {
         return;
       }
       if (!storageService.binding(binding).findings().hasHotspots(event.branchName())) {
-        synchronizedBindingsWithHotspots.remove(binding);
+        forgetBranch(binding, event.branchName());
         return;
       }
-      synchronizedBindingsWithHotspots.add(binding);
+      synchronizedBranchesWithHotspotsByBinding.computeIfAbsent(binding, k -> new HashSet<>()).add(event.branchName());
       configurationRepository.getBoundScopesToConnectionAndSonarProject(event.connectionId(), event.projectKey()).stream()
         .map(BoundScope::getConfigScopeId)
         .filter(unavailableScopeIds::contains)
@@ -120,8 +122,18 @@ public class HotspotsMigrationNotificationService {
   public void onConnectionRemoved(ConnectionConfigurationRemovedEvent event) {
     executorService.execute(() -> {
       notifiedConnectionIds.remove(event.removedConnectionId());
-      synchronizedBindingsWithHotspots.removeIf(binding -> binding.connectionId().equals(event.removedConnectionId()));
+      synchronizedBranchesWithHotspotsByBinding.keySet().removeIf(binding -> binding.connectionId().equals(event.removedConnectionId()));
     });
+  }
+
+  private void forgetBranch(Binding binding, String branchName) {
+    var branches = synchronizedBranchesWithHotspotsByBinding.get(binding);
+    if (branches != null) {
+      branches.remove(branchName);
+      if (branches.isEmpty()) {
+        synchronizedBranchesWithHotspotsByBinding.remove(binding);
+      }
+    }
   }
 
   private void notifyOnce(String connectionId, String scopeId) {
