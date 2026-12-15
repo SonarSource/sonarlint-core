@@ -20,7 +20,6 @@
 package its;
 
 import its.utils.AnalysisUtils;
-import its.utils.PluginLocator;
 import java.io.IOException;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
@@ -40,7 +39,9 @@ import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcServer;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.scope.ConfigurationScopeDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.scope.DidAddConfigurationScopesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.HttpConfigurationDto;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.CSharpRuntime;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.LanguageSpecificRequirements;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.issue.RaisedIssueDto;
 
 import static its.StandaloneTests.IT_CLIENT_INFO;
@@ -77,9 +78,10 @@ class StandaloneCSharpTests {
         new InitializeParams(IT_CLIENT_INFO, IT_TELEMETRY_ATTRIBUTES, HttpConfigurationDto.defaultConfig(), null, Set.of(),
           sonarUserHome.resolve("storage"),
           sonarUserHome.resolve("work"),
-          Set.of(PluginLocator.getOmnisharpPluginPath()), Collections.emptyMap(),
+          // no embedded plugin: the OmniSharp plugin, its distributions and the C# analyzer are downloaded from binaries.sonarsource.com
+          Set.of(), Collections.emptyMap(),
           Set.of(CS), Collections.emptySet(), Collections.emptySet(), Collections.emptyList(), Collections.emptyList(), sonarUserHome.toString(), Map.of(),
-          false, null, false, null))
+          false, new LanguageSpecificRequirements(null, CSharpRuntime.OMNISHARP), false, null))
         .get();
       backend.getConfigurationService()
         .didAddConfigurationScopes(new DidAddConfigurationScopesParams(List.of(new ConfigurationScopeDto(CONFIG_SCOPE_ID, null, false, CONFIG_SCOPE_ID, null))));

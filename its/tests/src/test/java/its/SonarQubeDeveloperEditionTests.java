@@ -23,7 +23,6 @@ import com.sonar.orchestrator.junit5.OnlyOnSonarQube;
 import com.sonar.orchestrator.junit5.OrchestratorExtension;
 import com.sonar.orchestrator.locator.FileLocation;
 import its.utils.AnalysisUtils;
-import its.utils.PluginLocator;
 import java.io.IOException;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
@@ -67,7 +66,9 @@ import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.projects.G
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.projects.SonarProjectDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.HttpConfigurationDto;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.CSharpRuntime;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.LanguageSpecificRequirements;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.GetEffectiveRuleDetailsParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.RuleDescriptionTabDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.tracking.ListAllParams;
@@ -138,12 +139,12 @@ class SonarQubeDeveloperEditionTests extends AbstractSonarQubeDeveloperEditionTe
             Set.of(BackendCapability.FULL_SYNCHRONIZATION, BackendCapability.PROJECT_SYNCHRONIZATION),
             csharpUserHome.resolve("storage"),
             csharpUserHome.resolve("work"),
-            emptySet(), Map.of("omnisharp", PluginLocator.getOmnisharpPluginPath()),
+            emptySet(), Map.of(),
             Set.of(CS), emptySet(), emptySet(),
             List.of(new SonarQubeConnectionConfigurationDto(CONNECTION_ID, ORCHESTRATOR.getServer().getUrl(), false)),
             emptyList(),
             csharpUserHome.toString(),
-            Map.of(), false, null, false, null))
+            Map.of(), false, new LanguageSpecificRequirements(null, CSharpRuntime.OMNISHARP), false, null))
           .get();
       } catch (Exception e) {
         throw new IllegalStateException("Cannot initialize the backend", e);
