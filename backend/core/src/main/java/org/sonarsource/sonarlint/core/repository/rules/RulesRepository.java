@@ -24,6 +24,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import org.sonarsource.sonarlint.core.commons.GenerationGuardedCache;
+import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.rule.extractor.SonarLintRuleDefinition;
 import org.sonarsource.sonarlint.core.rules.RulesExtractionHelper;
@@ -31,58 +33,79 @@ import org.sonarsource.sonarlint.core.serverconnection.ServerSettings;
 import org.sonarsource.sonarlint.core.serverconnection.StoredServerInfo;
 import org.sonarsource.sonarlint.core.storage.StorageService;
 
+/**
+ * Extracting rules loads the plugins, which can take long: each connection is extracted on its own, so one connection
+ * never waits for another or for the embedded rules, and an eviction never waits for an extraction in progress, which
+ * is discarded and done again.
+ */
 public class RulesRepository {
 
   private final SonarLintLogger logger = SonarLintLogger.get();
 
   private final RulesExtractionHelper extractionHelper;
-  private Map<String, SonarLintRuleDefinition> embeddedRulesByKey;
-  private final Map<String, Map<String, SonarLintRuleDefinition>> rulesByKeyByConnectionId = new HashMap<>();
-  private final Map<String, Map<String, String>> ruleKeyReplacementsByConnectionId = new HashMap<>();
   private final StorageService storageService;
+  private final Object embeddedLock = new Object();
+  private Map<String, SonarLintRuleDefinition> embeddedRulesByKey;
+  private final GenerationGuardedCache<String, ConnectionRulesCache> rulesByConnectionId =
+    new GenerationGuardedCache<>();
 
   public RulesRepository(RulesExtractionHelper extractionHelper, StorageService storageService) {
     this.extractionHelper = extractionHelper;
     this.storageService = storageService;
   }
 
-  public synchronized Collection<SonarLintRuleDefinition> getEmbeddedRules() {
-    lazyInit();
-    return embeddedRulesByKey.values();
+  public Collection<SonarLintRuleDefinition> getEmbeddedRules() {
+    return embeddedRules().values();
   }
 
-  public synchronized Optional<SonarLintRuleDefinition> getEmbeddedRule(String ruleKey) {
-    lazyInit();
-    return Optional.ofNullable(embeddedRulesByKey.get(ruleKey));
+  public Optional<SonarLintRuleDefinition> getEmbeddedRule(String ruleKey) {
+    return Optional.ofNullable(embeddedRules().get(ruleKey));
   }
 
-  private synchronized void lazyInit() {
-    if (embeddedRulesByKey == null) {
-      this.embeddedRulesByKey = byKey(extractionHelper.extractEmbeddedRules());
+  private Map<String, SonarLintRuleDefinition> embeddedRules() {
+    synchronized (embeddedLock) {
+      if (embeddedRulesByKey == null) {
+        embeddedRulesByKey = byKey(extractionHelper.extractEmbeddedRules());
+      }
+      return embeddedRulesByKey;
     }
   }
 
-  public synchronized Optional<SonarLintRuleDefinition> getRule(String connectionId, String ruleKey) {
-    lazyInit(connectionId);
-    var connectionRules = rulesByKeyByConnectionId.get(connectionId);
-    return Optional.ofNullable(connectionRules.get(ruleKey))
-      .or(() -> Optional.ofNullable(connectionRules.get(ruleKeyReplacementsByConnectionId.get(connectionId).get(ruleKey))));
+  public Optional<SonarLintRuleDefinition> getRule(String connectionId, String ruleKey) {
+    var cache = getOrExtract(connectionId);
+    return Optional.ofNullable(cache.rulesByKey().get(ruleKey))
+      .or(() -> Optional.ofNullable(cache.rulesByKey().get(cache.ruleKeyReplacements().get(ruleKey))));
   }
 
-  private synchronized void lazyInit(String connectionId) {
-    var rulesByKey = rulesByKeyByConnectionId.get(connectionId);
-    if (rulesByKey == null) {
-      var serverSettings = storageService.connection(connectionId).serverInfo().read().map(StoredServerInfo::globalSettings);
-      setRules(connectionId, extractionHelper.extractRulesForConnection(connectionId, serverSettings.map(ServerSettings::globalSettings).orElseGet(Map::of)));
-    }
+  /**
+   * @return empty when no rule is a Security Hotspot rule but the rules were extracted before some plugin downloads,
+   * which can add some
+   */
+  public Optional<Boolean> hasSecurityHotspotRules(String connectionId) {
+    return getOrExtract(connectionId).hasSecurityHotspotRules();
   }
 
-  private void setRules(String connectionId, Collection<SonarLintRuleDefinition> rules) {
-    var rulesByKey = byKey(rules);
+  private ConnectionRulesCache getOrExtract(String connectionId) {
+    return rulesByConnectionId.getOrLoad(connectionId, () -> extract(connectionId), discarded -> logger.debug(
+      "Rules of connection '{}' were evicted while extracting them, extracting them again", connectionId)).value();
+  }
+
+  private ConnectionRulesCache extract(String connectionId) {
+    var serverSettings = storageService.connection(connectionId).serverInfo().read()
+      .map(StoredServerInfo::globalSettings);
+    var extracted = extractionHelper.extractRulesForConnection(connectionId,
+      serverSettings.map(ServerSettings::globalSettings).orElseGet(Map::of));
+    var rules = extracted.rules();
     var ruleKeyReplacements = new HashMap<String, String>();
-    rules.forEach(rule -> rule.getDeprecatedKeys().forEach(deprecatedKey -> ruleKeyReplacements.put(deprecatedKey, rule.getKey())));
-    rulesByKeyByConnectionId.put(connectionId, rulesByKey);
-    ruleKeyReplacementsByConnectionId.put(connectionId, ruleKeyReplacements);
+    rules.forEach(rule -> rule.getDeprecatedKeys()
+      .forEach(deprecatedKey -> ruleKeyReplacements.put(deprecatedKey, rule.getKey())));
+    Optional<Boolean> hasSecurityHotspotRules;
+    if (rules.stream().anyMatch(rule -> rule.getType() == RuleType.SECURITY_HOTSPOT)) {
+      hasSecurityHotspotRules = Optional.of(true);
+    } else {
+      hasSecurityHotspotRules = extracted.extractedBeforeDownloads() ? Optional.empty() : Optional.of(false);
+    }
+    return new ConnectionRulesCache(byKey(rules), ruleKeyReplacements, hasSecurityHotspotRules);
   }
 
   private static Map<String, SonarLintRuleDefinition> byKey(Collection<SonarLintRuleDefinition> rules) {
@@ -90,15 +113,21 @@ public class RulesRepository {
       .collect(Collectors.toMap(SonarLintRuleDefinition::getKey, r -> r));
   }
 
-  public synchronized void evictFor(String connectionId) {
+  public void evictFor(String connectionId) {
     logger.debug("Evict cached rules definitions for connection '{}'", connectionId);
-    rulesByKeyByConnectionId.remove(connectionId);
-    ruleKeyReplacementsByConnectionId.remove(connectionId);
+    rulesByConnectionId.evict(connectionId, evicted -> {
+    });
   }
 
-  public synchronized void evictEmbedded() {
+  public void evictEmbedded() {
     logger.debug("Evict cached embedded rules definitions");
-    embeddedRulesByKey = null;
+    synchronized (embeddedLock) {
+      embeddedRulesByKey = null;
+    }
+  }
+
+  private record ConnectionRulesCache(Map<String, SonarLintRuleDefinition> rulesByKey,
+    Map<String, String> ruleKeyReplacements, Optional<Boolean> hasSecurityHotspotRules) {
   }
 
 }

@@ -45,6 +45,13 @@ public class DownloadBatch {
     this.completion = pending.isEmpty() ? CompletableFuture.completedFuture(null) : new CompletableFuture<>();
   }
 
+  /**
+   * Whether the plugins loaded with this batch were loaded before some downloads: they are replaced once these end.
+   */
+  public boolean hasDownloads() {
+    return !pending.isEmpty();
+  }
+
   public CompletableFuture<Void> completion() {
     return completion;
   }

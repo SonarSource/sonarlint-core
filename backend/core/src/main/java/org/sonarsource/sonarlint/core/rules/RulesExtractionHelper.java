@@ -52,11 +52,19 @@ public class RulesExtractionHelper {
       languageSupportRepository.getEnabledLanguagesInStandaloneMode(), false, false, new RuleSettings(Map.of()));
   }
 
-  public List<SonarLintRuleDefinition> extractRulesForConnection(String connectionId, Map<String, String> globalSettings) {
+  public ConnectionRules extractRulesForConnection(String connectionId, Map<String, String> globalSettings) {
     logger.debug("Extracting rules metadata for connection '{}'", connectionId);
     var settings = new RuleSettings(globalSettings);
-    return ruleExtractor.extractRules(pluginsService.getPlugins(connectionId).plugins().getAllPluginInstancesByKeys(),
+    var plugins = pluginsService.getPlugins(connectionId);
+    var rules = ruleExtractor.extractRules(plugins.plugins().getAllPluginInstancesByKeys(),
       languageSupportRepository.getEnabledLanguagesInConnectedMode(), true, enableSecurityHotspots, settings);
+    return new ConnectionRules(rules, plugins.downloads().hasDownloads());
+  }
+
+  /**
+   * @param extractedBeforeDownloads whether the plugins they come from were loaded before some downloads, which replace them once they end
+   */
+  public record ConnectionRules(List<SonarLintRuleDefinition> rules, boolean extractedBeforeDownloads) {
   }
 
 }

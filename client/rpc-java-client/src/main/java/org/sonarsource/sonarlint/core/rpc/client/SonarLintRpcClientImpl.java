@@ -62,6 +62,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.GetBaseDirParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.GetBaseDirResponse;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.ListFilesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.ListFilesResponse;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.DidChangeHotspotsAvailabilityParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.RaiseHotspotsParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.ShowHotspotParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.http.CheckServerTrustedParams;
@@ -374,6 +375,11 @@ public class SonarLintRpcClientImpl implements SonarLintRpcClient {
 
   public void didChangeAnalysisReadiness(DidChangeAnalysisReadinessParams params) {
     notify(() -> delegate.didChangeAnalysisReadiness(params.getConfigurationScopeIds(), params.areReadyForAnalysis()));
+  }
+
+  @Override
+  public void didChangeHotspotsAvailability(DidChangeHotspotsAvailabilityParams params) {
+    notify(() -> delegate.didChangeHotspotsAvailability(params.getConfigurationScopeId(), params.isAvailable()));
   }
 
   @Override
