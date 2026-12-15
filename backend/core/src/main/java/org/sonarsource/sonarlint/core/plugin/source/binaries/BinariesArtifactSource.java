@@ -80,7 +80,7 @@ public class BinariesArtifactSource implements ArtifactSource {
   private final BinariesLocalCacheManager cacheManager;
   private final ApplicationEventPublisher eventPublisher;
   private final UniqueTaskExecutor uniqueTaskExecutor;
-  private final boolean omnisharpEnabled;
+  private final boolean omnisharpRuntimeDeclared;
 
   private final Map<String, Path> cachedArtifactPaths = new ConcurrentHashMap<>();
 
@@ -94,7 +94,7 @@ public class BinariesArtifactSource implements ArtifactSource {
     this.eventPublisher = eventPublisher;
     this.uniqueTaskExecutor = new UniqueTaskExecutor(downloadExecutor);
     var languageSpecificRequirements = initializeParams.getLanguageSpecificRequirements();
-    this.omnisharpEnabled = languageSpecificRequirements != null && languageSpecificRequirements.getCsharpRuntime() == CSharpRuntime.OMNISHARP;
+    this.omnisharpRuntimeDeclared = languageSpecificRequirements != null && languageSpecificRequirements.getCsharpRuntime() == CSharpRuntime.OMNISHARP;
   }
 
   /**
@@ -107,14 +107,17 @@ public class BinariesArtifactSource implements ArtifactSource {
       return List.of();
     }
     return Arrays.stream(BinariesArtifact.values())
-      .filter(this::isOfferedToClient)
+      .filter(this::isEnabledByClientRuntime)
       .filter(artifact -> artifact.getLanguages().stream().anyMatch(enabledLanguages::contains))
       .map(artifact -> new AvailableArtifact(artifact.artifactKey(), Version.create(artifact.version()), false, SonarPlugin.findByKey(artifact.artifactKey()).<SonarArtifact>map(p -> p)))
       .toList();
   }
 
-  private boolean isOfferedToClient(BinariesArtifact artifact) {
-    return artifact != BinariesArtifact.OMNISHARP || omnisharpEnabled;
+  /**
+   * The OmniSharp plugin is only downloaded for a client that declares the {@code OMNISHARP} C# runtime.
+   */
+  private boolean isEnabledByClientRuntime(BinariesArtifact artifact) {
+    return artifact != BinariesArtifact.OMNISHARP || omnisharpRuntimeDeclared;
   }
 
   @Override
@@ -217,7 +220,7 @@ public class BinariesArtifactSource implements ArtifactSource {
   }
 
   private static List<PluginStatus> createSuccessStatuses(BinariesArtifact artifact, Path pluginPath) {
-    if (artifact.isCompanion()) {
+    if (!artifact.hasOwnLanguageStatus()) {
       return List.of(PluginStatus.forCompanion(artifact.artifactKey(), ArtifactState.ACTIVE, ArtifactOrigin.ON_DEMAND, pluginPath, null));
     }
     var version = Version.create(artifact.version());
@@ -227,7 +230,7 @@ public class BinariesArtifactSource implements ArtifactSource {
   }
 
   private static List<PluginStatus> createdFailedStatuses(BinariesArtifact artifact) {
-    if (artifact.isCompanion()) {
+    if (!artifact.hasOwnLanguageStatus()) {
       return List.of(PluginStatus.forCompanion(artifact.artifactKey(), ArtifactState.FAILED, null, null, null));
     }
     return artifact.getLanguages().stream()

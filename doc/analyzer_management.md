@@ -71,8 +71,8 @@ Two factory methods select the right set of paths:
 
 Backed by `binaries.sonarsource.com`. Artifacts are cached under `<storage-root>/ondemand-plugins/`.
 
-The SonarLint OmniSharp plugin (`omnisharp`) is a **companion plugin**: it has no language status of its own and is
-only offered to clients that declare `CSharpRuntime.OMNISHARP` in their `LanguageSpecificRequirements`. It is published as an
+The SonarLint OmniSharp plugin (`omnisharp`) extends the C# plugins: it owns no language, so it reports no language status,
+and it is only offered to clients that declare `CSharpRuntime.OMNISHARP` in their `LanguageSpecificRequirements`. It is published as an
 exploded ZIP and fetches the OmniSharp distribution it needs as a resource. It does not embed the C# analyzer: SLCore passes
 its path in `sonar.cs.internal.analyzerPath` (the C# OSS plugin it downloads, or the enterprise one of the connection). It is
 only loaded once that C# plugin is available, so an analyzer bump does not require a new release of the OmniSharp plugin.

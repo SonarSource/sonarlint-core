@@ -21,6 +21,7 @@ package org.sonarsource.sonarlint.core.plugin.source.binaries;
 
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
@@ -165,18 +166,28 @@ public enum BinariesArtifact {
   }
 
   /**
-   * The languages this artifact is offered for. A companion plugin has no language of its own, it is offered for the
-   * languages it analyzes.
+   * The languages this artifact is offered for: its own, or for a plugin with none, those of the plugins it depends on
+   * (the OmniSharp plugin analyzes the languages of the C# plugins).
    */
   public Set<SonarLanguage> getLanguages() {
-    return isCompanion() ? Set.of(SonarLanguage.CS) : artifact.getLanguages();
+    if (hasOwnLanguageStatus()) {
+      return artifact.getLanguages();
+    }
+    var languages = EnumSet.noneOf(SonarLanguage.class);
+    if (artifact instanceof SonarPlugin plugin) {
+      plugin.getDependencies().stream()
+        .flatMap(dependency -> dependency.anyRequiredArtifacts().stream())
+        .forEach(required -> languages.addAll(required.getLanguages()));
+    }
+    return languages;
   }
 
   /**
-   * A companion plugin analyzes the languages of other plugins and reports no language status of its own.
+   * Whether this artifact owns languages, and so reports a status for each of them. A plugin without any only extends the
+   * plugins it depends on, and reports no language status.
    */
-  public boolean isCompanion() {
-    return artifact.getLanguages().isEmpty();
+  public boolean hasOwnLanguageStatus() {
+    return !artifact.getLanguages().isEmpty();
   }
 
   private static Properties loadVersions() {

@@ -25,6 +25,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.sonarsource.sonarlint.core.plugin.resources.ResourcesManifest;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifact;
@@ -119,6 +120,14 @@ class BinariesArtifactTest {
         assertThat(ResourcesManifest.load(artifact.artifactKey())).as(artifact.name()).isEmpty();
       }
     }
+  }
+
+  @Test
+  void omnisharp_is_offered_for_the_languages_of_the_plugins_it_depends_on() {
+    assertThat(BinariesArtifact.OMNISHARP.hasOwnLanguageStatus()).isFalse();
+    assertThat(BinariesArtifact.OMNISHARP.getLanguages()).containsExactly(SonarLanguage.CS);
+    assertThat(BinariesArtifact.JS.hasOwnLanguageStatus()).isTrue();
+    assertThat(BinariesArtifact.JS.getLanguages()).contains(SonarLanguage.JS);
   }
 
   @Test
