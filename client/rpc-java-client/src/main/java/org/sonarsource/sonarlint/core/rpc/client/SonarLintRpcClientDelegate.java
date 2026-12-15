@@ -235,6 +235,12 @@ public interface SonarLintRpcClientDelegate {
   default void didChangeHotspotsAvailability(String configurationScopeId, boolean available) {
   }
 
+  /**
+   * @see org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient#showHotspotsMigrationMessage
+   */
+  default void showHotspotsMigrationMessage(String doNotShowAgainId, String configurationScopeId, String text, String docsUrl) {
+  }
+
   default void raiseIssues(String configurationScopeId, Map<URI, List<RaisedIssueDto>> issuesByFileUri, boolean isIntermediatePublication, @Nullable UUID analysisId) {
   }
 

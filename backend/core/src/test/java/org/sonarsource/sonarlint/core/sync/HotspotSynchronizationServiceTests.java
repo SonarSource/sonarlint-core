@@ -45,6 +45,7 @@ import org.sonarsource.sonarlint.core.serverapi.hotspot.HotspotApi;
 import org.sonarsource.sonarlint.core.serverapi.proto.sonarqube.ws.Hotspots;
 import org.sonarsource.sonarlint.core.serverconnection.ConnectionStorage;
 import org.sonarsource.sonarlint.core.storage.StorageService;
+import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -70,6 +71,7 @@ class HotspotSynchronizationServiceTests {
   private final ServerApi serverApi = mock(ServerApi.class);
   private final HotspotApi hotspotApi = mock(HotspotApi.class);
   private final HotspotsAvailabilityService hotspotsAvailabilityService = mock(HotspotsAvailabilityService.class);
+  private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
   private HotspotSynchronizationService underTest;
 
   @BeforeEach
@@ -85,7 +87,7 @@ class HotspotSynchronizationServiceTests {
       return null;
     }).when(sonarQubeClientManager).withActiveClient(anyString(), any());
     when(serverApi.hotspot()).thenReturn(hotspotApi);
-    underTest = new HotspotSynchronizationService(storageService, languageSupportRepository, sonarQubeClientManager, hotspotsAvailabilityService);
+    underTest = new HotspotSynchronizationService(storageService, languageSupportRepository, sonarQubeClientManager, hotspotsAvailabilityService, eventPublisher);
   }
 
   static Stream<Arguments> toleratedErrors() {
@@ -122,9 +124,30 @@ class HotspotSynchronizationServiceTests {
   }
 
   @Test
+  void it_should_publish_an_event_after_a_successful_incremental_sync() {
+    when(hotspotApi.supportHotspotsPull()).thenReturn(true);
+    when(hotspotApi.pullHotspots(anyString(), anyString(), any(), any(), any()))
+      .thenReturn(new HotspotApi.HotspotsPullResult(Hotspots.HotspotPullQueryTimestamp.newBuilder().setQueryTimestamp(1).build(), List.of()));
+
+    underTest.syncServerHotspotsForProject(serverApi, CONNECTION_ID, PROJECT_KEY, BRANCH, cancelMonitor);
+
+    verify(eventPublisher).publishEvent(new HotspotsSynchronizedEvent(CONNECTION_ID, PROJECT_KEY));
+  }
+
+  @ParameterizedTest
+  @MethodSource("toleratedErrors")
+  void it_should_not_publish_an_event_when_the_hotspot_api_is_gone(RuntimeException error) {
+    failIncrementalSync(error);
+
+    underTest.syncServerHotspotsForProject(serverApi, CONNECTION_ID, PROJECT_KEY, BRANCH, cancelMonitor);
+
+    verify(eventPublisher, never()).publishEvent(any(HotspotsSynchronizedEvent.class));
+  }
+
+  @Test
   void it_should_not_report_the_hotspot_api_as_found_when_the_client_of_the_connection_is_not_active() {
     var inactiveClientManager = mock(SonarQubeClientManager.class);
-    var service = new HotspotSynchronizationService(mock(StorageService.class), mock(LanguageSupportRepository.class), inactiveClientManager, hotspotsAvailabilityService);
+    var service = new HotspotSynchronizationService(mock(StorageService.class), mock(LanguageSupportRepository.class), inactiveClientManager, hotspotsAvailabilityService, mock(ApplicationEventPublisher.class));
 
     service.fetchProjectHotspots(BINDING, BRANCH, cancelMonitor);
 

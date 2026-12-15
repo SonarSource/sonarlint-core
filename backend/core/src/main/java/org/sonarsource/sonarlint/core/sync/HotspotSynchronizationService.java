@@ -37,6 +37,7 @@ import org.sonarsource.sonarlint.core.serverconnection.ConnectionStorage;
 import org.sonarsource.sonarlint.core.serverconnection.HotspotDownloader;
 import org.sonarsource.sonarlint.core.serverconnection.ServerHotspotUpdater;
 import org.sonarsource.sonarlint.core.storage.StorageService;
+import org.springframework.context.ApplicationEventPublisher;
 
 public class HotspotSynchronizationService {
   private static final SonarLintLogger LOG = SonarLintLogger.get();
@@ -44,14 +45,16 @@ public class HotspotSynchronizationService {
   private final LanguageSupportRepository languageSupportRepository;
   private final SonarQubeClientManager sonarQubeClientManager;
   private final HotspotsAvailabilityService hotspotsAvailabilityService;
+  private final ApplicationEventPublisher eventPublisher;
 
   public HotspotSynchronizationService(StorageService storageService,
     LanguageSupportRepository languageSupportRepository, SonarQubeClientManager sonarQubeClientManager,
-    HotspotsAvailabilityService hotspotsAvailabilityService) {
+    HotspotsAvailabilityService hotspotsAvailabilityService, ApplicationEventPublisher eventPublisher) {
     this.storageService = storageService;
     this.languageSupportRepository = languageSupportRepository;
     this.sonarQubeClientManager = sonarQubeClientManager;
     this.hotspotsAvailabilityService = hotspotsAvailabilityService;
+    this.eventPublisher = eventPublisher;
   }
 
   public void syncServerHotspotsForProject(ServerApi serverApi, String connectionId, String projectKey, String branchName, SonarLintCancelMonitor cancelMonitor) {
@@ -61,8 +64,10 @@ public class HotspotSynchronizationService {
     var hotspotsUpdater = new ServerHotspotUpdater(storage, new HotspotDownloader(enabledLanguagesToSync));
     if (serverApi.hotspot().supportHotspotsPull()) {
       LOG.info("[SYNC] Synchronizing hotspots for project '{}' on branch '{}'", projectKey, branchName);
-      skipIfHotspotApiGone(connectionId, projectKey, branchName,
-        () -> hotspotsUpdater.sync(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor));
+      skipIfHotspotApiGone(connectionId, projectKey, branchName, () -> {
+        hotspotsUpdater.sync(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor);
+        eventPublisher.publishEvent(new HotspotsSynchronizedEvent(connectionId, projectKey));
+      });
     } else {
       LOG.debug("Incremental hotspot sync is not supported. Skipping.");
     }

@@ -7,6 +7,10 @@
   * It tells, per configuration scope, whether Security Hotspots are still possible, so the client can hide its Hotspots UI. It is sent when the backend can tell and on each change, and clients should treat hotspots as available until then.
   * The value is `false` for a scope that is not bound, when no analyzer loaded for the connection contributes a Security Hotspot rule, and when the server does not expose the hotspot API. It needs the `SECURITY_HOTSPOTS` backend capability and is always `false` without it.
   * For a bound scope the plugins of its connection are loaded to tell, if they are not yet.
+* Add the client notification `showHotspotsMigrationMessage` to `org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient`, with `org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.ShowHotspotsMigrationMessageParams` and a default no-op method on `org.sonarsource.sonarlint.core.rpc.client.SonarLintRpcClientDelegate`.
+  * It is sent once per connection, for a bound scope whose hotspots are not available (see `didChangeHotspotsAvailability`) while the server still holds hotspots for its project, reviewed ones included, which an administrator has to migrate to issues. Not sent for SonarQube Cloud, nor when the server does not expose the hotspot API.
+  * It relies on the hotspot synchronization, so it needs the `SECURITY_HOTSPOTS` backend capability.
+  * The client shows `text` with a link to `docsUrl` and remembers "do not show again" for `doNotShowAgainId`; the backend only remembers what it sent until it restarts.
 
 ## Deprecation
 

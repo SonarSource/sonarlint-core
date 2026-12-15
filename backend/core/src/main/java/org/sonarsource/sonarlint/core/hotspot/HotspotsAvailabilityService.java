@@ -24,12 +24,12 @@ import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import javax.annotation.Nullable;
@@ -71,8 +71,8 @@ public class HotspotsAvailabilityService {
   private final ApplicationEventPublisher eventPublisher;
   private final boolean hotspotCapabilityEnabled;
   private final ExecutorService executorService = FailSafeExecutors.newSingleThreadExecutor("Hotspots Availability");
-  private final Set<String> connectionsWithoutHotspotApi = new HashSet<>();
-  private final Map<String, Boolean> lastPublishedByScopeId = new HashMap<>();
+  private final Set<String> connectionsWithoutHotspotApi = ConcurrentHashMap.newKeySet();
+  private final Map<String, Boolean> lastPublishedByScopeId = new ConcurrentHashMap<>();
 
   public HotspotsAvailabilityService(RulesRepository rulesRepository, ConfigurationRepository configurationRepository,
     SonarLintRpcClient client, ApplicationEventPublisher eventPublisher, InitializeParams params) {
@@ -160,6 +160,17 @@ public class HotspotsAvailabilityService {
         evaluateConnection(connectionId);
       }
     });
+  }
+
+  /**
+   * @return true when the client was told that hotspots are not available for the scope
+   */
+  public boolean isUnavailable(String scopeId) {
+    return Boolean.FALSE.equals(lastPublishedByScopeId.get(scopeId));
+  }
+
+  public boolean isHotspotApiMissing(String connectionId) {
+    return connectionsWithoutHotspotApi.contains(connectionId);
   }
 
   /**

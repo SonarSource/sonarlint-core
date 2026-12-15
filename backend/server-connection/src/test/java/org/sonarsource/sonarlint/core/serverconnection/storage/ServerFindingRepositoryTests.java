@@ -92,6 +92,18 @@ class ServerFindingRepositoryTests {
   }
 
   @Test
+  void hasHotspots_is_true_for_a_branch_with_a_stored_hotspot_whatever_its_status() {
+    assertThat(repo.hasHotspots(branch)).isFalse();
+
+    repo.replaceAllHotspotsOfFile(branch, filePath,
+      List.of(hotspot("HOTSPOT_KEY_1", filePath, 1, HotspotReviewStatus.SAFE, VulnerabilityProbability.MEDIUM, null)));
+
+    assertThat(repo.hasHotspots(branch)).isTrue();
+    assertThat(repo.hasHotspots("other-branch")).isFalse();
+    assertThat(new ServerFindingRepository(db.dsl(), "conn-1", "other-project").hasHotspots(branch)).isFalse();
+  }
+
+  @Test
   void hotspots_replace_load_get_change_update_delete() {
     var h1 = hotspot("HOTSPOT_KEY_1", filePath, 1, HotspotReviewStatus.TO_REVIEW, VulnerabilityProbability.MEDIUM, null);
     var h2 = hotspot("HOTSPOT_KEY_2", filePath, 2, HotspotReviewStatus.TO_REVIEW, VulnerabilityProbability.HIGH, "john.doe");

@@ -718,6 +718,7 @@ public class SonarLintBackendFixture {
     Map<String, Map<String, String>> inferredAnalysisPropertiesByScopeId = new HashMap<>();
     Map<String, Boolean> analysisReadinessPerScopeId = new HashMap<>();
     Map<String, List<Boolean>> hotspotsAvailabilityHistoryByScopeId = new ConcurrentHashMap<>();
+    Map<String, List<String>> hotspotsMigrationMessageIdsByScopeId = new ConcurrentHashMap<>();
     Map<String, Integer> invalidTokenNotificationsCountPerConnectionId = new HashMap<>();
     int embeddedServerStartedPort = -1;
 
@@ -939,6 +940,15 @@ public class SonarLintBackendFixture {
 
     public List<Boolean> getHotspotsAvailabilityHistoryForScope(String configurationScopeId) {
       return hotspotsAvailabilityHistoryByScopeId.getOrDefault(configurationScopeId, List.of());
+    }
+
+    @Override
+    public void showHotspotsMigrationMessage(String doNotShowAgainId, String configurationScopeId, String text, String docsUrl) {
+      hotspotsMigrationMessageIdsByScopeId.computeIfAbsent(configurationScopeId, k -> new CopyOnWriteArrayList<>()).add(doNotShowAgainId);
+    }
+
+    public List<String> getHotspotsMigrationMessageIdsForScope(String configurationScopeId) {
+      return hotspotsMigrationMessageIdsByScopeId.getOrDefault(configurationScopeId, List.of());
     }
 
     @Override
