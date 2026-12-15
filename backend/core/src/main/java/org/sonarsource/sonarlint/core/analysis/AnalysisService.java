@@ -631,12 +631,17 @@ public class AnalysisService {
       .thenApply(analysisResults -> {
         var languagePerFile = analysisResults.languagePerFile().entrySet().stream().collect(HashMap<URI, SonarLanguage>::new,
           (map, entry) -> map.put(entry.getKey().uri(), entry.getValue()), HashMap::putAll);
+        var failedAnalysisFilePaths = analysisResults.failedAnalysisFiles().stream()
+          .map(ClientInputFile::relativePath)
+          .map(Path::of)
+          .collect(Collectors.toSet());
+        var failedAnalysisFileUris = analysisResults.failedAnalysisFiles().stream()
+          .map(ClientInputFile::uri)
+          .collect(Collectors.toSet());
         logSummary(rawIssues, analysisResults.getDuration());
         eventPublisher.publishEvent(new AnalysisFinishedEvent(analysisId, configScopeId, analysisResults.getDuration(),
-          languagePerFile, analysisResults.failedAnalysisFiles().isEmpty(), rawIssues, shouldFetchServerIssues));
-        return new AnalysisResult(
-          analysisResults.failedAnalysisFiles().stream().map(ClientInputFile::getClientObject).map(clientObj -> ((ClientFile) clientObj).getUri()).collect(Collectors.toSet()),
-          rawIssues);
+          languagePerFile, failedAnalysisFilePaths, rawIssues, shouldFetchServerIssues));
+        return new AnalysisResult(failedAnalysisFileUris, rawIssues);
       });
   }
 

@@ -192,9 +192,14 @@ public class MatchingSession {
     return newIssuesFound;
   }
 
-  public Map<Path, List<KnownFinding>> getUnmatchedActiveIssuesByFile() {
+  public Map<Path, List<KnownFinding>> getUnmatchedActiveIssuesByFile(Set<Path> failedFilePaths) {
     return previousActiveIssuesByFile.entrySet().stream()
+      .filter(entry -> !isFailedFile(entry, failedFilePaths))
       .collect(Collectors.toMap(Map.Entry::getKey, entry -> unmatchedIssues(entry.getKey(), entry.getValue())));
+  }
+
+  private static boolean isFailedFile(Map.Entry<Path, List<KnownFinding>> entry, Set<Path> failedPaths) {
+    return failedPaths.contains(entry.getKey());
   }
 
   private List<KnownFinding> unmatchedIssues(Path relativePath, List<KnownFinding> previousActiveIssues) {

@@ -20,6 +20,7 @@
 package org.sonarsource.sonarlint.core.analysis;
 
 import java.net.URI;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -36,19 +37,19 @@ public class AnalysisFinishedEvent {
   private final String configurationScopeId;
   private final Duration analysisDuration;
   private final Map<URI, SonarLanguage> languagePerFile;
-  private final boolean succeededForAllFiles;
+  private final Set<Path> failedAnalysisFiles;
   private final List<RawIssue> issues;
   private final Set<String> reportedRuleKeys;
   private final Set<SonarLanguage> detectedLanguages;
   private final boolean shouldFetchServerIssues;
 
-  public AnalysisFinishedEvent(UUID analysisId, String configurationScopeId, Duration analysisDuration, Map<URI, SonarLanguage> languagePerFile, boolean succeededForAllFiles,
+  public AnalysisFinishedEvent(UUID analysisId, String configurationScopeId, Duration analysisDuration, Map<URI, SonarLanguage> languagePerFile, Set<Path> failedAnalysisFiles,
     List<RawIssue> issues, boolean shouldFetchServerIssues) {
     this.analysisId = analysisId;
     this.configurationScopeId = configurationScopeId;
     this.analysisDuration = analysisDuration;
     this.languagePerFile = languagePerFile;
-    this.succeededForAllFiles = succeededForAllFiles;
+    this.failedAnalysisFiles = Set.copyOf(failedAnalysisFiles);
     this.issues = issues;
     this.reportedRuleKeys = issues.stream().map(RawIssue::getRuleKey).collect(Collectors.toSet());
     this.detectedLanguages = languagePerFile.values().stream().filter(Objects::nonNull).collect(Collectors.toSet());
@@ -71,8 +72,12 @@ public class AnalysisFinishedEvent {
     return languagePerFile;
   }
 
+  public Set<Path> getFailedAnalysisFiles() {
+    return failedAnalysisFiles;
+  }
+
   public boolean succeededForAllFiles() {
-    return succeededForAllFiles;
+    return failedAnalysisFiles.isEmpty();
   }
 
   public Set<String> getReportedRuleKeys() {
