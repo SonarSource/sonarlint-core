@@ -19,5 +19,13 @@
  */
 package org.sonarsource.sonarlint.core.event;
 
-public record HotspotsAvailabilityChangedEvent(String configScopeId, boolean available) {
+import javax.annotation.Nullable;
+
+/**
+ * Published when the availability status of the hotspots of a configuration scope, or the connection it resolves to, changes.
+ * The client is only told about the changes of {@link HotspotsAvailabilityStatus#isAvailable()}.
+ *
+ * @param connectionId the connection the scope resolved to, null when it is not bound
+ */
+public record HotspotsAvailabilityChangedEvent(String configScopeId, @Nullable String connectionId, HotspotsAvailabilityStatus status) {
 }
