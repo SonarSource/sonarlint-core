@@ -20,8 +20,8 @@
 package org.sonarsource.sonarlint.core.event;
 
 /**
- * Published after the incremental hotspot synchronization of a branch of a SonarQube Server project succeeded, not after the
- * full download used for SonarQube Cloud.
+ * Published after the hotspots of a branch of a SonarQube Server project were synchronized, by the incremental pull or by the full
+ * download, never for SonarQube Cloud.
  *
  * @param hasHotspots whether the branch has stored hotspots after the synchronization, reviewed ones included
  */

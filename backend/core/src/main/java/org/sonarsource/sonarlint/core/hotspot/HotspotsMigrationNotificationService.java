@@ -49,8 +49,8 @@ import org.springframework.context.event.EventListener;
  * also means that the hotspot API exists and that the client handles hotspots, and a scope whose connection has analyzers without any
  * hotspot rule. An unbound scope, a missing hotspot API or a disabled capability are not that.
  * The stored hotspots are not read before that, as they can be older than the server state.
- * Only the incremental synchronization of SonarQube Server publishes the event, so SonarQube Cloud, whose organizations are
- * migrated by Sonar, never gets the message.
+ * Only the synchronization of SonarQube Server publishes the event, so SonarQube Cloud, whose organizations are migrated by Sonar,
+ * never gets the message.
  * Everything runs on a single thread, so the order of the two events does not matter. The binding of a scope is resolved when
  * the message is decided, and the scope only counts for the connection it was evaluated for, so a rebound scope waits for its new status.
  */

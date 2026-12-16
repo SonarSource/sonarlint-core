@@ -30,6 +30,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Answers;
 import org.sonarsource.sonarlint.core.SonarQubeClientManager;
 import org.sonarsource.sonarlint.core.commons.Binding;
@@ -56,6 +57,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -166,6 +168,28 @@ class HotspotSynchronizationServiceTests {
     failIncrementalSync(error);
 
     underTest.syncServerHotspotsForProject(serverApi, CONNECTION_ID, PROJECT_KEY, BRANCH, cancelMonitor);
+
+    verify(eventPublisher, never()).publishEvent(any(HotspotsSynchronizedEvent.class));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void it_should_publish_an_event_after_a_successful_project_fetch_only_on_sonarqube_server(boolean supportsPull) {
+    when(hotspotApi.supportHotspotsPull()).thenReturn(supportsPull);
+    when(connectionStorage.project(PROJECT_KEY).findings().hasHotspots(BRANCH)).thenReturn(true);
+
+    underTest.fetchProjectHotspots(BINDING, BRANCH, cancelMonitor);
+
+    verify(eventPublisher, supportsPull ? times(1) : never()).publishEvent(any(HotspotsSynchronizedEvent.class));
+  }
+
+  @ParameterizedTest
+  @MethodSource("toleratedErrors")
+  void it_should_not_publish_an_event_when_the_hotspot_api_is_gone_during_a_project_fetch(RuntimeException error) {
+    failProjectFetch(error);
+    when(hotspotApi.supportHotspotsPull()).thenReturn(true);
+
+    underTest.fetchProjectHotspots(BINDING, BRANCH, cancelMonitor);
 
     verify(eventPublisher, never()).publishEvent(any(HotspotsSynchronizedEvent.class));
   }

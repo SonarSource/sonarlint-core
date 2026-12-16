@@ -68,8 +68,7 @@ public class HotspotSynchronizationService {
       var hotspotApiAnswered = skipIfHotspotApiGone(connectionId, projectKey, branchName,
         () -> hotspotsUpdater.sync(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor));
       if (hotspotApiAnswered) {
-        eventPublisher.publishEvent(new HotspotsSynchronizedEvent(connectionId, projectKey, branchName,
-          storage.project(projectKey).findings().hasHotspots(branchName)));
+        publishHotspotsSynchronized(connectionId, projectKey, branchName);
       }
     } else {
       LOG.debug("Incremental hotspot sync is not supported. Skipping.");
@@ -79,8 +78,18 @@ public class HotspotSynchronizationService {
   public void fetchProjectHotspots(Binding binding, String activeBranch, SonarLintCancelMonitor cancelMonitor) {
     var connectionId = binding.connectionId();
     var projectKey = binding.sonarProjectKey();
-    sonarQubeClientManager.withActiveClient(connectionId, serverApi -> skipIfHotspotApiGone(connectionId, projectKey,
-      activeBranch, () -> downloadAllServerHotspots(connectionId, serverApi, projectKey, activeBranch, cancelMonitor)));
+    sonarQubeClientManager.withActiveClient(connectionId, serverApi -> {
+      var hotspotApiAnswered = skipIfHotspotApiGone(connectionId, projectKey, activeBranch,
+        () -> downloadAllServerHotspots(connectionId, serverApi, projectKey, activeBranch, cancelMonitor));
+      if (hotspotApiAnswered && serverApi.hotspot().supportHotspotsPull()) {
+        publishHotspotsSynchronized(connectionId, projectKey, activeBranch);
+      }
+    });
+  }
+
+  private void publishHotspotsSynchronized(String connectionId, String projectKey, String branchName) {
+    eventPublisher.publishEvent(new HotspotsSynchronizedEvent(connectionId, projectKey, branchName,
+      storageService.connection(connectionId).project(projectKey).findings().hasHotspots(branchName)));
   }
 
   private void downloadAllServerHotspots(String connectionId, ServerApi serverApi, String projectKey, String branchName,
