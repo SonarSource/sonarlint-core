@@ -124,7 +124,8 @@ public class HotspotsMigrationNotificationService {
       return;
     }
     LOG.debug("Connection '{}' still has hotspots to migrate", connectionId);
-    client.showHotspotsMigrationMessage(new ShowHotspotsMigrationMessageParams(String.format(NOTIFICATION_ID, connectionId), scopeId, String.format(MESSAGE, connectionId), DOCS_URL));
+    client.showHotspotsMigrationMessage(new ShowHotspotsMigrationMessageParams(String.format(NOTIFICATION_ID, connectionId), scopeId,
+      String.format(MESSAGE, connectionId), DOCS_URL));
   }
 
   @PreDestroy
