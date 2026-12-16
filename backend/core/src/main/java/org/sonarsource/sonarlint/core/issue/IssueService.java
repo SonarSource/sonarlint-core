@@ -43,6 +43,7 @@ import org.sonarsource.sonarlint.core.commons.Transition;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
 import org.sonarsource.sonarlint.core.event.LocalOnlyIssueStatusChangedEvent;
 import org.sonarsource.sonarlint.core.event.ServerIssueStatusChangedEvent;
+import org.sonarsource.sonarlint.core.event.ServerTaintIssueStatusChangedEvent;
 import org.sonarsource.sonarlint.core.event.SonarServerEventReceivedEvent;
 import org.sonarsource.sonarlint.core.mode.SeverityModeService;
 import org.sonarsource.sonarlint.core.newcode.NewCodeService;
@@ -69,7 +70,9 @@ import org.sonarsource.sonarlint.core.serverapi.exception.NotFoundException;
 import org.sonarsource.sonarlint.core.serverapi.proto.sonarqube.ws.Issues;
 import org.sonarsource.sonarlint.core.serverapi.push.IssueChangedEvent;
 import org.sonarsource.sonarlint.core.serverconnection.issues.LocalOnlyIssuesRepository;
-import org.sonarsource.sonarlint.core.serverconnection.storage.ProjectServerIssueStore;
+import org.sonarsource.sonarlint.core.serverconnection.issues.ServerFinding;
+import org.sonarsource.sonarlint.core.serverconnection.issues.ServerIssue;
+import org.sonarsource.sonarlint.core.serverconnection.issues.ServerTaintIssue;
 import org.sonarsource.sonarlint.core.storage.StorageService;
 import org.sonarsource.sonarlint.core.tracking.LocalOnlyIssueRepository;
 import org.sonarsource.sonarlint.core.tracking.TaintVulnerabilityTrackingService;
@@ -120,15 +123,13 @@ public class IssueService {
 
   public void changeStatus(String configurationScopeId, String issueKey, ResolutionStatus newStatus, boolean isTaintIssue, SonarLintCancelMonitor cancelMonitor) {
     var binding = configurationRepository.getEffectiveBindingOrThrow(configurationScopeId);
-    var serverConnection = sonarQubeClientManager.getValidClientOrThrow(binding.connectionId());
     var reviewStatus = transitionByResolutionStatus.get(newStatus);
     var projectServerIssueStore = storageService.binding(binding).findings();
     boolean isServerIssue = projectServerIssueStore.containsIssue(issueKey);
     if (isServerIssue) {
-      serverConnection.withClientApi(serverApi -> serverApi.issue().changeStatus(issueKey, reviewStatus, cancelMonitor));
-      projectServerIssueStore.updateIssueResolutionStatus(issueKey, isTaintIssue, true)
-        .ifPresent(issue -> eventPublisher.publishEvent(new ServerIssueStatusChangedEvent(binding.connectionId(), binding.sonarProjectKey(), issue)));
+      transitionServerIssue(configurationScopeId, binding, issueKey, reviewStatus, isTaintIssue, cancelMonitor);
     } else {
+      var serverConnection = sonarQubeClientManager.getValidClientOrThrow(binding.connectionId());
       var localIssueOpt = asUUID(issueKey).flatMap(localOnlyIssueRepository::findByKey);
       if (localIssueOpt.isEmpty()) {
         // this happens in case if VS client trying to change status of the issue for Roslyn analysed language
@@ -246,8 +247,7 @@ public class IssueService {
     var projectServerIssueStore = storageService.binding(binding).findings();
     boolean isServerIssue = projectServerIssueStore.containsIssue(issueId);
     if (isServerIssue) {
-      return sonarQubeClientManager.getValidClientOrThrow(binding.connectionId())
-        .withClientApiAndReturn(serverApi -> reopenServerIssue(serverApi, binding, issueId, projectServerIssueStore, isTaintIssue, cancelMonitor));
+      return transitionServerIssue(configurationScopeId, binding, issueId, Transition.REOPEN, isTaintIssue, cancelMonitor);
     } else {
       return reopenLocalIssue(issueId, configurationScopeId, cancelMonitor);
     }
@@ -303,12 +303,29 @@ public class IssueService {
       .withClientApi(serverApi -> serverApi.issue().addComment(issueKey, comment, cancelMonitor));
   }
 
-  private boolean reopenServerIssue(ServerApi connection, Binding binding, String issueId, ProjectServerIssueStore projectServerIssueStore, boolean isTaintIssue,
-    SonarLintCancelMonitor cancelMonitor) {
-    connection.issue().changeStatus(issueId, Transition.REOPEN, cancelMonitor);
-    var serverIssue = projectServerIssueStore.updateIssueResolutionStatus(issueId, isTaintIssue, false);
-    serverIssue.ifPresent(issue -> eventPublisher.publishEvent(new ServerIssueStatusChangedEvent(binding.connectionId(), binding.sonarProjectKey(), issue)));
+  private boolean transitionServerIssue(String configurationScopeId, Binding binding, String issueKey, Transition transition,
+    boolean isTaintIssue, SonarLintCancelMonitor cancelMonitor) {
+    var result = sonarQubeClientManager.getValidClientOrThrow(binding.connectionId())
+      .withClientApiAndReturn(serverApi -> applyServerIssueTransition(
+        serverApi, configurationScopeId, binding, issueKey, transition, isTaintIssue, cancelMonitor));
+    return Boolean.TRUE.equals(result);
+  }
+
+  private boolean applyServerIssueTransition(ServerApi serverApi, String configurationScopeId, Binding binding, String issueKey, Transition transition,
+    boolean isTaintIssue, SonarLintCancelMonitor cancelMonitor) {
+    serverApi.issue().changeStatus(issueKey, transition, cancelMonitor);
+    var isResolved = transition != Transition.REOPEN;
+    storageService.binding(binding).findings().updateIssueResolutionStatus(issueKey, isTaintIssue, isResolved)
+      .ifPresent(finding -> publishServerFindingStatusChanged(configurationScopeId, binding, finding, transition));
     return true;
+  }
+
+  private void publishServerFindingStatusChanged(String configurationScopeId, Binding binding, ServerFinding finding, Transition transition) {
+    if (finding instanceof ServerTaintIssue taintIssue) {
+      eventPublisher.publishEvent(new ServerTaintIssueStatusChangedEvent(binding.connectionId(), binding.sonarProjectKey(), taintIssue));
+    } else if (finding instanceof ServerIssue<?> serverIssue) {
+      eventPublisher.publishEvent(new ServerIssueStatusChangedEvent(configurationScopeId, serverIssue.getKey(), serverIssue.getRuleKey(), transition));
+    }
   }
 
   private boolean reopenLocalIssue(String issueId, String configurationScopeId, SonarLintCancelMonitor cancelMonitor) {

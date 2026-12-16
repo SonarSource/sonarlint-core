@@ -39,6 +39,7 @@ import org.sonarsource.sonarlint.core.event.FixSuggestionReceivedEvent;
 import org.sonarsource.sonarlint.core.event.LocalOnlyIssueStatusChangedEvent;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent;
 import org.sonarsource.sonarlint.core.event.ServerIssueStatusChangedEvent;
+import org.sonarsource.sonarlint.core.event.ServerTaintIssueStatusChangedEvent;
 import org.sonarsource.sonarlint.core.event.TelemetryUpdatedEvent;
 import org.sonarsource.sonarlint.core.promotion.campaign.CampaignResolvedEvent;
 import org.sonarsource.sonarlint.core.promotion.campaign.CampaignShownEvent;
@@ -366,7 +367,12 @@ public class TelemetryService {
 
   @EventListener
   public void onServerIssueStatusChanged(ServerIssueStatusChangedEvent event) {
-    issueStatusChanged(event.getFinding().getRuleKey());
+    issueStatusChanged(event.ruleKey());
+  }
+
+  @EventListener
+  public void onServerTaintIssueStatusChanged(ServerTaintIssueStatusChangedEvent event) {
+    issueStatusChanged(event.taintIssue().getRuleKey());
   }
 
   @EventListener
