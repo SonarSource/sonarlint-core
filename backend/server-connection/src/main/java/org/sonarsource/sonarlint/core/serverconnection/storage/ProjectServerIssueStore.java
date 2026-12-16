@@ -145,6 +145,11 @@ public interface ProjectServerIssueStore {
   Collection<ServerHotspot> loadHotspots(String branchName, Path serverFilePath);
 
   /**
+   * @return true when the branch has at least one stored hotspot, whatever its review status
+   */
+  boolean hasHotspots(String branchName);
+
+  /**
    * Load all taint issues stored for a branch.
    *
    *

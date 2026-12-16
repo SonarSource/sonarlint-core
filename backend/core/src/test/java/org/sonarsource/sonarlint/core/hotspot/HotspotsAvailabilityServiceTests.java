@@ -35,6 +35,7 @@ import org.sonarsource.sonarlint.core.event.ConfigurationScopesAddedWithBindingE
 import org.sonarsource.sonarlint.core.event.ConnectionConfigurationRemovedEvent;
 import org.sonarsource.sonarlint.core.event.ConnectionConfigurationUpdatedEvent;
 import org.sonarsource.sonarlint.core.event.HotspotsAvailabilityChangedEvent;
+import org.sonarsource.sonarlint.core.event.HotspotsAvailabilityStatus;
 import org.sonarsource.sonarlint.core.plugin.PluginsReloadedEvent;
 import org.sonarsource.sonarlint.core.repository.config.BindingConfiguration;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
@@ -204,8 +205,22 @@ class HotspotsAvailabilityServiceTests {
     underTest.onPluginsReloaded(new PluginsReloadedEvent(CONNECTION_ID));
     underTest.shutdown();
 
-    verify(eventPublisher, times(1)).publishEvent(new HotspotsAvailabilityChangedEvent("scopeId", hasHotspotRules));
+    verify(eventPublisher, times(1)).publishEvent(new HotspotsAvailabilityChangedEvent("scopeId", CONNECTION_ID, hasHotspotRules ? HotspotsAvailabilityStatus.AVAILABLE : HotspotsAvailabilityStatus.NO_HOTSPOT_RULES));
     verify(eventPublisher, times(1)).publishEvent(any(Object.class));
+    verify(client, times(1)).didChangeHotspotsAvailability(any());
+  }
+
+  @Test
+  void it_should_publish_the_reason_when_the_status_changes_without_the_client_being_told() {
+    when(rulesRepository.hasSecurityHotspotRules(CONNECTION_ID)).thenReturn(Optional.of(false));
+    var scope = addScope("scopeId", null, UNBOUND);
+    underTest.onConfigurationScopesAdded(new ConfigurationScopesAddedWithBindingEvent(Set.of(new ConfigurationScopeWithBinding(scope, UNBOUND))));
+    verify(eventPublisher, timeout(5000)).publishEvent(new HotspotsAvailabilityChangedEvent("scopeId", null, HotspotsAvailabilityStatus.UNBOUND));
+    addScope("scopeId", null, BOUND);
+    underTest.onPluginsReloaded(new PluginsReloadedEvent(CONNECTION_ID));
+    verify(eventPublisher, timeout(5000)).publishEvent(new HotspotsAvailabilityChangedEvent("scopeId", CONNECTION_ID, HotspotsAvailabilityStatus.NO_HOTSPOT_RULES));
+    underTest.shutdown();
+
     verify(client, times(1)).didChangeHotspotsAvailability(any());
   }
 
@@ -227,8 +242,8 @@ class HotspotsAvailabilityServiceTests {
     underTest.shutdown();
 
     var inOrder = inOrder(eventPublisher);
-    inOrder.verify(eventPublisher).publishEvent(new HotspotsAvailabilityChangedEvent("scopeId", false));
-    inOrder.verify(eventPublisher).publishEvent(new HotspotsAvailabilityChangedEvent("scopeId", true));
+    inOrder.verify(eventPublisher).publishEvent(new HotspotsAvailabilityChangedEvent("scopeId", CONNECTION_ID, HotspotsAvailabilityStatus.HOTSPOT_API_MISSING));
+    inOrder.verify(eventPublisher).publishEvent(new HotspotsAvailabilityChangedEvent("scopeId", CONNECTION_ID, HotspotsAvailabilityStatus.AVAILABLE));
   }
 
   @ParameterizedTest

@@ -331,6 +331,15 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
   }
 
   @Override
+  public boolean hasHotspots(String branchName) {
+    return database.fetchExists(database.selectFrom(SERVER_FINDINGS)
+      .where(SERVER_FINDINGS.BRANCH_NAME.eq(branchName)
+        .and(SERVER_FINDINGS.FINDING_TYPE.eq(ServerFindingType.HOTSPOT.name()))
+        .and(SERVER_FINDINGS.CONNECTION_ID.eq(connectionId))
+        .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey))));
+  }
+
+  @Override
   public List<ServerTaintIssue> loadTaint(String branchName) {
     return database.selectFrom(SERVER_FINDINGS)
       .where(SERVER_FINDINGS.BRANCH_NAME.eq(branchName)

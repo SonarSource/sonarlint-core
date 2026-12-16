@@ -43,6 +43,7 @@ import org.sonarsource.sonarlint.core.event.ConfigurationScopesAddedWithBindingE
 import org.sonarsource.sonarlint.core.event.ConnectionConfigurationRemovedEvent;
 import org.sonarsource.sonarlint.core.event.ConnectionConfigurationUpdatedEvent;
 import org.sonarsource.sonarlint.core.event.HotspotsAvailabilityChangedEvent;
+import org.sonarsource.sonarlint.core.event.HotspotsAvailabilityStatus;
 import org.sonarsource.sonarlint.core.plugin.PluginsReloadedEvent;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.repository.rules.RulesRepository;
@@ -72,7 +73,7 @@ public class HotspotsAvailabilityService {
   private final boolean hotspotCapabilityEnabled;
   private final ExecutorService executorService = FailSafeExecutors.newSingleThreadExecutor("Hotspots Availability");
   private final Set<String> connectionsWithoutHotspotApi = new HashSet<>();
-  private final Map<String, Boolean> lastPublishedByScopeId = new HashMap<>();
+  private final Map<String, Published> lastPublishedByScopeId = new HashMap<>();
 
   public HotspotsAvailabilityService(RulesRepository rulesRepository, ConfigurationRepository configurationRepository,
     SonarLintRpcClient client, ApplicationEventPublisher eventPublisher, InitializeParams params) {
@@ -166,18 +167,18 @@ public class HotspotsAvailabilityService {
    * The availability of each connection is evaluated once, as it can load its plugins.
    */
   private void evaluateScopes(Collection<String> scopeIds) {
-    var availabilityByConnectionId = new HashMap<String, Optional<Boolean>>();
+    var availabilityByConnectionId = new HashMap<String, Optional<HotspotsAvailabilityStatus>>();
     for (var scopeId : scopeIds) {
       if (configurationRepository.getConfigurationScope(scopeId) == null) {
         continue;
       }
       var binding = configurationRepository.getEffectiveBinding(scopeId);
       if (binding.isEmpty()) {
-        publishIfChanged(scopeId, null, false);
+        publishIfChanged(scopeId, null, HotspotsAvailabilityStatus.UNBOUND);
       } else {
         var connectionId = binding.get().connectionId();
         availabilityByConnectionId.computeIfAbsent(connectionId, this::availability)
-          .ifPresent(available -> publishIfChanged(scopeId, connectionId, available));
+          .ifPresent(status -> publishIfChanged(scopeId, connectionId, status));
       }
     }
   }
@@ -191,20 +192,24 @@ public class HotspotsAvailabilityService {
       return;
     }
     availability(connectionId)
-      .ifPresent(available -> scopeIds.forEach(scopeId -> publishIfChanged(scopeId, connectionId, available)));
+      .ifPresent(status -> scopeIds.forEach(scopeId -> publishIfChanged(scopeId, connectionId, status)));
   }
 
   /**
    * @return empty when it cannot be told yet: the rules were read before some downloads and none of them is a hotspot
    * rule. The reload that follows the downloads evaluates it again.
    */
-  private Optional<Boolean> availability(String connectionId) {
-    if (!hotspotCapabilityEnabled || connectionsWithoutHotspotApi.contains(connectionId)) {
-      return Optional.of(false);
+  private Optional<HotspotsAvailabilityStatus> availability(String connectionId) {
+    if (!hotspotCapabilityEnabled) {
+      return Optional.of(HotspotsAvailabilityStatus.CAPABILITY_DISABLED);
+    }
+    if (connectionsWithoutHotspotApi.contains(connectionId)) {
+      return Optional.of(HotspotsAvailabilityStatus.HOTSPOT_API_MISSING);
     }
     try {
       // loads the plugins of the connection when they are not yet
-      return rulesRepository.hasSecurityHotspotRules(connectionId);
+      return rulesRepository.hasSecurityHotspotRules(connectionId)
+        .map(hasRules -> hasRules ? HotspotsAvailabilityStatus.AVAILABLE : HotspotsAvailabilityStatus.NO_HOTSPOT_RULES);
     } catch (RuntimeException e) {
       // loading the plugins (downloads that fail to start, a failing listener) or extracting their rules can fail:
       // an unknown value keeps the hotspots UI
@@ -217,25 +222,32 @@ public class HotspotsAvailabilityService {
   /**
    * @param connectionId the connection the scope resolved to when the evaluation started, null when it was not bound
    */
-  private void publishIfChanged(String scopeId, @Nullable String connectionId, boolean available) {
+  private void publishIfChanged(String scopeId, @Nullable String connectionId, HotspotsAvailabilityStatus status) {
     // the scope can be removed or rebound while it is evaluated: the event that follows evaluates it again, if needed
     var currentConnectionId = configurationRepository.getEffectiveBinding(scopeId)
       .map(Binding::connectionId)
       .orElse(null);
+    var published = new Published(connectionId, status);
+    var previous = lastPublishedByScopeId.get(scopeId);
     if (configurationRepository.getConfigurationScope(scopeId) == null
       || !Objects.equals(connectionId, currentConnectionId)
-      || Objects.equals(lastPublishedByScopeId.get(scopeId), available)) {
+      || published.equals(previous)) {
       return;
     }
-    LOG.debug("Hotspots availability of scope '{}' is now {}", scopeId, available);
-    client.didChangeHotspotsAvailability(new DidChangeHotspotsAvailabilityParams(scopeId, available));
-    lastPublishedByScopeId.put(scopeId, available);
+    LOG.debug("Hotspots availability of scope '{}' is now {}", scopeId, status);
+    if (previous == null || previous.status().isAvailable() != status.isAvailable()) {
+      client.didChangeHotspotsAvailability(new DidChangeHotspotsAvailabilityParams(scopeId, status.isAvailable()));
+    }
+    lastPublishedByScopeId.put(scopeId, published);
     try {
-      eventPublisher.publishEvent(new HotspotsAvailabilityChangedEvent(scopeId, available));
+      eventPublisher.publishEvent(new HotspotsAvailabilityChangedEvent(scopeId, connectionId, status));
     } catch (RuntimeException e) {
       // the client was told already, and the other scopes must still be
       LOG.error("A listener failed on the hotspots availability change of scope '" + scopeId + "'", e);
     }
+  }
+
+  private record Published(@Nullable String connectionId, HotspotsAvailabilityStatus status) {
   }
 
   @PreDestroy

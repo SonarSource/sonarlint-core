@@ -57,6 +57,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.ListFilesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.fs.ListFilesResponse;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.DidChangeHotspotsAvailabilityParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.RaiseHotspotsParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.ShowHotspotsMigrationMessageParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.ShowHotspotParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.http.CheckServerTrustedParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.http.CheckServerTrustedResponse;
@@ -306,6 +307,20 @@ public interface SonarLintRpcClient {
    */
   @JsonNotification
   default void didChangeHotspotsAvailability(DidChangeHotspotsAvailabilityParams params) {
+  }
+
+  /**
+   * Called once per connection when a SonarQube Server or Community Build connection no longer has Security Hotspots to show
+   * (see {@link #didChangeHotspotsAvailability(DidChangeHotspotsAvailabilityParams)}) but its server still holds hotspots
+   * for the bound project, reviewed ones included: an administrator has to migrate them to issues.
+   * The client is expected to show the text with a link to the docs, and to remember "do not show again" for the ID: the core
+   * only keeps an in-memory record of what it already sent, which is cleared after each restart.
+   * The ID is made of the connection ID only, so a connection ID reused for another server stays dismissed.
+   * The configuration scope is only a place to show the message: it is the first unavailable scope bound to the connection that
+   * the backend finds, not the only one concerned, so the "do not show again" choice should not be stored per scope.
+   */
+  @JsonNotification
+  default void showHotspotsMigrationMessage(ShowHotspotsMigrationMessageParams params) {
   }
 
   /**
