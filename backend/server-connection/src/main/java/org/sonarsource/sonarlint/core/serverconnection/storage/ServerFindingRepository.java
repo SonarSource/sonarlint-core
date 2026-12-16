@@ -48,6 +48,7 @@ import org.sonarsource.sonarlint.core.serverconnection.issues.ServerTaintIssue;
 import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.SERVER_BRANCHES;
 import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.SERVER_DEPENDENCY_RISKS;
 import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.SERVER_FINDINGS;
+import static org.sonarsource.sonarlint.core.serverconnection.storage.InClauseChunks.collectToSet;
 import static org.sonarsource.sonarlint.core.serverconnection.storage.InClauseChunks.forEachChunk;
 
 public class ServerFindingRepository implements ProjectServerIssueStore {
@@ -386,6 +387,22 @@ public class ServerFindingRepository implements ProjectServerIssueStore {
         .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey)))
       .fetchOne();
     return rec != null ? mapper.adaptIssue(rec) : null;
+  }
+
+  @Override
+  public Set<String> findResolvedIssueKeys(Collection<String> issueKeys) {
+    return collectToSet(issueKeys, this::findChunkResolvedIssueKeys);
+  }
+
+  private List<String> findChunkResolvedIssueKeys(List<String> keys) {
+    return database.select(SERVER_FINDINGS.SERVER_KEY)
+      .from(SERVER_FINDINGS)
+      .where(SERVER_FINDINGS.SERVER_KEY.in(keys)
+        .and(SERVER_FINDINGS.FINDING_TYPE.eq(ServerFindingType.ISSUE.name()))
+        .and(SERVER_FINDINGS.CONNECTION_ID.eq(connectionId))
+        .and(SERVER_FINDINGS.SONAR_PROJECT_KEY.eq(sonarProjectKey))
+        .and(SERVER_FINDINGS.RESOLVED.isTrue()))
+      .fetch(SERVER_FINDINGS.SERVER_KEY);
   }
 
   @Override

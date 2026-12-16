@@ -172,6 +172,8 @@ public interface ProjectServerIssueStore {
    */
   ServerIssue<?> getIssue(String issueKey);
 
+  Set<String> findResolvedIssueKeys(Collection<String> issueKeys);
+
   /**
    * Retrieve a hotspot from the store
    * @param hotspotKey

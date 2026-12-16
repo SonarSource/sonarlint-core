@@ -24,11 +24,13 @@ import java.util.UUID;
 import javax.annotation.Nullable;
 
 public record MatchingSessionEndedEvent(
+  String configurationScopeId,
   long newIssuesFound,
   long issuesFixed,
-  List<AppearedIssue> appearedIssues) {
+  List<IssueSummary> appearedIssues,
+  List<IssueSummary> fixedIssues) {
 
-  public record AppearedIssue(
+  public record IssueSummary(
     UUID id,
     @Nullable String serverKey,
     String ruleKey,

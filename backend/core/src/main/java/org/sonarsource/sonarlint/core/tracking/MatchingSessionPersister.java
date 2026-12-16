@@ -37,7 +37,7 @@ public class MatchingSessionPersister {
     this.knownFindingsRepository = knownFindingsRepository;
   }
 
-  public int persist(String configurationScopeId, Map<Path, List<TrackedIssue>> issuesByFile, Map<Path, List<TrackedIssue>> hotspotsByFile,
+  public List<KnownFinding> persist(String configurationScopeId, Map<Path, List<TrackedIssue>> issuesByFile, Map<Path, List<TrackedIssue>> hotspotsByFile,
     Map<Path, List<KnownFinding>> unmatchedActiveIssuesByFile, Instant fixedAt) {
     var unmatchedIssueIds = unmatchedActiveIssuesByFile.values().stream()
       .flatMap(List::stream)
@@ -46,7 +46,7 @@ public class MatchingSessionPersister {
     return knownFindingsRepository.inTransactionResult(tx -> persistInTransaction(tx, configurationScopeId, issuesByFile, hotspotsByFile, unmatchedIssueIds, fixedAt));
   }
 
-  private static int persistInTransaction(KnownFindingsTransaction tx, String configurationScopeId, Map<Path, List<TrackedIssue>> issuesByFile,
+  private static List<KnownFinding> persistInTransaction(KnownFindingsTransaction tx, String configurationScopeId, Map<Path, List<TrackedIssue>> issuesByFile,
     Map<Path, List<TrackedIssue>> hotspotsByFile, Collection<UUID> unmatchedIssueIds, Instant fixedAt) {
     issuesByFile.forEach((clientRelativePath, trackedIssues) -> storeIssues(tx, configurationScopeId, clientRelativePath, trackedIssues));
     hotspotsByFile.forEach((clientRelativePath, trackedHotspots) -> storeHotspots(tx, configurationScopeId, clientRelativePath, trackedHotspots));

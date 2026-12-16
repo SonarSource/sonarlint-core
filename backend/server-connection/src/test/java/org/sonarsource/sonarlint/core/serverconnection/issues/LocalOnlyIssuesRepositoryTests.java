@@ -22,7 +22,9 @@ package org.sonarsource.sonarlint.core.serverconnection.issues;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,6 +39,7 @@ import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.storage.SonarLintDatabase;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.LOCAL_ONLY_ISSUES;
 
 class LocalOnlyIssuesRepositoryTests {
 
@@ -322,6 +325,69 @@ class LocalOnlyIssuesRepositoryTests {
     assertThat(loadedIssue.getTextRangeWithHash()).isNull();
     assertThat(loadedIssue.getLineWithHash().getNumber()).isEqualTo(5);
     assertThat(loadedIssue.getLineWithHash().getHash()).isEqualTo("linehash");
+  }
+
+  @Test
+  void should_return_empty_when_finding_resolved_issue_ids_for_empty_input() {
+    var resolution = new LocalOnlyIssueResolution(IssueStatus.WONT_FIX, Instant.now().truncatedTo(ChronoUnit.MILLIS), "comment");
+    var issue = new LocalOnlyIssue(UUID.randomUUID(), Path.of("/file/path"), null, null, "test-rule-1", "Message", resolution);
+    repository.storeLocalOnlyIssue("configScopeId", issue);
+
+    assertThat(repository.findResolvedIssueIds(List.of())).isEmpty();
+  }
+
+  @Test
+  void should_return_only_resolved_issue_ids() {
+    var configScopeId = "configScopeId";
+    var filePath = Path.of("/file/path");
+    var resolutionDate = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+
+    var wontFixId = UUID.randomUUID();
+    var falsePositiveId = UUID.randomUUID();
+    var openId = UUID.randomUUID();
+    var missingId = UUID.randomUUID();
+    var missingDateId = UUID.randomUUID();
+    var missingStatusId = UUID.randomUUID();
+
+    repository.storeLocalOnlyIssue(configScopeId, new LocalOnlyIssue(wontFixId, filePath, null, null, "rule", "msg",
+      new LocalOnlyIssueResolution(IssueStatus.WONT_FIX, resolutionDate, null)));
+    repository.storeLocalOnlyIssue(configScopeId, new LocalOnlyIssue(falsePositiveId, filePath, null, null, "rule", "msg",
+      new LocalOnlyIssueResolution(IssueStatus.FALSE_POSITIVE, resolutionDate, "fp")));
+    repository.storeLocalOnlyIssue(configScopeId, new LocalOnlyIssue(openId, filePath, null, null, "rule", "msg", null));
+    repository.storeLocalOnlyIssue(configScopeId, new LocalOnlyIssue(missingDateId, filePath, null, null, "rule", "msg", null));
+    repository.storeLocalOnlyIssue(configScopeId, new LocalOnlyIssue(missingStatusId, filePath, null, null, "rule", "msg", null));
+
+    db.dsl().update(LOCAL_ONLY_ISSUES)
+      .set(LOCAL_ONLY_ISSUES.RESOLUTION_STATUS, IssueStatus.WONT_FIX.name())
+      .where(LOCAL_ONLY_ISSUES.ID.eq(missingDateId))
+      .execute();
+    db.dsl().update(LOCAL_ONLY_ISSUES)
+      .set(LOCAL_ONLY_ISSUES.RESOLUTION_DATE, resolutionDate)
+      .where(LOCAL_ONLY_ISSUES.ID.eq(missingStatusId))
+      .execute();
+
+    var resolved = repository.findResolvedIssueIds(List.of(wontFixId, falsePositiveId, openId, missingId, missingDateId, missingStatusId));
+
+    assertThat(resolved).containsExactlyInAnyOrder(wontFixId, falsePositiveId);
+  }
+
+  @Test
+  void should_find_resolved_issue_ids_across_multiple_in_clause_chunks() {
+    var configScopeId = "configScopeId";
+    var filePath = Path.of("/file/path");
+    var resolution = new LocalOnlyIssueResolution(IssueStatus.WONT_FIX, Instant.now().truncatedTo(ChronoUnit.MILLIS), null);
+    var allIds = IntStream.range(0, 550)
+      .mapToObj(i -> UUID.randomUUID())
+      .toList();
+
+    for (var index : List.of(0, 499, 500, 549)) {
+      repository.storeLocalOnlyIssue(configScopeId, new LocalOnlyIssue(allIds.get(index), filePath, null, null, "rule", "msg", resolution));
+    }
+    repository.storeLocalOnlyIssue(configScopeId, new LocalOnlyIssue(allIds.get(250), filePath, null, null, "rule", "msg", null));
+
+    var resolved = repository.findResolvedIssueIds(allIds);
+
+    assertThat(resolved).containsExactlyInAnyOrder(allIds.get(0), allIds.get(499), allIds.get(500), allIds.get(549));
   }
 
 }

@@ -21,10 +21,12 @@ package org.sonarsource.sonarlint.core.serverconnection.storage;
 
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import javax.annotation.Nullable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -290,6 +292,61 @@ class ServerFindingRepositoryTests {
 
     var repoIssue = repo.getIssue(issueKey);
     assertThat(repoIssue.isResolved()).isTrue();
+  }
+
+  @Test
+  void find_resolved_issue_keys_returns_empty_for_empty_input() {
+    repo.replaceAllIssuesOfFile(branch, filePath, List.of(resolvedLineIssue("RESOLVED_KEY", filePath, 1, IssueStatus.WONT_FIX)));
+
+    assertThat(repo.findResolvedIssueKeys(List.of())).isEmpty();
+  }
+
+  @Test
+  void find_resolved_issue_keys_returns_only_resolved_issues_of_current_connection_and_project() {
+    var otherConnection = new ServerFindingRepository(db.dsl(), "conn-2", "project-1");
+    var otherProject = new ServerFindingRepository(db.dsl(), "conn-1", "project-2");
+
+    repo.replaceAllIssuesOfFile(branch, filePath, List.of(
+      resolvedLineIssue("RESOLVED_WITH_STATUS", filePath, 1, IssueStatus.WONT_FIX),
+      resolvedLineIssue("RESOLVED_WITHOUT_STATUS", filePath, 2, null),
+      lineIssue("OPEN_KEY", filePath, 3)));
+    repo.replaceAllTaintsOfBranch(branch, List.of(resolvedTaint("RESOLVED_TAINT_KEY", filePath)), Set.of());
+    repo.replaceAllHotspotsOfFile(branch, filePath, List.of(
+      hotspot("SAFE_HOTSPOT_KEY", filePath, 4, HotspotReviewStatus.SAFE, VulnerabilityProbability.LOW, null)));
+    otherConnection.replaceAllIssuesOfFile(branch, filePath, List.of(
+      resolvedLineIssue("OTHER_CONN_RESOLVED_KEY", filePath, 1, IssueStatus.WONT_FIX)));
+    otherProject.replaceAllIssuesOfFile(branch, filePath, List.of(
+      resolvedLineIssue("OTHER_PROJ_RESOLVED_KEY", filePath, 1, IssueStatus.WONT_FIX)));
+
+    var resolved = repo.findResolvedIssueKeys(List.of(
+      "RESOLVED_WITH_STATUS",
+      "RESOLVED_WITHOUT_STATUS",
+      "OPEN_KEY",
+      "MISSING_KEY",
+      "RESOLVED_TAINT_KEY",
+      "SAFE_HOTSPOT_KEY",
+      "OTHER_CONN_RESOLVED_KEY",
+      "OTHER_PROJ_RESOLVED_KEY"));
+
+    assertThat(resolved).containsExactlyInAnyOrder("RESOLVED_WITH_STATUS", "RESOLVED_WITHOUT_STATUS");
+  }
+
+  @Test
+  void find_resolved_issue_keys_handles_more_than_500_keys() {
+    var seeded = new ArrayList<ServerIssue<?>>(
+      IntStream.of(0, 499, 500, 549)
+        .<ServerIssue<?>>mapToObj(this::resolvedBulkIssue)
+        .toList());
+    seeded.add(lineIssue("BULK_KEY_250", filePath, 1));
+    repo.replaceAllIssuesOfFile(branch, filePath, seeded);
+
+    var allKeys = IntStream.range(0, 550)
+      .mapToObj(i -> "BULK_KEY_" + i)
+      .toList();
+
+    var resolved = repo.findResolvedIssueKeys(allKeys);
+
+    assertThat(resolved).containsExactlyInAnyOrder("BULK_KEY_0", "BULK_KEY_499", "BULK_KEY_500", "BULK_KEY_549");
   }
 
   @Test
@@ -624,6 +681,21 @@ class ServerFindingRepositoryTests {
   private static LineLevelServerIssue lineIssue(String key, Path file, int line) {
     return new LineLevelServerIssue(UUID.randomUUID(), key, false, null, "rule", "msg", "h", file, Instant.now(),
       IssueSeverity.MINOR, RuleType.CODE_SMELL, line, Map.of());
+  }
+
+  private static LineLevelServerIssue resolvedLineIssue(String key, Path file, int line, @Nullable IssueStatus resolutionStatus) {
+    return new LineLevelServerIssue(UUID.randomUUID(), key, true, resolutionStatus, "rule", "msg", "h", file, Instant.now(),
+      IssueSeverity.MINOR, RuleType.CODE_SMELL, line, Map.of());
+  }
+
+  private LineLevelServerIssue resolvedBulkIssue(int index) {
+    return resolvedLineIssue("BULK_KEY_" + index, filePath, 1, null);
+  }
+
+  private static ServerTaintIssue resolvedTaint(String key, Path file) {
+    return new ServerTaintIssue(UUID.randomUUID(), key, true, IssueStatus.WONT_FIX, "java:S123",
+      "Taint message " + key, file, Instant.now(), IssueSeverity.MAJOR, RuleType.VULNERABILITY,
+      new TextRangeWithHash(3, 1, 3, 5, "hash-" + key), null, null, Map.of(), List.of());
   }
 
   private static RangeLevelServerIssue rangeIssue(String key, Path file, TextRangeWithHash range) {
