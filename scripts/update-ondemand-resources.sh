@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Regenerates backend/core/src/main/resources/ondemand/<pluginKey>.resources.json for a ZIP plugin published on
-# binaries.sonarsource.com (SLCORE-2822). Run it every time the version of a ZIP plugin is bumped.
+# binaries.sonarsource.com. Run it every time the version of a ZIP plugin is bumped.
 #
 #   scripts/update-ondemand-resources.sh <pluginKey> <version> [<artifactId>]
 #   scripts/update-ondemand-resources.sh javascript 14.7.0.46738
