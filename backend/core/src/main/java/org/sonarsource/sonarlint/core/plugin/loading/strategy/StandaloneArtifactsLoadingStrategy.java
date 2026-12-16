@@ -86,7 +86,6 @@ public class StandaloneArtifactsLoadingStrategy extends BaseArtifactsLoadingStra
       .filter(SonarPlugin::isEnterpriseVariant)
       .forEach(entKey -> SonarPlugin.baseKeyFor(entKey).ifPresent(candidates::remove));
 
-    removeOrphanDependencies(candidates);
     removeMissingRequiredDeps(candidates);
 
     // Group winning keys by source, then load once per source

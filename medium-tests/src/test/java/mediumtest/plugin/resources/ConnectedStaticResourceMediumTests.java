@@ -137,12 +137,13 @@ class ConnectedStaticResourceMediumTests {
   }
 
   @SonarLintTest
-  void unknown_plugin_fails_the_fetch(SonarLintTestHarness harness, @TempDir Path baseDir) throws IOException {
+  void plugin_not_stored_for_the_connection_is_fetched_like_in_standalone_mode(SonarLintTestHarness harness, @TempDir Path baseDir) throws IOException {
     var bytes = "native".getBytes(StandardCharsets.UTF_8);
     var analysis = analyze(harness, baseDir, "fetch python " + RESOURCE_PATH, false,
       plugin -> plugin.withStaticResource(RESOURCE_PATH, bytes));
 
-    assertThat(analysis.result()).isEqualTo("IllegalStateException: Plugin 'python' is not stored for connection '" + CONNECTION_ID + "'");
+    // A plugin the connection does not store is looked up like in standalone mode, where python has no resources to fetch
+    assertThat(analysis.result()).startsWith("IllegalStateException: Plugin 'python' is not ").doesNotContain("stored for connection");
   }
 
   @SonarLintTest

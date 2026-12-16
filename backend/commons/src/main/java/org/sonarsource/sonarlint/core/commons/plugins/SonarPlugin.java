@@ -49,11 +49,7 @@ public enum SonarPlugin implements SonarArtifact {
   RUBY("ruby"),
   RUST("rustenterprise"),
   SCALA("sonarscala"),
-  SONARLINT_OMNISHARP("omnisharp", Set.of(
-    Dependency.onOneOf(CS_OSS, CSHARP_ENTERPRISE),
-    Dependency.on(SonarPluginDependency.OMNISHARP_MONO),
-    Dependency.on(SonarPluginDependency.OMNISHARP_NET472),
-    Dependency.on(SonarPluginDependency.OMNISHARP_NET6))),
+  SONARLINT_OMNISHARP("omnisharp", Set.of(Dependency.onOneOf(CS_OSS, CSHARP_ENTERPRISE))),
   SWIFT("swift"),
   TEXT_DEVELOPER("textdeveloper"),
   TEXT_ENTERPRISE("textenterprise"),

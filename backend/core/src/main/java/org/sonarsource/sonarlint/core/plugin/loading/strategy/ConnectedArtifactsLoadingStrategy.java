@@ -111,7 +111,6 @@ public class ConnectedArtifactsLoadingStrategy extends BaseArtifactsLoadingStrat
       .forEach(a -> candidates.computeIfPresent(a.key(), (k, existing) -> new ArtifactCandidate(existing.available(), serverSource)));
 
     // Shared passes
-    removeOrphanDependencies(candidates);
     removeMissingRequiredDeps(candidates);
 
     // Group winning keys by source, then load once per source.

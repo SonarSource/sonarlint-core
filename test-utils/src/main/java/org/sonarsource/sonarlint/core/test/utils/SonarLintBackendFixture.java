@@ -56,6 +56,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.scope.DidAddCo
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.SonarCloudConnectionConfigurationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.SonarQubeConnectionConfigurationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.CSharpRuntime;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.ClientConstantInfoDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.HttpConfigurationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
@@ -477,13 +478,23 @@ public class SonarLintBackendFixture {
     }
 
     public SonarLintBackendBuilder withClientNodeJsPath(Path clientNodeJsPath) {
-      languageSpecificRequirements = new LanguageSpecificRequirements(new JsTsRequirementsDto(clientNodeJsPath, null), false);
+      languageSpecificRequirements = new LanguageSpecificRequirements(new JsTsRequirementsDto(clientNodeJsPath, null), csharpRuntime());
       return this;
     }
 
     public SonarLintBackendBuilder withEslintBridgeServerBundlePath(Path eslintBridgeServerBundlePath) {
-      languageSpecificRequirements = new LanguageSpecificRequirements(new JsTsRequirementsDto(null, eslintBridgeServerBundlePath), false);
+      languageSpecificRequirements = new LanguageSpecificRequirements(new JsTsRequirementsDto(null, eslintBridgeServerBundlePath), csharpRuntime());
       return this;
+    }
+
+    public SonarLintBackendBuilder withCSharpRuntime(CSharpRuntime csharpRuntime) {
+      languageSpecificRequirements = new LanguageSpecificRequirements(
+        languageSpecificRequirements == null ? null : languageSpecificRequirements.getJsTsRequirements(), csharpRuntime);
+      return this;
+    }
+
+    private CSharpRuntime csharpRuntime() {
+      return languageSpecificRequirements == null ? null : languageSpecificRequirements.getCsharpRuntime();
     }
 
     public SonarLintBackendBuilder withNoLanguageSpecificRequirements() {

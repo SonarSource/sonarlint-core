@@ -442,7 +442,6 @@ public class PluginsService {
     if (dotnetSupport.isSupportsVbNet()) {
       properties.put("sonar.cs.internal.shouldUseVbEnterprise", String.valueOf(dotnetSupport.isShouldUseVbNetEnterprise()));
     }
-    properties.putAll(binariesArtifactSource.getOmnisharpExtraProperties());
     return properties;
   }
 

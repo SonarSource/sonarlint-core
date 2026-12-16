@@ -111,7 +111,6 @@ class PluginsServiceConcurrencyTest {
     var initializeParams = mock(InitializeParams.class);
     when(initializeParams.getDisabledPluginKeysForAnalysis()).thenReturn(Set.of());
     var binaries = mock(BinariesArtifactSource.class);
-    when(binaries.getOmnisharpExtraProperties()).thenReturn(Map.of());
     underTest = new PluginsService(pluginsRepository, mock(SkippedPluginsRepository.class), storageService, initializeParams,
       mock(ConnectionConfigurationRepository.class), mock(NodeJsService.class), mock(ApplicationEventPublisher.class), standaloneStrategy,
       strategyFactory, binaries, mock(LanguageSupportRepository.class), mock(ExecutorService.class));

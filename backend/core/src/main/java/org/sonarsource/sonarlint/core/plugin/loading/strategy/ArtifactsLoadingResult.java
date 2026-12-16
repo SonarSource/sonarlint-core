@@ -29,7 +29,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
-import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
 
 /**
@@ -78,8 +77,8 @@ public record ArtifactsLoadingResult(Map<String, ResolvedArtifact> resolvedArtif
     for (var entry : resolvedArtifactsByKey.entrySet()) {
       var key = entry.getKey();
       var artifact = entry.getValue();
-      // only load artifacts that are ready on disk and not dependencies
-      if (artifact == null || artifact.path() == null || SonarPluginDependency.findByKey(key).isPresent()) {
+      // only load artifacts that are ready on disk
+      if (artifact == null || artifact.path() == null) {
         continue;
       }
       // only load plugins whose required dependencies are also present on disk

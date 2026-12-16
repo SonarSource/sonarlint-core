@@ -21,6 +21,7 @@ package org.sonarsource.sonarlint.core.plugin.source.binaries;
 
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
@@ -30,7 +31,6 @@ import org.sonarsource.sonarlint.core.commons.api.SonarLanguage;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarArtifact;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
 import org.sonarsource.sonarlint.core.plugin.resources.ResourcesManifest;
-import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 
 /**
  * Analyzers published on binaries.sonarsource.com for languages at least one IDE enables in standalone mode.
@@ -56,12 +56,9 @@ public enum BinariesArtifact {
   TEXT(SonarPlugin.TEXT),
   IAC(SonarPlugin.IAC),
   VBNET_OSS(SonarPlugin.VBNET_OSS),
-  OMNISHARP_MONO(SonarPluginDependency.OMNISHARP_MONO, "omnisharp.version", "/OmniSharp-Roslyn/%s/omnisharp-mono.tar.gz",
-    "ondemand/omnisharp-mono.tar.gz.asc"),
-  OMNISHARP_NET472(SonarPluginDependency.OMNISHARP_NET472, "omnisharp.version", "/OmniSharp-Roslyn/%s/omnisharp-net472.tar.gz",
-    "ondemand/omnisharp-net472.tar.gz.asc"),
-  OMNISHARP_NET6(SonarPluginDependency.OMNISHARP_NET6, "omnisharp.version", "/OmniSharp-Roslyn/%s/omnisharp-net6.0.tar.gz",
-    "ondemand/omnisharp-net6.0.tar.gz.asc");
+  // Published as an exploded ZIP: the plugin JAR next to the OmniSharp distributions it fetches as resources. Only downloaded for clients using OmniSharp.
+  OMNISHARP(SonarPlugin.SONARLINT_OMNISHARP, "omnisharp.plugin.version",
+    "/Distribution/sonarlint-omnisharp-plugin-zip/sonarlint-omnisharp-plugin-zip-%s/plugin/sonarlint-omnisharp-plugin-zip-%s.jar");
 
   /**
    * System property to override the base URL of every artifact, e.g. for testing with a mock server. An empty value
@@ -72,7 +69,6 @@ public enum BinariesArtifact {
   private static final String PROPERTIES_FILE = "ondemand/plugins.properties";
   private static final String BINARIES_URL = "https://binaries.sonarsource.com";
   private static final Properties VERSIONS = loadVersions();
-  private static final String TAR_GZ_EXTENSION = ".tar.gz";
 
   private final SonarArtifact artifact;
   private final String versionKey;
@@ -169,12 +165,29 @@ public enum BinariesArtifact {
     return signatureResourcePath;
   }
 
+  /**
+   * The languages this artifact is offered for: its own, or for a plugin with none, those of the plugins it depends on
+   * (the OmniSharp plugin analyzes the languages of the C# plugins).
+   */
   public Set<SonarLanguage> getLanguages() {
-    return artifact.getLanguages();
+    if (hasOwnLanguageStatus()) {
+      return artifact.getLanguages();
+    }
+    var languages = EnumSet.noneOf(SonarLanguage.class);
+    if (artifact instanceof SonarPlugin plugin) {
+      plugin.getDependencies().stream()
+        .flatMap(dependency -> dependency.anyRequiredArtifacts().stream())
+        .forEach(required -> languages.addAll(required.getLanguages()));
+    }
+    return languages;
   }
 
-  public boolean isArchive() {
-    return urlPattern.endsWith(TAR_GZ_EXTENSION);
+  /**
+   * Whether this artifact owns languages, and so reports a status for each of them. A plugin without any only extends the
+   * plugins it depends on, and reports no language status.
+   */
+  public boolean hasOwnLanguageStatus() {
+    return !artifact.getLanguages().isEmpty();
   }
 
   private static Properties loadVersions() {

@@ -139,7 +139,6 @@ class PluginsServiceTest {
     when(connectedArtifactsLoadingStrategyFactory.getOrCreate(any())).thenReturn(connectedArtifactsLoadingStrategy);
 
     var binariesArtifactSource = mock(BinariesArtifactSource.class);
-    when(binariesArtifactSource.getOmnisharpExtraProperties()).thenReturn(Map.of());
 
     languageSupportRepository = mock(LanguageSupportRepository.class);
     skippedPluginsRepository = mock(SkippedPluginsRepository.class);
@@ -784,14 +783,14 @@ class PluginsServiceTest {
 
   @Test
   void should_update_a_companion_artifact_without_publishing_statuses() {
-    var embedded = configuration(Map.of("omnisharp-mono", ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND)));
+    var embedded = configuration(Map.of("omnisharp", ResolvedArtifact.downloading(ArtifactOrigin.ON_DEMAND)));
     when(pluginsRepository.getEmbeddedPlugins()).thenReturn(embedded);
     when(pluginsRepository.getLoadedConnectionPlugins()).thenReturn(Map.of());
 
     underTest.onPluginStatusUpdate(new PluginStatusUpdateEvent(null,
-      List.of(PluginStatus.forCompanion("omnisharp-mono", ArtifactState.ACTIVE, ArtifactOrigin.ON_DEMAND, Path.of("omnisharp"), null))));
+      List.of(PluginStatus.forCompanion("omnisharp", ArtifactState.ACTIVE, ArtifactOrigin.ON_DEMAND, Path.of("omnisharp"), null))));
 
-    assertThat(embedded.artifactsResult().getResolvedArtifactByKey("omnisharp-mono").orElseThrow().state()).isEqualTo(ArtifactState.ACTIVE);
+    assertThat(embedded.artifactsResult().getResolvedArtifactByKey("omnisharp").orElseThrow().state()).isEqualTo(ArtifactState.ACTIVE);
     verify(eventPublisher, never()).publishEvent(any(Object.class));
   }
 

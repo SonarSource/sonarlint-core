@@ -24,17 +24,15 @@ import javax.annotation.Nullable;
 
 public class LanguageSpecificRequirements {
   private final JsTsRequirementsDto jsTsRequirements;
-  private final boolean omnisharpDownloadEnabled;
+  @Nullable
+  private final CSharpRuntime csharpRuntime;
 
-  @Deprecated(since = "11.2", forRemoval = true)
-  public LanguageSpecificRequirements(@Nullable JsTsRequirementsDto jsTsRequirements, @Nullable OmnisharpRequirementsDto omnisharpRequirements) {
+  /**
+   * @param csharpRuntime the runtime the client uses to analyze C#, or {@code null} if the client does not analyze C#
+   */
+  public LanguageSpecificRequirements(@Nullable JsTsRequirementsDto jsTsRequirements, @Nullable CSharpRuntime csharpRuntime) {
     this.jsTsRequirements = jsTsRequirements;
-    this.omnisharpDownloadEnabled = omnisharpRequirements != null;
-  }
-
-  public LanguageSpecificRequirements(@Nullable JsTsRequirementsDto jsTsRequirements, boolean omnisharpDownloadEnabled) {
-    this.jsTsRequirements = jsTsRequirements;
-    this.omnisharpDownloadEnabled = omnisharpDownloadEnabled;
+    this.csharpRuntime = csharpRuntime;
   }
 
   @CheckForNull
@@ -43,15 +41,10 @@ public class LanguageSpecificRequirements {
   }
 
   /**
-   * @deprecated since 11.2
+   * @return {@code null} if the client does not analyze C#
    */
   @CheckForNull
-  @Deprecated(since = "11.2")
-  public OmnisharpRequirementsDto getOmnisharpRequirements() {
-    return null;
-  }
-
-  public boolean isOmnisharpDownloadEnabled() {
-    return omnisharpDownloadEnabled;
+  public CSharpRuntime getCsharpRuntime() {
+    return csharpRuntime;
   }
 }

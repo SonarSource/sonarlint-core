@@ -23,7 +23,6 @@ import java.nio.file.Path;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
-import org.sonarsource.sonarlint.core.commons.plugins.SonarPluginDependency;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactOrigin;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactState;
 import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
@@ -37,10 +36,7 @@ class ArtifactsLoadingResultTest {
     var omnisharpPath = Path.of("omnisharp.jar");
     var result = new ArtifactsLoadingResult(Map.of(
       SonarPlugin.SONARLINT_OMNISHARP.getKey(), activeArtifact(omnisharpPath),
-      SonarPlugin.CSHARP_ENTERPRISE.getKey(), activeArtifact(Path.of("csharpenterprise.jar")),
-      SonarPluginDependency.OMNISHARP_MONO.getKey(), activeArtifact(Path.of("omnisharp-mono.tar.gz")),
-      SonarPluginDependency.OMNISHARP_NET472.getKey(), activeArtifact(Path.of("omnisharp-net472.tar.gz")),
-      SonarPluginDependency.OMNISHARP_NET6.getKey(), activeArtifact(Path.of("omnisharp-net6.tar.gz"))));
+      SonarPlugin.CSHARP_ENTERPRISE.getKey(), activeArtifact(Path.of("csharpenterprise.jar"))));
 
     assertThat(result.getPluginPaths()).contains(omnisharpPath);
   }
@@ -49,10 +45,7 @@ class ArtifactsLoadingResultTest {
   void getPluginPaths_should_remove_omnisharp_when_neither_csharp_dependency_is_present() {
     var omnisharpPath = Path.of("omnisharp.jar");
     var result = new ArtifactsLoadingResult(Map.of(
-      SonarPlugin.SONARLINT_OMNISHARP.getKey(), activeArtifact(omnisharpPath),
-      SonarPluginDependency.OMNISHARP_MONO.getKey(), activeArtifact(Path.of("omnisharp-mono.tar.gz")),
-      SonarPluginDependency.OMNISHARP_NET472.getKey(), activeArtifact(Path.of("omnisharp-net472.tar.gz")),
-      SonarPluginDependency.OMNISHARP_NET6.getKey(), activeArtifact(Path.of("omnisharp-net6.tar.gz"))));
+      SonarPlugin.SONARLINT_OMNISHARP.getKey(), activeArtifact(omnisharpPath)));
 
     assertThat(result.getPluginPaths()).isEmpty();
   }
