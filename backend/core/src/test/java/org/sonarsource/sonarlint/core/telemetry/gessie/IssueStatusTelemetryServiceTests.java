@@ -1,0 +1,182 @@
+/*
+ * SonarLint Core - Implementation
+ * Copyright (C) SonarSource Sàrl
+ * mailto:info AT sonarsource DOT com
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ */
+package org.sonarsource.sonarlint.core.telemetry.gessie;
+
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.invocation.InvocationOnMock;
+import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent;
+import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.AppearedIssue;
+import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepository;
+import org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange.Resolution;
+
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+class IssueStatusTelemetryServiceTests {
+
+  private final GessieService gessieService = mock(GessieService.class);
+  private final KnownFindingsRepository knownFindingsRepository = mock(KnownFindingsRepository.class);
+  private final IssueStatusTelemetryService underTest = new IssueStatusTelemetryService(gessieService, knownFindingsRepository);
+
+  @BeforeEach
+  void setUp() {
+    when(gessieService.isEnabled()).thenReturn(true);
+    doAnswer(IssueStatusTelemetryServiceTests::runOnDelivered).when(gessieService).issueStatusChanged(anyList(), any());
+  }
+
+  @Test
+  void should_send_raised_and_mark_sent_for_unannounced_appeared_issue() {
+    var issueId = UUID.randomUUID();
+    var issue = new AppearedIssue(issueId, null, "java:S1234", false);
+
+    underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.RAISED))), any());
+    verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
+  }
+
+  @Test
+  void should_include_server_key_when_present() {
+    var issueId = UUID.randomUUID();
+    var issue = new AppearedIssue(issueId, "server-key-1", "java:S1234", false);
+
+    underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, "server-key-1", "java:S1234", Resolution.RAISED))), any());
+    verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
+  }
+
+  @Test
+  void should_send_reintroduced_without_marking_for_previously_announced_issue() {
+    var issueId = UUID.randomUUID();
+    var issue = new AppearedIssue(issueId, "server-key-2", "java:S1234", true);
+
+    underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, "server-key-2", "java:S1234", Resolution.REINTRODUCED))), any());
+    verifyNoInteractions(knownFindingsRepository);
+  }
+
+  @Test
+  void should_batch_all_appeared_issues_in_one_call_and_mark_only_raised_ids() {
+    var newLocalId = UUID.randomUUID();
+    var newServerId = UUID.randomUUID();
+    var reintroducedId = UUID.randomUUID();
+    var preRolloutFixedId = UUID.randomUUID();
+    var issues = List.of(
+      new AppearedIssue(newLocalId, null, "java:S100", false),
+      new AppearedIssue(newServerId, "server-1", "java:S200", false),
+      new AppearedIssue(reintroducedId, null, "java:S300", true),
+      new AppearedIssue(preRolloutFixedId, "server-2", "java:S400", false));
+
+    underTest.onMatchingSessionEnded(sessionEnded(issues));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(
+      new IssueStatusChange(newLocalId, null, "java:S100", Resolution.RAISED),
+      new IssueStatusChange(newServerId, "server-1", "java:S200", Resolution.RAISED),
+      new IssueStatusChange(reintroducedId, null, "java:S300", Resolution.REINTRODUCED),
+      new IssueStatusChange(preRolloutFixedId, "server-2", "java:S400", Resolution.RAISED))), any());
+    verify(knownFindingsRepository).markRaisedEventSent(List.of(newLocalId, newServerId, preRolloutFixedId));
+  }
+
+  @Test
+  void should_do_nothing_when_no_issues_appeared() {
+    underTest.onMatchingSessionEnded(sessionEnded(List.of()));
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
+    verifyNoInteractions(knownFindingsRepository);
+  }
+
+  @Test
+  void should_do_nothing_when_gessie_is_disabled() {
+    when(gessieService.isEnabled()).thenReturn(false);
+    var issue = new AppearedIssue(UUID.randomUUID(), null, "java:S1234", false);
+
+    underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
+    verifyNoInteractions(knownFindingsRepository);
+  }
+
+  @Test
+  void should_not_mark_raised_event_sent_when_gessie_delivery_fails() {
+    doNothing().when(gessieService).issueStatusChanged(anyList(), any());
+    var issueId = UUID.randomUUID();
+    var issue = new AppearedIssue(issueId, null, "java:S1234", false);
+
+    underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.RAISED))), any());
+    verifyNoInteractions(knownFindingsRepository);
+  }
+
+  @Test
+  void should_mark_raised_event_sent_only_after_delivery_succeeds() {
+    doNothing().when(gessieService).issueStatusChanged(anyList(), any());
+    var issueId = UUID.randomUUID();
+    var issue = new AppearedIssue(issueId, null, "java:S1234", false);
+
+    underTest.onMatchingSessionEnded(sessionEnded(List.of(issue)));
+
+    var onDelivered = ArgumentCaptor.forClass(Runnable.class);
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.RAISED))), onDelivered.capture());
+    verifyNoInteractions(knownFindingsRepository);
+
+    onDelivered.getValue().run();
+
+    verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
+  }
+
+  @Test
+  void should_isolate_failure_when_marking_raised_event_sent_throws() {
+    var issueId = UUID.randomUUID();
+    var issue = new AppearedIssue(issueId, null, "java:S1234", false);
+    var event = sessionEnded(List.of(issue));
+    doThrow(new IllegalStateException("db closed")).when(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
+
+    assertThatCode(() -> underTest.onMatchingSessionEnded(event)).doesNotThrowAnyException();
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.RAISED))), any());
+    verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
+  }
+
+  private static Void runOnDelivered(InvocationOnMock invocation) {
+    invocation.<Runnable>getArgument(1).run();
+    return null;
+  }
+
+  private static MatchingSessionEndedEvent sessionEnded(List<AppearedIssue> appearedIssues) {
+    return new MatchingSessionEndedEvent(appearedIssues.size(), 0, appearedIssues);
+  }
+}

@@ -171,8 +171,10 @@ public class TrackingService {
       findingsSynchronizationService.refreshServerFindings(configurationScopeId, matchingSession.getRelativePathsInvolved());
     }
     var result = matchWithServerFindings(configurationScopeId, matchingSession);
-    persistSessionResults(configurationScopeId, matchingSession, result, event.getFailedAnalysisFiles());
+    var fixedIssuesCount = persistSessionResults(configurationScopeId, matchingSession, result, event.getFailedAnalysisFiles());
     reportingService.reportTrackedFindings(configurationScopeId, analysisId, result.issuesToReport, result.hotspotsToReport);
+    eventPublisher.publishEvent(new MatchingSessionEndedEvent(
+      matchingSession.countNewIssues(), fixedIssuesCount, matchingSession.appearedOpenIssues(result.issuesToReport)));
   }
 
   private MatchingResult matchWithServerFindings(String configurationScopeId, MatchingSession matchingSession) {
@@ -204,10 +206,9 @@ public class TrackingService {
     return new MatchingResult(issuesToReport, hotspotsToReport);
   }
 
-  private void persistSessionResults(String configurationScopeId, MatchingSession matchingSession, MatchingResult result, Set<Path> failedAnalysisFiles) {
-    var fixedIssuesCount = matchingSessionPersister.persist(configurationScopeId, result.issuesToReport, result.hotspotsToReport,
+  private int persistSessionResults(String configurationScopeId, MatchingSession matchingSession, MatchingResult result, Set<Path> failedAnalysisFiles) {
+    return matchingSessionPersister.persist(configurationScopeId, result.issuesToReport, result.hotspotsToReport,
       matchingSession.getUnmatchedActiveIssuesByFile(failedAnalysisFiles), Instant.now());
-    eventPublisher.publishEvent(new MatchingSessionEndedEvent(matchingSession.countNewIssues(), fixedIssuesCount));
   }
 
   private List<TrackedIssue> matchWithServerIssues(Path serverRelativePath, List<ServerIssue<?>> serverIssues,

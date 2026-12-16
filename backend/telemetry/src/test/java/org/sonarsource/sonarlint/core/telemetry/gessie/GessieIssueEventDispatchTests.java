@@ -48,13 +48,13 @@ import org.sonarsource.sonarlint.core.telemetry.gessie.event.GessieEvent;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.GESSIE_TELEMETRY;
 import static org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange.Resolution.RAISED;
@@ -108,14 +108,16 @@ class GessieIssueEventDispatchTests {
 
   @Test
   void should_build_and_post_singletons_in_order_using_the_caller_snapshot_and_timestamp() throws Exception {
-    service.issueStatusChanged(List.of(change()));
+    var firstDelivered = mock(Runnable.class);
+    service.issueStatusChanged(List.of(change()), firstDelivered);
     var worker = firstPost.get(5, SECONDS).thread();
     assertThat(worker).isNotSameAs(Thread.currentThread());
 
     var nextChange = change();
     var changes = new ArrayList<>(List.of(nextChange));
     var before = System.currentTimeMillis();
-    service.issueStatusChanged(changes);
+    var secondDelivered = new CompletableFuture<Void>();
+    service.issueStatusChanged(changes, () -> secondDelivered.complete(null));
     var after = System.currentTimeMillis();
     changes.clear();
 
@@ -123,6 +125,8 @@ class GessieIssueEventDispatchTests {
     await().until(() -> System.currentTimeMillis() > after);
     firstResponse.completeExceptionally(new IOException("upload failed"));
     var posted = secondPost.get(5, SECONDS);
+    assertThat(secondDelivered).succeedsWithin(5, SECONDS);
+    verifyNoInteractions(firstDelivered);
     assertThat(posted.firstRequestFinished()).isTrue();
     assertThat(posted.thread()).isSameAs(worker);
     assertThat(constructionThreads).containsExactly(worker, worker);
@@ -133,15 +137,34 @@ class GessieIssueEventDispatchTests {
   }
 
   @Test
-  void should_drop_a_queued_batch_if_consent_is_withdrawn() throws Exception {
-    service.issueStatusChanged(List.of(change()));
+  void should_not_invoke_on_delivered_when_upload_returns_non_2xx_response() throws Exception {
+    var rejected = mock(HttpClient.Response.class);
+    when(rejected.isSuccessful()).thenReturn(false);
+    when(rejected.code()).thenReturn(503);
+    var onDelivered = mock(Runnable.class);
+
+    service.issueStatusChanged(List.of(change()), onDelivered);
     firstPost.get(5, SECONDS);
-    service.issueStatusChanged(List.of(change()));
+    firstResponse.complete(rejected);
+    service.shutdown();
+
+    verifyNoInteractions(onDelivered);
+    assertThat(logTester.logs()).contains("Failed to upload issue telemetry to Gessie (HTTP 503)");
+  }
+
+  @Test
+  void should_drop_a_queued_batch_if_consent_is_withdrawn() throws Exception {
+    var firstDelivered = mock(Runnable.class);
+    var secondDelivered = mock(Runnable.class);
+    service.issueStatusChanged(List.of(change()), firstDelivered);
+    firstPost.get(5, SECONDS);
+    service.issueStatusChanged(List.of(change()), secondDelivered);
 
     consent.set(false);
     firstResponse.completeExceptionally(new IOException("upload failed"));
     service.shutdown();
 
+    verifyNoInteractions(firstDelivered, secondDelivered);
     assertThat(secondPost).isNotDone();
     assertThat(constructionThreads).hasSize(1);
   }
@@ -152,9 +175,9 @@ class GessieIssueEventDispatchTests {
     var secondScope = mock(LogOutput.class);
     var logger = SonarLintLogger.get();
 
-    logger.runWithTarget(firstScope, () -> service.issueStatusChanged(List.of(change())));
+    logger.runWithTarget(firstScope, () -> service.issueStatusChanged(List.of(change()), () -> {}));
     assertThat(firstPost.get(5, SECONDS).logTarget()).isSameAs(firstScope);
-    logger.runWithTarget(secondScope, () -> service.issueStatusChanged(List.of(change())));
+    logger.runWithTarget(secondScope, () -> service.issueStatusChanged(List.of(change()), () -> {}));
     firstResponse.completeExceptionally(new IOException("upload failed"));
 
     assertThat(secondPost.get(5, SECONDS).logTarget()).isSameAs(secondScope);
@@ -162,12 +185,15 @@ class GessieIssueEventDispatchTests {
 
   @Test
   void should_cancel_an_in_flight_request_and_isolate_submissions_after_shutdown() throws Exception {
-    service.issueStatusChanged(List.of(change()));
+    var firstDelivered = mock(Runnable.class);
+    var afterShutdownDelivered = mock(Runnable.class);
+    service.issueStatusChanged(List.of(change()), firstDelivered);
     firstPost.get(5, SECONDS);
 
     service.shutdown();
     assertThat(firstResponse).isCancelled();
-    assertThatCode(() -> service.issueStatusChanged(List.of(change()))).doesNotThrowAnyException();
+    service.issueStatusChanged(List.of(change()), afterShutdownDelivered);
+    verifyNoInteractions(firstDelivered, afterShutdownDelivered);
     assertThat(logTester.logs()).doesNotContain("Failed to submit Gessie telemetry event", "Failed to upload issue telemetry to Gessie");
     assertThat(secondPost).isNotDone();
   }
@@ -175,12 +201,16 @@ class GessieIssueEventDispatchTests {
   @Test
   void should_cancel_a_timed_out_request_before_sending_the_next_batch() throws Exception {
     firstResponse = new TimedOutRequest();
+    var firstDelivered = mock(Runnable.class);
+    var secondDelivered = new CompletableFuture<Void>();
 
-    service.issueStatusChanged(List.of(change()));
-    service.issueStatusChanged(List.of(change()));
+    service.issueStatusChanged(List.of(change()), firstDelivered);
+    service.issueStatusChanged(List.of(change()), () -> secondDelivered.complete(null));
 
     assertThat(secondPost.get(5, SECONDS).firstRequestFinished()).isTrue();
     assertThat(firstResponse).isCancelled();
+    assertThat(secondDelivered).succeedsWithin(5, SECONDS);
+    verifyNoInteractions(firstDelivered);
     assertThat(logTester.logs()).contains("Issue telemetry upload to Gessie timed out");
   }
 
@@ -194,8 +224,8 @@ class GessieIssueEventDispatchTests {
       }
     };
 
-    service.issueStatusChanged(List.of(change()));
-    service.issueStatusChanged(List.of(change()));
+    service.issueStatusChanged(List.of(change()), () -> {});
+    service.issueStatusChanged(List.of(change()), () -> {});
     secondPost.get(5, SECONDS);
 
     var lateResponse = mock(HttpClient.Response.class);
@@ -205,12 +235,13 @@ class GessieIssueEventDispatchTests {
 
   @Test
   void should_isolate_submission_failure_when_log_output_is_unavailable() {
+    var onDelivered = mock(Runnable.class);
     SonarLintLogger.get().setTarget(null);
-    assertThatCode(() -> service.issueStatusChanged(Collections.singletonList(null))).doesNotThrowAnyException();
+    service.issueStatusChanged(Collections.singletonList(null), onDelivered);
     var closedOutput = mock(LogOutput.class);
     doThrow(new IllegalStateException("log destination closed")).when(closedOutput).log(any(), any(), any());
-    assertThatCode(() -> SonarLintLogger.get().runWithTarget(closedOutput, () -> service.issueStatusChanged(Collections.singletonList(null))))
-      .doesNotThrowAnyException();
+    SonarLintLogger.get().runWithTarget(closedOutput, () -> service.issueStatusChanged(Collections.singletonList(null), onDelivered));
+    verifyNoInteractions(onDelivered);
     assertThat(firstPost).isNotDone();
   }
 
@@ -234,7 +265,7 @@ class GessieIssueEventDispatchTests {
       return CompletableFuture.failedFuture(new CancellationException());
     });
 
-    service.issueStatusChanged(List.of(change()));
+    service.issueStatusChanged(List.of(change()), () -> {});
     preparing.get(5, SECONDS);
     var shutdown = CompletableFuture.runAsync(service::shutdown);
     try {
@@ -259,7 +290,7 @@ class GessieIssueEventDispatchTests {
       return firstResponse;
     });
 
-    service.issueStatusChanged(List.of(change()));
+    service.issueStatusChanged(List.of(change()), () -> {});
     try {
       var worker = starting.get(5, SECONDS);
       service.shutdown();

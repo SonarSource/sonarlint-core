@@ -26,7 +26,8 @@ import org.springframework.context.annotation.Import;
 @Configuration
 @Import({
   GessieService.class,
-  GessieHttpClient.class
+  GessieHttpClient.class,
+  IssueStatusTelemetryService.class
 })
 public class GessieSpringConfig {
 

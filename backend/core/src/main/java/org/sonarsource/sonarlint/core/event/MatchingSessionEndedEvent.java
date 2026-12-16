@@ -19,5 +19,19 @@
  */
 package org.sonarsource.sonarlint.core.event;
 
-public record MatchingSessionEndedEvent(long newIssuesFound, long issuesFixed) {
+import java.util.List;
+import java.util.UUID;
+import javax.annotation.Nullable;
+
+public record MatchingSessionEndedEvent(
+  long newIssuesFound,
+  long issuesFixed,
+  List<AppearedIssue> appearedIssues) {
+
+  public record AppearedIssue(
+    UUID id,
+    @Nullable String serverKey,
+    String ruleKey,
+    boolean raisedEventSent) {
+  }
 }
