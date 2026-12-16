@@ -21,12 +21,17 @@ package org.sonarsource.sonarlint.core.telemetry.gessie;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import org.sonarsource.sonarlint.core.commons.KnownFinding;
+import org.sonarsource.sonarlint.core.commons.Transition;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.IssueSummary;
+import org.sonarsource.sonarlint.core.event.ServerIssueStatusChangedEvent;
 import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepository;
 import org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange.Resolution;
+import org.sonarsource.sonarlint.core.tracking.IssueMapper;
 import org.sonarsource.sonarlint.core.tracking.IssueResolutionLookup;
 import org.springframework.context.event.EventListener;
 
@@ -59,11 +64,33 @@ public class IssueStatusTelemetryService {
     if (appearedIssues.isEmpty() && announcedFixedIssues.isEmpty()) {
       return;
     }
+    var fixedChanges = fixedStatusChangesSafely(event.configurationScopeId(), announcedFixedIssues);
+    sendStatusChanges(appearedIssues, fixedChanges);
+  }
+
+  @EventListener
+  public void onServerIssueStatusChanged(ServerIssueStatusChangedEvent event) {
+    if (!gessieService.isEnabled()) {
+      return;
+    }
+    if (event.transition() != Transition.REOPEN) {
+      return;
+    }
+    findActiveIssueByServerKeySafely(event.configurationScopeId(), event.serverKey())
+      .map(IssueMapper::toIssueSummary)
+      .ifPresent(this::sendAppearedIssue);
+  }
+
+  private void sendAppearedIssue(IssueSummary issue) {
+    sendStatusChanges(List.of(issue), List.of());
+  }
+
+  private void sendStatusChanges(List<IssueSummary> appearedIssues, List<IssueStatusChange> otherChanges) {
     var changes = new ArrayList<IssueStatusChange>();
     appearedIssues.stream()
       .map(IssueStatusTelemetryService::toAppearedStatusChange)
       .forEach(changes::add);
-    changes.addAll(fixedStatusChangesSafely(event.configurationScopeId(), announcedFixedIssues));
+    changes.addAll(otherChanges);
     if (changes.isEmpty()) {
       return;
     }
@@ -72,6 +99,15 @@ public class IssueStatusTelemetryService {
       .map(IssueSummary::id)
       .toList();
     gessieService.issueStatusChanged(changes, () -> markRaisedEventSentSafely(raisedIds));
+  }
+
+  private Optional<KnownFinding> findActiveIssueByServerKeySafely(String configurationScopeId, String serverKey) {
+    try {
+      return knownFindingsRepository.findActiveIssueByServerKey(configurationScopeId, serverKey);
+    } catch (RuntimeException e) {
+      LOG.debugSafely("Failed to find known finding for reopened server issue");
+      return Optional.empty();
+    }
   }
 
   private List<IssueStatusChange> fixedStatusChangesSafely(String configurationScopeId, List<IssueSummary> announcedFixedIssues) {
