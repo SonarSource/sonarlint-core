@@ -24,7 +24,6 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepository;
@@ -40,23 +39,14 @@ public class MatchingSessionPersister {
 
   public List<KnownFinding> persist(String configurationScopeId, Map<Path, List<TrackedIssue>> issuesByFile, Map<Path, List<TrackedIssue>> hotspotsByFile,
     Map<Path, List<KnownFinding>> unmatchedActiveIssuesByFile, Instant fixedAt) {
-    var unmatchedIssues = unmatchedActiveIssuesByFile.values().stream()
+    var unmatchedIssueIds = unmatchedActiveIssuesByFile.values().stream()
       .flatMap(List::stream)
-      .toList();
-    var unmatchedIssueIds = unmatchedIssues.stream()
       .map(KnownFinding::getId)
       .toList();
-    var fixedIds = knownFindingsRepository.inTransactionResult(tx -> persistInTransaction(tx, configurationScopeId, issuesByFile, hotspotsByFile, unmatchedIssueIds, fixedAt));
-    return unmatchedIssues.stream()
-      .filter(finding -> wasMarkedFixed(finding, fixedIds))
-      .toList();
+    return knownFindingsRepository.inTransactionResult(tx -> persistInTransaction(tx, configurationScopeId, issuesByFile, hotspotsByFile, unmatchedIssueIds, fixedAt));
   }
 
-  private static boolean wasMarkedFixed(KnownFinding finding, Set<UUID> fixedIds) {
-    return fixedIds.contains(finding.getId());
-  }
-
-  private static Set<UUID> persistInTransaction(KnownFindingsTransaction tx, String configurationScopeId, Map<Path, List<TrackedIssue>> issuesByFile,
+  private static List<KnownFinding> persistInTransaction(KnownFindingsTransaction tx, String configurationScopeId, Map<Path, List<TrackedIssue>> issuesByFile,
     Map<Path, List<TrackedIssue>> hotspotsByFile, Collection<UUID> unmatchedIssueIds, Instant fixedAt) {
     issuesByFile.forEach((clientRelativePath, trackedIssues) -> storeIssues(tx, configurationScopeId, clientRelativePath, trackedIssues));
     hotspotsByFile.forEach((clientRelativePath, trackedHotspots) -> storeHotspots(tx, configurationScopeId, clientRelativePath, trackedHotspots));

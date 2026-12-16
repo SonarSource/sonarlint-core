@@ -23,7 +23,6 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -69,7 +68,7 @@ public class KnownFindingsRepository {
     return getKnownFindingsForFile(configurationScopeId, filePath, KnownFindingType.ISSUE);
   }
 
-  public Set<UUID> markAsFixed(Collection<UUID> ids, Instant fixedAt) {
+  public List<KnownFinding> markAsFixed(Collection<UUID> ids, Instant fixedAt) {
     return inTransactionResult(tx -> tx.markAsFixed(ids, fixedAt));
   }
 
@@ -89,7 +88,7 @@ public class KnownFindingsRepository {
       .toList();
   }
 
-  private static KnownFinding recordToKnownFinding(Record rec) {
+  static KnownFinding recordToKnownFinding(Record rec) {
     var id = rec.get(KNOWN_FINDINGS.ID);
     var textRangeWithHash = getTextRangeWithHash(rec);
     var lineWithHash = getLineWithHash(rec);

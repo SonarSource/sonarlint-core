@@ -83,13 +83,14 @@ class MatchingSessionPersisterTests {
   void should_mark_unmatched_active_issues_as_fixed_and_return_them() {
     var stale = knownIssue("rule:stale");
     var kept = knownIssue("rule:kept");
+    var expectedFixed = stored(stale.getId(), stale.getRuleKey(), FIXED_AT);
     repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(stale, kept));
 
     var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(stale)), FIXED_AT);
 
-    assertThat(fixed).containsExactly(stale);
+    assertThat(fixed).usingRecursiveComparison().isEqualTo(List.of(expectedFixed));
     assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().ignoringCollectionOrder()
-      .isEqualTo(List.of(stored(stale.getId(), stale.getRuleKey(), FIXED_AT), stored(kept.getId(), kept.getRuleKey(), null)));
+      .isEqualTo(List.of(expectedFixed, stored(kept.getId(), kept.getRuleKey(), null)));
   }
 
   @Test
@@ -108,12 +109,26 @@ class MatchingSessionPersisterTests {
   void should_return_only_newly_fixed_issues_when_batch_includes_already_fixed_ones() {
     var newlyFixed = knownIssue("rule:new");
     var alreadyFixed = knownIssue("rule:already");
+    var laterFixedAt = FIXED_AT.plusSeconds(3600);
+    var expected = List.of(stored(newlyFixed.getId(), newlyFixed.getRuleKey(), laterFixedAt));
     repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(newlyFixed, alreadyFixed));
     repo.markAsFixed(List.of(alreadyFixed.getId()), FIXED_AT);
 
-    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(newlyFixed, alreadyFixed)), FIXED_AT.plusSeconds(3600));
+    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(newlyFixed, alreadyFixed)), laterFixedAt);
 
-    assertThat(fixed).containsExactly(newlyFixed);
+    assertThat(fixed).usingRecursiveComparison().isEqualTo(expected);
+  }
+
+  @Test
+  void should_return_live_raised_event_sent_flag_when_set_after_session_loaded() {
+    var staleSnapshot = knownIssue("rule:stale");
+    var expected = List.of(stored(staleSnapshot.getId(), staleSnapshot.getRuleKey(), FIXED_AT, true));
+    repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(staleSnapshot));
+    repo.markRaisedEventSent(List.of(staleSnapshot.getId()));
+
+    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(staleSnapshot)), FIXED_AT);
+
+    assertThat(fixed).usingRecursiveComparison().isEqualTo(expected);
   }
 
   private static TrackedIssue trackedIssue(UUID id, String ruleKey) {
@@ -126,6 +141,10 @@ class MatchingSessionPersisterTests {
   }
 
   private static KnownFinding stored(UUID id, String ruleKey, Instant fixedAt) {
-    return KnownFinding.fromStorage(id, null, null, null, ruleKey, "message", INTRODUCTION_DATE, fixedAt, null, false);
+    return stored(id, ruleKey, fixedAt, false);
+  }
+
+  private static KnownFinding stored(UUID id, String ruleKey, Instant fixedAt, boolean raisedEventSent) {
+    return KnownFinding.fromStorage(id, null, null, null, ruleKey, "message", INTRODUCTION_DATE, fixedAt, null, raisedEventSent);
   }
 }

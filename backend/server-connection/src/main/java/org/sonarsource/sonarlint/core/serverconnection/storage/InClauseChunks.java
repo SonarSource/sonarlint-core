@@ -49,6 +49,13 @@ public final class InClauseChunks {
       .collect(Collectors.toUnmodifiableSet());
   }
 
+  public static <T, R> List<R> collectToList(Collection<T> values, Function<List<T>, Collection<R>> action) {
+    return chunks(values).stream()
+      .map(action)
+      .flatMap(Collection::stream)
+      .toList();
+  }
+
   private static <T> List<List<T>> chunks(Collection<T> values) {
     var list = List.copyOf(values);
     var chunks = new ArrayList<List<T>>();

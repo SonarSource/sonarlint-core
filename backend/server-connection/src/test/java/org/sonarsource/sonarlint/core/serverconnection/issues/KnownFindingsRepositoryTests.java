@@ -23,7 +23,6 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
@@ -193,16 +192,31 @@ class KnownFindingsRepositoryTests {
   }
 
   @Test
-  void should_return_only_the_ids_of_findings_that_changed_when_marking_as_fixed() {
+  void should_return_only_the_findings_that_changed_when_marking_as_fixed() {
     var path = Path.of("path");
     var activeId = UUID.randomUUID();
     var alreadyFixedId = UUID.randomUUID();
+    var laterFixedAt = FIXED_AT.plusSeconds(3600);
+    var expected = List.of(findingWith(activeId, laterFixedAt, false));
     repo.storeKnownIssues("configScope", path, List.of(newFinding(activeId), newFinding(alreadyFixedId)));
     repo.markAsFixed(List.of(alreadyFixedId), FIXED_AT);
 
-    var updatedIds = repo.markAsFixed(List.of(activeId, alreadyFixedId, UUID.randomUUID()), FIXED_AT.plusSeconds(3600));
+    var updated = repo.markAsFixed(List.of(activeId, alreadyFixedId, UUID.randomUUID()), laterFixedAt);
 
-    assertThat(updatedIds).containsExactly(activeId);
+    assertThat(updated).usingRecursiveComparison().isEqualTo(expected);
+  }
+
+  @Test
+  void should_return_current_raised_event_sent_flag_when_marking_as_fixed() {
+    var path = Path.of("path");
+    var id = UUID.randomUUID();
+    var expected = List.of(findingWith(id, FIXED_AT, true));
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(id)));
+    repo.markRaisedEventSent(List.of(id));
+
+    var updated = repo.markAsFixed(List.of(id), FIXED_AT);
+
+    assertThat(updated).usingRecursiveComparison().isEqualTo(expected);
   }
 
   @Test
@@ -277,14 +291,14 @@ class KnownFindingsRepositoryTests {
     var path = Path.of("path");
     var firstId = UUID.randomUUID();
     var lastId = UUID.randomUUID();
+    var expected = List.of(findingWith(firstId, FIXED_AT, false), findingWith(lastId, FIXED_AT, false));
     repo.storeKnownIssues("configScope", path, List.of(newFinding(firstId), newFinding(lastId)));
 
-    var updatedIds = repo.markAsFixed(idsAround(firstId, lastId), FIXED_AT);
+    var updated = repo.markAsFixed(idsAround(firstId, lastId), FIXED_AT);
 
-    assertThat(updatedIds).containsExactlyInAnyOrder(firstId, lastId);
+    assertThat(updated).usingRecursiveComparison().ignoringCollectionOrder().isEqualTo(expected);
     var loaded = repo.loadIssuesForFile("configScope", path);
-    assertThat(loaded).usingRecursiveComparison().ignoringCollectionOrder()
-      .isEqualTo(List.of(findingWith(firstId, FIXED_AT, false), findingWith(lastId, FIXED_AT, false)));
+    assertThat(loaded).usingRecursiveComparison().ignoringCollectionOrder().isEqualTo(expected);
   }
 
   @Test
@@ -306,12 +320,13 @@ class KnownFindingsRepositoryTests {
     var path = Path.of("path");
     var issueId = UUID.randomUUID();
     var hotspotId = UUID.randomUUID();
+    var expectedFixed = List.of(findingWith(issueId, FIXED_AT, false));
     repo.storeKnownIssues("configScope", path, List.of(newFinding(issueId)));
 
-    var fixedIds = repo.inTransactionResult(tx -> storeHotspotAndMarkAsFixed(tx, path, hotspotId, issueId));
+    var fixed = repo.inTransactionResult(tx -> storeHotspotAndMarkAsFixed(tx, path, hotspotId, issueId));
 
-    assertThat(fixedIds).containsExactly(issueId);
-    assertThat(repo.loadIssuesForFile("configScope", path)).usingRecursiveComparison().isEqualTo(List.of(findingWith(issueId, FIXED_AT, false)));
+    assertThat(fixed).usingRecursiveComparison().isEqualTo(expectedFixed);
+    assertThat(repo.loadIssuesForFile("configScope", path)).usingRecursiveComparison().isEqualTo(expectedFixed);
     assertThat(repo.loadSecurityHotspotsForFile("configScope", path)).usingRecursiveComparison().isEqualTo(List.of(findingWith(hotspotId, null, false)));
   }
 
@@ -328,7 +343,7 @@ class KnownFindingsRepositoryTests {
     assertThat(repo.loadIssuesForFile("configScope", path)).usingRecursiveComparison().isEqualTo(List.of(findingWith(alreadyKnownId, null, false)));
   }
 
-  private static Set<UUID> storeHotspotAndMarkAsFixed(KnownFindingsTransaction tx, Path path, UUID hotspotId, UUID issueId) {
+  private static List<KnownFinding> storeHotspotAndMarkAsFixed(KnownFindingsTransaction tx, Path path, UUID hotspotId, UUID issueId) {
     tx.storeKnownSecurityHotspots("configScope", path, List.of(newFinding(hotspotId)));
     return tx.markAsFixed(List.of(issueId), FIXED_AT);
   }
