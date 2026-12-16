@@ -20,18 +20,15 @@
 package mediumtest.gessie;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import java.net.URI;
 import java.nio.file.Path;
-import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
+import mediumtest.gessie.GessieIssueEvents.IssueEventRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -52,21 +49,22 @@ import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
 import org.sonarsource.sonarlint.core.test.utils.plugins.Plugin;
-import org.sonarsource.sonarlint.core.test.utils.storage.ProjectStorageFixture.ProjectStorageBuilder;
-import org.sonarsource.sonarlint.core.test.utils.storage.ProjectStorageFixture.ProjectStorageBuilder.BranchBuilder;
-import org.sonarsource.sonarlint.core.test.utils.storage.ServerIssueFixtures.ServerIssueBuilder;
-import org.sonarsource.sonarlint.core.test.utils.storage.StorageFixture.StorageBuilder;
 import uk.org.webcompere.systemstubs.jupiter.SystemStub;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 import uk.org.webcompere.systemstubs.properties.SystemProperties;
 import utils.TestPlugin;
 import utils.TrackedAnalysisWorkspace;
 
-import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
-import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
-import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static java.util.Collections.emptyMap;
+import static mediumtest.gessie.GessiePythonFixtures.CONFIG_SCOPE_ID;
+import static mediumtest.gessie.GessiePythonFixtures.CONNECTION_ID;
+import static mediumtest.gessie.GessiePythonFixtures.MAIN_BRANCH;
+import static mediumtest.gessie.GessiePythonFixtures.PROJECT_KEY;
+import static mediumtest.gessie.GessiePythonFixtures.TODO_MESSAGE;
+import static mediumtest.gessie.GessiePythonFixtures.TODO_RULE_KEY;
+import static mediumtest.gessie.GessiePythonFixtures.assertKnownIssueRaisedSent;
+import static mediumtest.gessie.GessiePythonFixtures.startConnectedPython;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
@@ -80,12 +78,7 @@ import static utils.TrackedAnalysisWorkspace.clientFileDtos;
 @ExtendWith(SystemStubsExtension.class)
 class IssueEventsTelemetryMediumTests {
 
-  private static final String CONFIG_SCOPE_ID = "CONFIG_SCOPE_ID";
-  private static final String CONNECTION_ID = "connectionId";
-  private static final String PROJECT_KEY = "projectKey";
-  private static final String TODO_RULE_KEY = "python:S1135";
   private static final String PHP_TODO_RULE_KEY = "php:S1135";
-  private static final String TODO_MESSAGE = "Complete the task associated to this \"TODO\" comment.";
   private static final String PHP_WITH_SYNTAX_ERROR = """
     <?php
     function writeMsg($fname) {
@@ -98,12 +91,14 @@ class IssueEventsTelemetryMediumTests {
     .options(wireMockConfig().dynamicPort())
     .build();
 
+  private final GessieIssueEvents gessie = new GessieIssueEvents(endpoint);
+
   @SystemStub
   SystemProperties systemProperties;
 
   @BeforeEach
   void setUp() {
-    endpoint.stubFor(post("/ide").willReturn(aResponse().withStatus(202)));
+    gessie.stubAccepted();
     systemProperties.set("sonarlint.http.retry.interval.seconds", "0");
     systemProperties.set(GessieSpringConfig.PROPERTY_GESSIE_API_KEY, "value");
   }
@@ -118,8 +113,7 @@ class IssueEventsTelemetryMediumTests {
     var firstIssue = singleIssue(issuesByFile, firstFile.toUri());
     var secondIssue = singleIssue(issuesByFile, secondFile.toUri());
 
-    await().untilAsserted(() -> assertIssueBatchCount(1));
-    assertThat(issueBatches().getFirst()).containsExactlyInAnyOrder(
+    assertThat(gessie.awaitSingleIssueBatch()).containsExactlyInAnyOrder(
       new IssueEventRecord(firstIssue.getId(), null, TODO_RULE_KEY, "raised"),
       new IssueEventRecord(secondIssue.getId(), null, TODO_RULE_KEY, "raised"));
     await().untilAsserted(() -> assertKnownIssueRaisedSent(workspace, baseDir.relativize(firstFile), firstIssue.getId(), true));
@@ -134,14 +128,14 @@ class IssueEventsTelemetryMediumTests {
     var workspace = startStandalonePython(harness, baseDir, filePath);
 
     var firstIssue = workspace.analyzeSingleIssue(fileUri);
-    await().untilAsserted(() -> assertIssueBatchCount(1));
+    gessie.awaitSingleIssueBatch();
     await().untilAsserted(() -> assertKnownIssueRaisedSent(workspace, relativePath, firstIssue.getId(), true));
-    endpoint.resetRequests();
+    gessie.resetRequests();
 
     var secondIssue = workspace.analyzeSingleIssue(fileUri);
 
     assertThat(secondIssue.getId()).isEqualTo(firstIssue.getId());
-    assertNoIssueBatches();
+    gessie.assertNoIssueBatches();
     assertKnownIssueRaisedSent(workspace, relativePath, firstIssue.getId(), true);
   }
 
@@ -152,22 +146,21 @@ class IssueEventsTelemetryMediumTests {
     var relativePath = baseDir.relativize(filePath);
     var workspace = startStandalonePython(harness, baseDir, filePath);
     var originalIssue = workspace.analyzeSingleIssue(fileUri);
-    await().untilAsserted(() -> assertIssueBatchCount(1));
+    gessie.awaitSingleIssueBatch();
     await().untilAsserted(() -> assertKnownIssueRaisedSent(workspace, relativePath, originalIssue.getId(), true));
-    endpoint.resetRequests();
+    gessie.resetRequests();
 
     editFile(baseDir, "file.py", "print('hello')\n");
     assertThat(workspace.analyzeAllIssues(fileUri)).isEmpty();
-    assertThat(awaitSingleIssueBatch()).containsExactly(
+    assertThat(gessie.awaitSingleIssueBatch()).containsExactly(
       new IssueEventRecord(originalIssue.getId(), null, TODO_RULE_KEY, "fixed"));
-    endpoint.resetRequests();
+    gessie.resetRequests();
 
     editFile(baseDir, "file.py", "# TODO try this\n");
     var reintroducedIssue = workspace.analyzeSingleIssue(fileUri);
 
     assertThat(reintroducedIssue.getId()).isEqualTo(originalIssue.getId());
-    await().untilAsserted(() -> assertIssueBatchCount(1));
-    assertThat(issueBatches().getFirst()).containsExactly(
+    assertThat(gessie.awaitSingleIssueBatch()).containsExactly(
       new IssueEventRecord(originalIssue.getId(), null, TODO_RULE_KEY, "reintroduced"));
     assertKnownIssueReappeared(workspace, relativePath, originalIssue.getId(), true);
   }
@@ -186,24 +179,21 @@ class IssueEventsTelemetryMediumTests {
     assertThat(workspace.loadKnownIssues(relativePath))
       .singleElement()
       .satisfies(known -> assertPreRolloutFixedIssue(known, originalIssue.getId()));
-    assertNoIssueBatches();
+    gessie.assertNoIssueBatches();
 
     setTelemetryEnabled(workspace.backend(), true);
     editFile(baseDir, "file.py", "# TODO try this\n");
     var returningIssue = workspace.analyzeSingleIssue(fileUri);
 
     assertThat(returningIssue.getId()).isEqualTo(originalIssue.getId());
-    await().untilAsserted(() -> assertIssueBatchCount(1));
-    assertThat(issueBatches().getFirst()).containsExactly(
+    assertThat(gessie.awaitSingleIssueBatch()).containsExactly(
       new IssueEventRecord(originalIssue.getId(), null, TODO_RULE_KEY, "raised"));
     await().untilAsserted(() -> assertKnownIssueReappeared(workspace, relativePath, originalIssue.getId(), true));
   }
 
   @SonarLintTest
   void should_keep_raised_event_sent_false_when_gessie_returns_503(SonarLintTestHarness harness, @TempDir Path baseDir) {
-    endpoint.stubFor(post("/ide")
-      .withRequestBody(matchingJsonPath("$.events"))
-      .willReturn(aResponse().withStatus(503)));
+    gessie.stubEventsStatus(503);
     var filePath = createFile(baseDir, "file.py", "# TODO try this\n");
     var fileUri = filePath.toUri();
     var relativePath = baseDir.relativize(filePath);
@@ -211,13 +201,11 @@ class IssueEventsTelemetryMediumTests {
 
     var originalIssue = workspace.analyzeSingleIssue(fileUri);
 
-    await().untilAsserted(() -> assertIssueBatchCount(3));
+    await().untilAsserted(() -> gessie.assertIssueBatchCount(3));
     assertKnownIssueRaisedSent(workspace, relativePath, originalIssue.getId(), false);
 
-    endpoint.stubFor(post("/ide")
-      .withRequestBody(matchingJsonPath("$.events"))
-      .willReturn(aResponse().withStatus(202)));
-    endpoint.resetRequests();
+    gessie.stubEventsStatus(202);
+    gessie.resetRequests();
 
     editFile(baseDir, "file.py", "print('hello')\n");
     assertThat(workspace.analyzeAllIssues(fileUri)).isEmpty();
@@ -225,8 +213,7 @@ class IssueEventsTelemetryMediumTests {
     var returningIssue = workspace.analyzeSingleIssue(fileUri);
 
     assertThat(returningIssue.getId()).isEqualTo(originalIssue.getId());
-    await().untilAsserted(() -> assertIssueBatchCount(1));
-    assertThat(issueBatches().getFirst()).containsExactly(
+    assertThat(gessie.awaitSingleIssueBatch()).containsExactly(
       new IssueEventRecord(originalIssue.getId(), null, TODO_RULE_KEY, "raised"));
     await().untilAsserted(() -> assertKnownIssueReappeared(workspace, relativePath, originalIssue.getId(), true));
   }
@@ -239,9 +226,6 @@ class IssueEventsTelemetryMediumTests {
       # TODO local only issue
       """);
     var fileUri = filePath.toUri();
-    var client = harness.newFakeClient()
-      .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(clientFileDto(CONFIG_SCOPE_ID, baseDir, filePath)))
-      .build();
     var openServerIssue = aServerIssue("server-open")
       .withRuleKey(TODO_RULE_KEY)
       .withFilePath("file.py")
@@ -254,21 +238,7 @@ class IssueEventsTelemetryMediumTests {
       .withMessage(TODO_MESSAGE)
       .withTextRange(new TextRangeWithHash(2, 0, 2, 28, ""))
       .resolved(IssueStatus.ACCEPT);
-    var server = harness.newFakeSonarQubeServer()
-      .withProject(PROJECT_KEY)
-      .start();
-    var backend = harness.newBackend()
-      .withGessieTelemetryEnabled(endpoint.baseUrl())
-      .withConnectedEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
-      .withSonarQubeConnection(CONNECTION_ID, server, storage -> storage
-        .withProject(PROJECT_KEY, project -> project
-          .withRuleSet("py", ruleSet -> ruleSet.withActiveRule(TODO_RULE_KEY, "INFO"))
-          .withMainBranch("main", branch -> branch
-            .withIssue(openServerIssue)
-            .withIssue(resolvedServerIssue))))
-      .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)
-      .start(client);
-    var workspace = new TrackedAnalysisWorkspace(CONFIG_SCOPE_ID, client, backend);
+    var workspace = startConnectedPython(harness, baseDir, filePath, gessie::enableTelemetry, openServerIssue, resolvedServerIssue);
 
     var raisedIssues = workspace.analyzeAllIssues(fileUri);
 
@@ -278,8 +248,7 @@ class IssueEventsTelemetryMediumTests {
     var localOnly = findIssueByServerKey(raisedIssues, null);
     assertThat(resolvedMatched.isResolved()).isTrue();
 
-    await().untilAsserted(() -> assertIssueBatchCount(1));
-    assertThat(issueBatches().getFirst()).containsExactlyInAnyOrder(
+    assertThat(gessie.awaitSingleIssueBatch()).containsExactlyInAnyOrder(
       new IssueEventRecord(openMatched.getId(), "server-open", TODO_RULE_KEY, "raised"),
       new IssueEventRecord(localOnly.getId(), null, TODO_RULE_KEY, "raised"));
     var relativePath = baseDir.relativize(filePath);
@@ -300,14 +269,14 @@ class IssueEventsTelemetryMediumTests {
       .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(clientFileDto(CONFIG_SCOPE_ID, baseDir, filePath)))
       .build();
     var backend = harness.newBackend()
-      .withGessieTelemetryEnabled(endpoint.baseUrl())
+      .withGessieTelemetryEnabled(gessie.baseUrl())
       .withBackendCapability(SECURITY_HOTSPOTS)
       .withConnectedEmbeddedPluginAndEnabledLanguage(TestPlugin.JAVA)
       .withSonarQubeConnection(CONNECTION_ID, storage -> storage
         .withServerVersion("2025.1")
         .withProject(PROJECT_KEY, project -> project
           .withRuleSet("java", ruleSet -> ruleSet.withActiveRule("java:S4790", "BLOCKER"))
-          .withMainBranch("main")))
+          .withMainBranch(MAIN_BRANCH)))
       .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)
       .start(client);
     var workspace = new TrackedAnalysisWorkspace(CONFIG_SCOPE_ID, client, backend);
@@ -320,7 +289,7 @@ class IssueEventsTelemetryMediumTests {
     assertThat(workspace.getPublishedHotspots(analysisId).get(fileUri))
       .extracting(RaisedHotspotDto::getRuleKey)
       .containsExactly("java:S4790");
-    assertNoIssueBatches();
+    gessie.assertNoIssueBatches();
     assertThat(workspace.loadKnownHotspots(baseDir.relativize(filePath)))
       .extracting(KnownFinding::isRaisedEventSent)
       .containsExactly(false);
@@ -328,14 +297,14 @@ class IssueEventsTelemetryMediumTests {
 
   @SonarLintTest
   void should_send_nothing_and_keep_raised_event_sent_false_when_gessie_is_disabled(SonarLintTestHarness harness, @TempDir Path baseDir) {
-    systemProperties.set(GessieSpringConfig.PROPERTY_GESSIE_ENDPOINT, endpoint.baseUrl());
+    systemProperties.set(GessieSpringConfig.PROPERTY_GESSIE_ENDPOINT, gessie.baseUrl());
     var filePath = createFile(baseDir, "file.py", "# TODO try this\n");
     var fileUri = filePath.toUri();
     var workspace = startStandalonePythonWithoutGessie(harness, baseDir, filePath);
 
     var raisedIssue = workspace.analyzeSingleIssue(fileUri);
 
-    assertNoIssueBatches();
+    gessie.assertNoIssueBatches();
     assertThat(workspace.loadKnownIssues(baseDir.relativize(filePath)))
       .extracting(KnownFinding::getId, KnownFinding::isRaisedEventSent)
       .containsExactly(tuple(raisedIssue.getId(), false));
@@ -348,22 +317,22 @@ class IssueEventsTelemetryMediumTests {
     var relativePath = baseDir.relativize(filePath);
     var workspace = startStandalonePython(harness, baseDir, filePath);
     var raisedIssueId = workspace.analyzeSingleIssue(fileUri).getId();
-    awaitSingleIssueBatch();
+    gessie.awaitSingleIssueBatch();
     await().untilAsserted(() -> assertKnownIssueRaisedSent(workspace, relativePath, raisedIssueId, true));
-    endpoint.resetRequests();
+    gessie.resetRequests();
 
     editFile(baseDir, "file.py", "print('hello')\n");
     assertThat(workspace.analyzeAllIssues(fileUri)).isEmpty();
 
-    assertThat(awaitSingleIssueBatch()).containsExactly(
+    assertThat(gessie.awaitSingleIssueBatch()).containsExactly(
       new IssueEventRecord(raisedIssueId, null, TODO_RULE_KEY, "fixed"));
     assertThat(workspace.loadKnownIssues(relativePath))
       .singleElement()
       .satisfies(known -> assertAnnouncedFixedIssue(known, raisedIssueId));
 
-    endpoint.resetRequests();
+    gessie.resetRequests();
     assertThat(workspace.analyzeAllIssues(fileUri)).isEmpty();
-    assertNoIssueBatches();
+    gessie.assertNoIssueBatches();
   }
 
   @SonarLintTest
@@ -373,13 +342,13 @@ class IssueEventsTelemetryMediumTests {
     var workspace = startStandalonePython(harness, baseDir, filePath);
     setTelemetryEnabled(workspace.backend(), false);
     var originalIssueId = workspace.analyzeSingleIssue(fileUri).getId();
-    assertNoIssueBatches();
+    gessie.assertNoIssueBatches();
 
     setTelemetryEnabled(workspace.backend(), true);
     editFile(baseDir, "file.py", "print('hello')\n");
     assertThat(workspace.analyzeAllIssues(fileUri)).isEmpty();
 
-    assertNoIssueBatches();
+    gessie.assertNoIssueBatches();
     assertThat(workspace.loadKnownIssues(baseDir.relativize(filePath)))
       .singleElement()
       .satisfies(known -> assertPreRolloutFixedIssue(known, originalIssueId));
@@ -407,7 +376,7 @@ class IssueEventsTelemetryMediumTests {
       .withMessage(TODO_MESSAGE)
       .withTextRange(new TextRangeWithHash(2, 0, 2, 28, ""))
       .open();
-    var workspace = startConnectedPython(harness, baseDir, filePath, openServerIssue, serverIssueToResolve);
+    var workspace = startConnectedPython(harness, baseDir, filePath, gessie::enableTelemetry, openServerIssue, serverIssueToResolve);
 
     var raisedIssues = workspace.analyzeAllIssues(fileUri);
     assertThat(raisedIssues).hasSize(4);
@@ -415,10 +384,10 @@ class IssueEventsTelemetryMediumTests {
     var serverMatchedToResolve = findIssueByServerKey(raisedIssues, "server-resolved");
     var openLocal = findIssueAtLine(raisedIssues, 3);
     var localToResolve = findIssueAtLine(raisedIssues, 4);
-    assertThat(awaitSingleIssueBatch()).hasSize(4);
+    assertThat(gessie.awaitSingleIssueBatch()).hasSize(4);
     var raisedIds = List.of(openServerMatched.getId(), serverMatchedToResolve.getId(), openLocal.getId(), localToResolve.getId());
     await().untilAsserted(() -> assertAllKnownIssuesRaisedSent(workspace, relativePath, raisedIds));
-    endpoint.resetRequests();
+    gessie.resetRequests();
 
     workspace.backend().getIssueService()
       .changeStatus(new ChangeIssueStatusParams(CONFIG_SCOPE_ID, "server-resolved", ResolutionStatus.WONT_FIX, false))
@@ -430,7 +399,7 @@ class IssueEventsTelemetryMediumTests {
     editFile(baseDir, "file.py", "print('hello')\n");
     assertThat(workspace.analyzeAllIssues(fileUri)).isEmpty();
 
-    assertThat(awaitSingleIssueBatch()).containsExactlyInAnyOrder(
+    assertThat(gessie.awaitSingleIssueBatch()).containsExactlyInAnyOrder(
       new IssueEventRecord(openServerMatched.getId(), "server-open", TODO_RULE_KEY, "fixed"),
       new IssueEventRecord(openLocal.getId(), null, TODO_RULE_KEY, "fixed"));
     var knownIssues = workspace.loadKnownIssues(relativePath);
@@ -449,15 +418,15 @@ class IssueEventsTelemetryMediumTests {
     var relativePath = baseDir.relativize(filePath);
     var workspace = startStandalonePython(harness, baseDir, filePath);
     var raisedIssueId = workspace.analyzeSingleIssue(fileUri).getId();
-    awaitSingleIssueBatch();
+    gessie.awaitSingleIssueBatch();
     await().untilAsserted(() -> assertKnownIssueRaisedSent(workspace, relativePath, raisedIssueId, true));
-    endpoint.resetRequests();
+    gessie.resetRequests();
 
     workspace.backend().getRulesService()
       .updateStandaloneRulesConfiguration(new UpdateStandaloneRulesConfigurationParams(Map.of(TODO_RULE_KEY, new StandaloneRuleConfigDto(false, emptyMap()))));
     assertThat(workspace.analyzeAllIssues(fileUri)).isEmpty();
 
-    assertNoIssueBatches();
+    gessie.assertNoIssueBatches();
     assertThat(workspace.loadKnownIssues(relativePath))
       .extracting(KnownFinding::getId, KnownFinding::getFixedAt)
       .containsExactly(tuple(raisedIssueId, null));
@@ -468,18 +437,18 @@ class IssueEventsTelemetryMediumTests {
     var filePath = createFile(baseDir, "file.php", "<?php\n// TODO try this\n");
     var fileUri = filePath.toUri();
     var relativePath = baseDir.relativize(filePath);
-    var workspace = startStandalone(harness, baseDir, TestPlugin.PHP, IssueEventsTelemetryMediumTests::enableGessieTelemetry, filePath);
+    var workspace = startStandalone(harness, baseDir, TestPlugin.PHP, gessie::enableTelemetry, filePath);
     var raisedIssueId = workspace.analyzeSingleIssue(fileUri).getId();
-    assertThat(awaitSingleIssueBatch()).containsExactly(
+    assertThat(gessie.awaitSingleIssueBatch()).containsExactly(
       new IssueEventRecord(raisedIssueId, null, PHP_TODO_RULE_KEY, "raised"));
     await().untilAsserted(() -> assertKnownIssueRaisedSent(workspace, relativePath, raisedIssueId, true));
-    endpoint.resetRequests();
+    gessie.resetRequests();
 
     editFile(baseDir, "file.php", PHP_WITH_SYNTAX_ERROR);
     var outcome = workspace.analyzeFiles(fileUri);
 
     assertThat(outcome.failedAnalysisFiles()).containsExactly(fileUri);
-    assertNoIssueBatches();
+    gessie.assertNoIssueBatches();
     assertThat(workspace.loadKnownIssues(relativePath))
       .extracting(KnownFinding::getId, KnownFinding::getFixedAt)
       .containsExactly(tuple(raisedIssueId, null));
@@ -494,19 +463,19 @@ class IssueEventsTelemetryMediumTests {
     var workspace = startStandalonePython(harness, baseDir, firstFile, secondFile);
 
     var reintroducedIssueId = workspace.analyzeSingleIssue(firstFile.toUri()).getId();
-    awaitSingleIssueBatch();
+    gessie.awaitSingleIssueBatch();
     await().untilAsserted(() -> assertKnownIssueRaisedSent(workspace, firstRelativePath, reintroducedIssueId, true));
-    endpoint.resetRequests();
+    gessie.resetRequests();
 
     editFile(baseDir, "first.py", "print('clean')\n");
     assertThat(workspace.analyzeAllIssues(firstFile.toUri())).isEmpty();
-    awaitSingleIssueBatch();
-    endpoint.resetRequests();
+    gessie.awaitSingleIssueBatch();
+    gessie.resetRequests();
 
     var issueToFixId = workspace.analyzeSingleIssue(secondFile.toUri()).getId();
-    awaitSingleIssueBatch();
+    gessie.awaitSingleIssueBatch();
     await().untilAsserted(() -> assertKnownIssueRaisedSent(workspace, secondRelativePath, issueToFixId, true));
-    endpoint.resetRequests();
+    gessie.resetRequests();
 
     editFile(baseDir, "first.py", """
       # TODO to reintroduce
@@ -520,7 +489,7 @@ class IssueEventsTelemetryMediumTests {
     var newlyRaisedIssueId = findIssueAtLine(firstFileIssues, 2).getId();
     assertThat(issuesByFile.get(secondFile.toUri())).isEmpty();
 
-    assertThat(awaitSingleIssueBatch()).containsExactlyInAnyOrder(
+    assertThat(gessie.awaitSingleIssueBatch()).containsExactlyInAnyOrder(
       new IssueEventRecord(reintroducedIssueId, null, TODO_RULE_KEY, "reintroduced"),
       new IssueEventRecord(newlyRaisedIssueId, null, TODO_RULE_KEY, "raised"),
       new IssueEventRecord(issueToFixId, null, TODO_RULE_KEY, "fixed"));
@@ -528,16 +497,12 @@ class IssueEventsTelemetryMediumTests {
     await().untilAsserted(() -> assertAllKnownIssuesRaisedSent(workspace, firstRelativePath, expectedFirstFileIds));
   }
 
-  private static TrackedAnalysisWorkspace startStandalonePython(SonarLintTestHarness harness, Path baseDir, Path... filePaths) {
-    return startStandalonePython(harness, baseDir, IssueEventsTelemetryMediumTests::enableGessieTelemetry, filePaths);
+  private TrackedAnalysisWorkspace startStandalonePython(SonarLintTestHarness harness, Path baseDir, Path... filePaths) {
+    return startStandalonePython(harness, baseDir, gessie::enableTelemetry, filePaths);
   }
 
   private static TrackedAnalysisWorkspace startStandalonePythonWithoutGessie(SonarLintTestHarness harness, Path baseDir, Path... filePaths) {
     return startStandalonePython(harness, baseDir, builder -> {}, filePaths);
-  }
-
-  private static void enableGessieTelemetry(SonarLintBackendBuilder builder) {
-    builder.withGessieTelemetryEnabled(endpoint.baseUrl());
   }
 
   private static TrackedAnalysisWorkspace startStandalonePython(SonarLintTestHarness harness, Path baseDir,
@@ -557,46 +522,6 @@ class IssueEventsTelemetryMediumTests {
     return new TrackedAnalysisWorkspace(CONFIG_SCOPE_ID, client, builder.start(client));
   }
 
-  private static TrackedAnalysisWorkspace startConnectedPython(SonarLintTestHarness harness, Path baseDir, Path filePath,
-    ServerIssueBuilder... serverIssues) {
-    var client = harness.newFakeClient()
-      .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(clientFileDto(CONFIG_SCOPE_ID, baseDir, filePath)))
-      .build();
-    var server = harness.newFakeSonarQubeServer()
-      .withProject(PROJECT_KEY)
-      .start();
-    var backend = harness.newBackend()
-      .withGessieTelemetryEnabled(endpoint.baseUrl())
-      .withConnectedEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
-      .withSonarQubeConnection(CONNECTION_ID, server, storage -> configurePythonStorage(storage, serverIssues))
-      .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)
-      .start(client);
-    return new TrackedAnalysisWorkspace(CONFIG_SCOPE_ID, client, backend);
-  }
-
-  private static void configurePythonStorage(StorageBuilder storage, ServerIssueBuilder... serverIssues) {
-    storage
-      .withServerVersion("2025.1")
-      .withProject(PROJECT_KEY, project -> configurePythonProject(project, serverIssues));
-  }
-
-  private static void configurePythonProject(ProjectStorageBuilder project, ServerIssueBuilder... serverIssues) {
-    project
-      .withRuleSet("py", ruleSet -> ruleSet.withActiveRule(TODO_RULE_KEY, "INFO"))
-      .withMainBranch("main", branch -> addIssues(branch, serverIssues));
-  }
-
-  private static void addIssues(BranchBuilder branch, ServerIssueBuilder... serverIssues) {
-    for (var issue : serverIssues) {
-      branch.withIssue(issue);
-    }
-  }
-
-  private static List<IssueEventRecord> awaitSingleIssueBatch() {
-    await().untilAsserted(() -> assertIssueBatchCount(1));
-    return issueBatches().getFirst();
-  }
-
   private static void setTelemetryEnabled(SonarLintTestRpcServer backend, boolean enabled) {
     if (enabled) {
       backend.getTelemetryService().enableTelemetry();
@@ -610,37 +535,6 @@ class IssueEventsTelemetryMediumTests {
     assertThat(backend.getTelemetryService().getStatus().join().isEnabled()).isEqualTo(enabled);
   }
 
-  private static void assertNoIssueBatches() {
-    await().during(Duration.ofMillis(300)).untilAsserted(() -> assertThat(issueBatches()).isEmpty());
-  }
-
-  private static List<List<IssueEventRecord>> issueBatches() {
-    return endpoint.getAllServeEvents().stream()
-      .map(event -> JsonParser.parseString(event.getRequest().getBodyAsString()).getAsJsonObject())
-      .filter(json -> json.has("events"))
-      .map(IssueEventsTelemetryMediumTests::parseBatch)
-      .toList();
-  }
-
-  private static List<IssueEventRecord> parseBatch(JsonObject body) {
-    var result = new ArrayList<IssueEventRecord>();
-    for (var element : body.getAsJsonArray("events")) {
-      var event = element.getAsJsonObject();
-      assertThat(event.getAsJsonObject("metadata").get("event_type").getAsString())
-        .isEqualTo("Analytics.Editor.IdeIssueStatusChanged");
-      var payload = event.getAsJsonObject("event_payload");
-      assertThat(payload.has("issue_key_from_server")).isTrue();
-      var serverKeyElement = payload.get("issue_key_from_server");
-      var serverKey = serverKeyElement.isJsonNull() ? null : serverKeyElement.getAsString();
-      result.add(new IssueEventRecord(
-        UUID.fromString(payload.get("issue_key_from_ide").getAsString()),
-        serverKey,
-        payload.get("rule_key").getAsString(),
-        payload.get("resolution").getAsString()));
-    }
-    return result;
-  }
-
   private static RaisedIssueDto singleIssue(Map<URI, List<RaisedIssueDto>> issuesByFile, URI fileUri) {
     assertThat(issuesByFile.get(fileUri)).hasSize(1);
     return issuesByFile.get(fileUri).getFirst();
@@ -651,16 +545,6 @@ class IssueEventsTelemetryMediumTests {
       .filter(issue -> Objects.equals(issue.getServerKey(), serverKey))
       .findFirst()
       .orElseThrow();
-  }
-
-  private static void assertIssueBatchCount(int expectedCount) {
-    assertThat(issueBatches()).hasSize(expectedCount);
-  }
-
-  private static void assertKnownIssueRaisedSent(TrackedAnalysisWorkspace workspace, Path relativePath, UUID expectedId, boolean expectedRaisedEventSent) {
-    assertThat(workspace.loadKnownIssues(relativePath))
-      .extracting(KnownFinding::getId, KnownFinding::isRaisedEventSent)
-      .containsExactly(tuple(expectedId, expectedRaisedEventSent));
   }
 
   private static void assertAllKnownIssuesRaisedSent(TrackedAnalysisWorkspace workspace, Path relativePath, List<UUID> expectedIds) {
@@ -709,8 +593,5 @@ class IssueEventsTelemetryMediumTests {
     assertThat(known.getId()).isEqualTo(expectedId);
     assertThat(known.getFixedAt()).isNotNull();
     assertThat(known.isRaisedEventSent()).isTrue();
-  }
-
-  private record IssueEventRecord(UUID issueKeyFromIde, @Nullable String issueKeyFromServer, String ruleKey, String resolution) {
   }
 }
