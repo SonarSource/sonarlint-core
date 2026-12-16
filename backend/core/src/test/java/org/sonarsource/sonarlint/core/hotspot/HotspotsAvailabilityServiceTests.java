@@ -218,10 +218,9 @@ class HotspotsAvailabilityServiceTests {
     verify(eventPublisher, timeout(5000)).publishEvent(new HotspotsAvailabilityChangedEvent("scopeId", null, HotspotsAvailabilityStatus.UNBOUND));
     addScope("scopeId", null, BOUND);
     underTest.onPluginsReloaded(new PluginsReloadedEvent(CONNECTION_ID));
+    verify(eventPublisher, timeout(5000)).publishEvent(new HotspotsAvailabilityChangedEvent("scopeId", CONNECTION_ID, HotspotsAvailabilityStatus.NO_HOTSPOT_RULES));
     underTest.shutdown();
 
-    var inOrder = inOrder(eventPublisher);
-    inOrder.verify(eventPublisher).publishEvent(new HotspotsAvailabilityChangedEvent("scopeId", CONNECTION_ID, HotspotsAvailabilityStatus.NO_HOTSPOT_RULES));
     verify(client, times(1)).didChangeHotspotsAvailability(any());
   }
 

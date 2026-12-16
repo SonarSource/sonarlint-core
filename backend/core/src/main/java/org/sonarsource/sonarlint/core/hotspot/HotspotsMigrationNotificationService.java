@@ -88,6 +88,7 @@ public class HotspotsMigrationNotificationService {
       }
       connectionIdByScopeIdWithoutHotspotRules.put(scopeId, connectionId);
       configurationRepository.getEffectiveBinding(scopeId)
+        .filter(binding -> binding.connectionId().equals(connectionId))
         .filter(synchronizedBranchesWithHotspotsByBinding::containsKey)
         .ifPresent(binding -> notifyOnce(connectionId, scopeId));
     });

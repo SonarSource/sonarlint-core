@@ -206,6 +206,16 @@ class HotspotsMigrationNotificationServiceTests {
     verify(client, never()).showHotspotsMigrationMessage(any());
   }
 
+  @Test
+  void it_should_not_notify_a_connection_the_scope_is_not_bound_to_anymore() {
+    configurationRepository.addOrReplace(new ConfigurationScope("scopeId", null, true, "scopeId"), new BindingConfiguration("otherConnectionId", PROJECT_KEY, false));
+    underTest.onHotspotsSynchronized(new HotspotsSynchronizedEvent("otherConnectionId", PROJECT_KEY, BRANCH, true));
+    underTest.onHotspotsAvailabilityChanged(UNAVAILABLE);
+    underTest.shutdown();
+
+    verify(client, never()).showHotspotsMigrationMessage(any());
+  }
+
   private static HotspotsAvailabilityChangedEvent noHotspotRules(String scopeId, String connectionId) {
     return new HotspotsAvailabilityChangedEvent(scopeId, connectionId, HotspotsAvailabilityStatus.NO_HOTSPOT_RULES);
   }
