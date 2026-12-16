@@ -23,9 +23,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.ArgumentCaptor;
-import org.mockito.Answers;
-import org.sonarsource.sonarlint.core.commons.Binding;
-import org.sonarsource.sonarlint.core.commons.ConnectionKind;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.event.ConnectionConfigurationRemovedEvent;
 import org.sonarsource.sonarlint.core.event.ConfigurationScopeRemovedEvent;
@@ -34,13 +31,8 @@ import org.sonarsource.sonarlint.core.event.HotspotsSynchronizedEvent;
 import org.sonarsource.sonarlint.core.repository.config.BindingConfiguration;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationScope;
-import org.sonarsource.sonarlint.core.repository.connection.AbstractConnectionConfiguration;
-import org.sonarsource.sonarlint.core.repository.connection.ConnectionConfigurationRepository;
-import org.sonarsource.sonarlint.core.repository.connection.SonarQubeConnectionConfiguration;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.hotspot.ShowHotspotsMigrationMessageParams;
-import org.sonarsource.sonarlint.core.serverconnection.SonarProjectStorage;
-import org.sonarsource.sonarlint.core.storage.StorageService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -59,22 +51,17 @@ class HotspotsMigrationNotificationServiceTests {
   private static final String PROJECT_KEY = "projectKey";
   private static final String BRANCH = "main";
   private static final HotspotsAvailabilityChangedEvent UNAVAILABLE = new HotspotsAvailabilityChangedEvent("scopeId", false);
-  private static final HotspotsSynchronizedEvent SYNCHRONIZED = new HotspotsSynchronizedEvent(CONNECTION_ID, PROJECT_KEY, BRANCH);
+  private static final HotspotsSynchronizedEvent SYNCHRONIZED = new HotspotsSynchronizedEvent(CONNECTION_ID, PROJECT_KEY, BRANCH, true);
+  private static final HotspotsSynchronizedEvent SYNCHRONIZED_WITHOUT_HOTSPOTS = new HotspotsSynchronizedEvent(CONNECTION_ID, PROJECT_KEY, BRANCH, false);
 
   private final SonarLintRpcClient client = mock(SonarLintRpcClient.class);
   private final ConfigurationRepository configurationRepository = new ConfigurationRepository();
-  private final ConnectionConfigurationRepository connectionRepository = mock(ConnectionConfigurationRepository.class);
-  private final SonarProjectStorage projectStorage = mock(SonarProjectStorage.class, Answers.RETURNS_DEEP_STUBS);
   private HotspotsMigrationNotificationService underTest;
 
   @BeforeEach
   void prepare() {
-    var storageService = mock(StorageService.class);
-    when(storageService.binding(new Binding(CONNECTION_ID, PROJECT_KEY))).thenReturn(projectStorage);
-    when(connectionRepository.getConnectionById(CONNECTION_ID)).thenReturn(new SonarQubeConnectionConfiguration(CONNECTION_ID, "http://sq", false));
-    when(projectStorage.findings().hasHotspots(BRANCH)).thenReturn(true);
     configurationRepository.addOrReplace(new ConfigurationScope("scopeId", null, true, "scopeId"), new BindingConfiguration(CONNECTION_ID, PROJECT_KEY, false));
-    underTest = new HotspotsMigrationNotificationService(client, configurationRepository, connectionRepository, storageService);
+    underTest = new HotspotsMigrationNotificationService(client, configurationRepository);
   }
 
   @Test
@@ -88,7 +75,7 @@ class HotspotsMigrationNotificationServiceTests {
     var params = captor.getValue();
     assertThat(params.getDoNotShowAgainId()).isEqualTo("sonarlint.hotspots.migration.connectionId.id");
     assertThat(params.getConfigurationScopeId()).isEqualTo("scopeId");
-    assertThat(params.getText()).isEqualTo(HotspotsMigrationNotificationService.MESSAGE);
+    assertThat(params.getText()).isEqualTo(String.format(HotspotsMigrationNotificationService.MESSAGE, CONNECTION_ID));
     assertThat(params.getDocsUrl()).isEqualTo(HotspotsMigrationNotificationService.DOCS_URL);
   }
 
@@ -102,12 +89,11 @@ class HotspotsMigrationNotificationServiceTests {
   }
 
   @Test
-  void it_should_not_read_the_stored_hotspots_before_a_synchronization() {
+  void it_should_not_notify_before_a_synchronization() {
     underTest.onHotspotsAvailabilityChanged(UNAVAILABLE);
     underTest.shutdown();
 
     verify(client, never()).showHotspotsMigrationMessage(any());
-    verify(projectStorage.findings(), never()).hasHotspots(any());
   }
 
   @Test
@@ -155,10 +141,8 @@ class HotspotsMigrationNotificationServiceTests {
 
   @Test
   void it_should_not_notify_when_the_synchronized_branch_has_no_hotspots() {
-    when(projectStorage.findings().hasHotspots(BRANCH)).thenReturn(false);
-
     underTest.onHotspotsAvailabilityChanged(UNAVAILABLE);
-    underTest.onHotspotsSynchronized(SYNCHRONIZED);
+    underTest.onHotspotsSynchronized(SYNCHRONIZED_WITHOUT_HOTSPOTS);
     underTest.shutdown();
 
     verify(client, never()).showHotspotsMigrationMessage(any());
@@ -166,10 +150,8 @@ class HotspotsMigrationNotificationServiceTests {
 
   @Test
   void it_should_keep_a_branch_with_hotspots_when_another_branch_of_the_project_has_none() {
-    when(projectStorage.findings().hasHotspots("feature")).thenReturn(false);
-
     underTest.onHotspotsSynchronized(SYNCHRONIZED);
-    underTest.onHotspotsSynchronized(new HotspotsSynchronizedEvent(CONNECTION_ID, PROJECT_KEY, "feature"));
+    underTest.onHotspotsSynchronized(new HotspotsSynchronizedEvent(CONNECTION_ID, PROJECT_KEY, "feature", false));
     underTest.onHotspotsAvailabilityChanged(UNAVAILABLE);
     underTest.shutdown();
 
@@ -178,24 +160,9 @@ class HotspotsMigrationNotificationServiceTests {
 
   @Test
   void it_should_forget_hotspots_that_were_migrated_since_the_previous_synchronization() {
-    when(projectStorage.findings().hasHotspots(BRANCH)).thenReturn(true, false);
-
     underTest.onHotspotsSynchronized(SYNCHRONIZED);
-    underTest.onHotspotsSynchronized(SYNCHRONIZED);
+    underTest.onHotspotsSynchronized(SYNCHRONIZED_WITHOUT_HOTSPOTS);
     underTest.onHotspotsAvailabilityChanged(UNAVAILABLE);
-    underTest.shutdown();
-
-    verify(client, never()).showHotspotsMigrationMessage(any());
-  }
-
-  @Test
-  void it_should_not_notify_for_sonarqube_cloud() {
-    var cloud = mock(AbstractConnectionConfiguration.class);
-    when(cloud.getKind()).thenReturn(ConnectionKind.SONARCLOUD);
-    when(connectionRepository.getConnectionById(CONNECTION_ID)).thenReturn(cloud);
-
-    underTest.onHotspotsAvailabilityChanged(UNAVAILABLE);
-    underTest.onHotspotsSynchronized(SYNCHRONIZED);
     underTest.shutdown();
 
     verify(client, never()).showHotspotsMigrationMessage(any());

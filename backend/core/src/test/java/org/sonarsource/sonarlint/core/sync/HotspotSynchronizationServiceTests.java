@@ -74,12 +74,12 @@ class HotspotSynchronizationServiceTests {
   private final HotspotApi hotspotApi = mock(HotspotApi.class);
   private final HotspotsAvailabilityService hotspotsAvailabilityService = mock(HotspotsAvailabilityService.class);
   private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
+  private final ConnectionStorage connectionStorage = mock(ConnectionStorage.class, Answers.RETURNS_DEEP_STUBS);
   private HotspotSynchronizationService underTest;
 
   @BeforeEach
   void prepare() {
     var storageService = mock(StorageService.class);
-    var connectionStorage = mock(ConnectionStorage.class, Answers.RETURNS_DEEP_STUBS);
     when(storageService.connection(CONNECTION_ID)).thenReturn(connectionStorage);
     var languageSupportRepository = mock(LanguageSupportRepository.class);
     when(languageSupportRepository.getEnabledLanguagesInConnectedMode()).thenReturn(Set.of());
@@ -127,6 +127,7 @@ class HotspotSynchronizationServiceTests {
 
   @Test
   void it_should_publish_an_event_after_a_successful_incremental_sync() {
+    when(connectionStorage.project(PROJECT_KEY).findings().hasHotspots(BRANCH)).thenReturn(true);
     when(hotspotApi.supportHotspotsPull()).thenReturn(true);
     when(hotspotApi.pullHotspots(anyString(), anyString(), any(), any(), any()))
       .thenReturn(new HotspotApi.HotspotsPullResult(Hotspots.HotspotPullQueryTimestamp.newBuilder().setQueryTimestamp(1).build(), List.of()));
@@ -135,7 +136,28 @@ class HotspotSynchronizationServiceTests {
 
     var inOrder = inOrder(hotspotsAvailabilityService, eventPublisher);
     inOrder.verify(hotspotsAvailabilityService).onHotspotApiFound(CONNECTION_ID);
-    inOrder.verify(eventPublisher).publishEvent(new HotspotsSynchronizedEvent(CONNECTION_ID, PROJECT_KEY, BRANCH));
+    inOrder.verify(eventPublisher).publishEvent(new HotspotsSynchronizedEvent(CONNECTION_ID, PROJECT_KEY, BRANCH, true));
+  }
+
+  @Test
+  void it_should_publish_whether_the_branch_has_hotspots_after_a_successful_incremental_sync() {
+    when(hotspotApi.supportHotspotsPull()).thenReturn(true);
+    when(hotspotApi.pullHotspots(anyString(), anyString(), any(), any(), any()))
+      .thenReturn(new HotspotApi.HotspotsPullResult(Hotspots.HotspotPullQueryTimestamp.newBuilder().setQueryTimestamp(1).build(), List.of()));
+    when(connectionStorage.project(PROJECT_KEY).findings().hasHotspots(BRANCH)).thenReturn(false);
+
+    underTest.syncServerHotspotsForProject(serverApi, CONNECTION_ID, PROJECT_KEY, BRANCH, cancelMonitor);
+
+    verify(eventPublisher).publishEvent(new HotspotsSynchronizedEvent(CONNECTION_ID, PROJECT_KEY, BRANCH, false));
+  }
+
+  @Test
+  void it_should_not_publish_an_event_when_the_server_does_not_support_the_incremental_sync() {
+    when(hotspotApi.supportHotspotsPull()).thenReturn(false);
+
+    underTest.syncServerHotspotsForProject(serverApi, CONNECTION_ID, PROJECT_KEY, BRANCH, cancelMonitor);
+
+    verify(eventPublisher, never()).publishEvent(any(HotspotsSynchronizedEvent.class));
   }
 
   @ParameterizedTest

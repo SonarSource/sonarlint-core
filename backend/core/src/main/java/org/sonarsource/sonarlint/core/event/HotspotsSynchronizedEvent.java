@@ -19,5 +19,11 @@
  */
 package org.sonarsource.sonarlint.core.event;
 
-public record HotspotsSynchronizedEvent(String connectionId, String projectKey, String branchName) {
+/**
+ * Published after the incremental hotspot synchronization of a branch of a SonarQube Server project succeeded, not after the
+ * full download used for SonarQube Cloud.
+ *
+ * @param hasHotspots whether the branch has stored hotspots after the synchronization, reviewed ones included
+ */
+public record HotspotsSynchronizedEvent(String connectionId, String sonarProjectKey, String sonarBranch, boolean hasHotspots) {
 }

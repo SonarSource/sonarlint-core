@@ -65,10 +65,11 @@ public class HotspotSynchronizationService {
     var hotspotsUpdater = new ServerHotspotUpdater(storage, new HotspotDownloader(enabledLanguagesToSync));
     if (serverApi.hotspot().supportHotspotsPull()) {
       LOG.info("[SYNC] Synchronizing hotspots for project '{}' on branch '{}'", projectKey, branchName);
-      var done = skipIfHotspotApiGone(connectionId, projectKey, branchName,
+      var hotspotApiAnswered = skipIfHotspotApiGone(connectionId, projectKey, branchName,
         () -> hotspotsUpdater.sync(serverApi.hotspot(), projectKey, branchName, enabledLanguagesToSync, cancelMonitor));
-      if (done) {
-        eventPublisher.publishEvent(new HotspotsSynchronizedEvent(connectionId, projectKey, branchName));
+      if (hotspotApiAnswered) {
+        eventPublisher.publishEvent(new HotspotsSynchronizedEvent(connectionId, projectKey, branchName,
+          storage.project(projectKey).findings().hasHotspots(branchName)));
       }
     } else {
       LOG.debug("Incremental hotspot sync is not supported. Skipping.");
@@ -109,7 +110,7 @@ public class HotspotSynchronizationService {
    * The server may not expose the hotspot API (404/410): keep syncing the other findings and keep the hotspots
    * already stored.
    *
-   * @return false when the hotspot API is gone
+   * @return true when the server answered the hotspot request, false when the hotspot API is gone
    */
   private boolean skipIfHotspotApiGone(String connectionId, String projectKey, String branchName, Runnable hotspotCall) {
     try {
