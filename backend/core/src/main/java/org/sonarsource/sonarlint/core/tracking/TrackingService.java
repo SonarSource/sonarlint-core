@@ -120,7 +120,7 @@ public class TrackingService {
     var configurationScopeId = event.getConfigurationScopeId();
     var fileUris = event.getFileUris();
     var fileUrisByPath = event.getFileUrisByRelativePath();
-    var matchingSession = startMatchingSession(event, fileUrisByPath.keySet(), fileUris);
+    var matchingSession = startMatchingSession(configurationScopeId, fileUrisByPath.keySet(), fileUris, event.getFileContentProvider(), event.getActiveRuleKeys());
     matchingSessionByAnalysisId.put(event.getAnalysisId(), new AnalysisMatchingSession(matchingSession, fileUrisByPath));
     reportingService.resetFindingsForFiles(configurationScopeId, fileUris);
     reportingService.initFilesToAnalyze(event.getAnalysisId(), fileUris);
@@ -178,8 +178,9 @@ public class TrackingService {
     var result = matchWithServerFindings(configurationScopeId, matchingSession);
     var unmatchedActiveIssuesByFile = matchingSession.getUnmatchedActiveIssuesByFile(event.getFailedAnalysisFiles());
     var blobIdsByFile = getCommittedBlobIds(result.issuesToReport, unmatchedActiveIssuesByFile, analysisMatchingSession.fileUrisByPath());
+    var issuesToMarkAsFixedByFile = MatchingSession.getIssuesToMarkAsFixedByFile(unmatchedActiveIssuesByFile, blobIdsByFile);
     var fixedIssues = matchingSessionPersister.persist(configurationScopeId, result.issuesToReport, result.hotspotsToReport,
-      unmatchedActiveIssuesByFile, blobIdsByFile, Instant.now());
+      issuesToMarkAsFixedByFile, blobIdsByFile, Instant.now());
     reportingService.reportTrackedFindings(configurationScopeId, analysisId, result.issuesToReport, result.hotspotsToReport);
     eventPublisher.publishEvent(new MatchingSessionEndedEvent(
       configurationScopeId,
@@ -323,15 +324,15 @@ public class TrackingService {
       trackedIssue.getCleanCodeAttribute(), trackedIssue.getFileUri());
   }
 
-  private MatchingSession startMatchingSession(AnalysisStartedEvent event, Set<Path> fileRelativePaths, Set<URI> fileUris) {
-    var configurationScopeId = event.getConfigurationScopeId();
+  private MatchingSession startMatchingSession(String configurationScopeId, Set<Path> fileRelativePaths, Set<URI> fileUris,
+    UnaryOperator<String> fileContentProvider, Set<String> activeRuleKeys) {
     var issuesByRelativePath = fileRelativePaths.stream()
       .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadIssuesForFile(configurationScopeId, relativePath)));
     var hotspotsByRelativePath = fileRelativePaths.stream()
       .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadSecurityHotspotsForFile(configurationScopeId, relativePath)));
-    var introductionDateProvider = getIntroductionDateProvider(configurationScopeId, fileRelativePaths, fileUris, event.getFileContentProvider());
+    var introductionDateProvider = getIntroductionDateProvider(configurationScopeId, fileRelativePaths, fileUris, fileContentProvider);
     var previousFindings = new KnownFindings(issuesByRelativePath, hotspotsByRelativePath);
-    return new MatchingSession(previousFindings, introductionDateProvider, event.getActiveRuleKeys());
+    return new MatchingSession(previousFindings, introductionDateProvider, activeRuleKeys);
   }
 
   private IntroductionDateProvider getIntroductionDateProvider(String configurationScopeId, Set<Path> fileRelativePaths, Set<URI> fileUris,

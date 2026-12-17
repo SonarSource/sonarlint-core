@@ -33,6 +33,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import javax.annotation.CheckForNull;
+import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.analysis.RawIssue;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.IssueSummary;
@@ -228,6 +229,20 @@ public class MatchingSession {
     return previousActiveIssuesByFile.entrySet().stream()
       .filter(entry -> !isFailedFile(entry, failedFilePaths))
       .collect(Collectors.toMap(Map.Entry::getKey, entry -> unmatchedIssues(entry.getKey(), entry.getValue())));
+  }
+
+  public static Map<Path, List<KnownFinding>> getIssuesToMarkAsFixedByFile(Map<Path, List<KnownFinding>> unmatchedActiveIssuesByFile,
+    Map<Path, String> blobIdsByFile) {
+    return unmatchedActiveIssuesByFile.entrySet().stream()
+      .collect(Collectors.toMap(Map.Entry::getKey, entry -> {
+        var currentBlobId = blobIdsByFile.get(entry.getKey());
+        return entry.getValue().stream().filter(issue -> canMarkAsFixed(issue, currentBlobId)).toList();
+      }));
+  }
+
+  private static boolean canMarkAsFixed(KnownFinding issue, @Nullable String currentBlobId) {
+    var lastSeenBlobId = issue.getLastSeenBlobId();
+    return currentBlobId == null || lastSeenBlobId == null || currentBlobId.equals(lastSeenBlobId);
   }
 
   private static boolean isFailedFile(Map.Entry<Path, List<KnownFinding>> entry, Set<Path> failedPaths) {
