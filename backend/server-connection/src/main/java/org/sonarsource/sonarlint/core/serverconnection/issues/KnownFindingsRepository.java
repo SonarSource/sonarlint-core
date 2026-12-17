@@ -36,6 +36,7 @@ import org.sonarsource.sonarlint.core.commons.api.TextRangeWithHash;
 import org.sonarsource.sonarlint.core.commons.storage.SonarLintDatabase;
 
 import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.KNOWN_FINDINGS;
+import static org.sonarsource.sonarlint.core.serverconnection.storage.InClauseChunks.collectToList;
 
 public class KnownFindingsRepository {
 
@@ -87,6 +88,21 @@ public class KnownFindingsRepository {
       .orderBy(KNOWN_FINDINGS.ID.asc())
       .limit(1)
       .fetchOptional(KnownFindingsRepository::recordToKnownFinding);
+  }
+
+  public List<KnownFinding> findActiveLocalOnlyIssuesByIds(String configurationScopeId, Collection<UUID> ids) {
+    return collectToList(ids, chunk -> findChunkActiveLocalOnlyIssuesByIds(configurationScopeId, chunk));
+  }
+
+  private List<KnownFinding> findChunkActiveLocalOnlyIssuesByIds(String configurationScopeId, List<UUID> ids) {
+    return database.dsl()
+      .selectFrom(KNOWN_FINDINGS)
+      .where(KNOWN_FINDINGS.CONFIGURATION_SCOPE_ID.eq(configurationScopeId)
+        .and(KNOWN_FINDINGS.ID.in(ids))
+        .and(KNOWN_FINDINGS.FINDING_TYPE.eq(KnownFindingType.ISSUE.name()))
+        .and(KNOWN_FINDINGS.FIXED_AT.isNull())
+        .and(KNOWN_FINDINGS.SERVER_KEY.isNull()))
+      .fetch(KnownFindingsRepository::recordToKnownFinding);
   }
 
   private List<KnownFinding> getKnownFindingsForFile(String configurationScopeId, Path filePath, KnownFindingType type) {
