@@ -56,6 +56,28 @@ class MatchingSessionTests {
   }
 
   @Test
+  void should_return_only_issues_with_matching_or_missing_stored_blobs_for_the_same_file() {
+    var currentBlobId = "b".repeat(40);
+    var current = issueWithBlob(currentBlobId);
+    var different = issueWithBlob("a".repeat(40));
+    var legacy = knownIssue("rule:B", null);
+    var unmatched = Map.of(FILE, List.of(current, different, legacy));
+
+    var toFix = MatchingSession.getIssuesToMarkAsFixedByFile(unmatched, Map.of(FILE, currentBlobId));
+
+    assertThat(toFix).isEqualTo(Map.of(FILE, List.of(current, legacy)));
+  }
+
+  @Test
+  void should_mark_an_issue_as_fixed_when_the_current_blob_is_unavailable() {
+    var issue = issueWithBlob("a".repeat(40));
+
+    var toFix = MatchingSession.getIssuesToMarkAsFixedByFile(Map.of(FILE, List.of(issue)), Map.of());
+
+    assertThat(toFix).isEqualTo(Map.of(FILE, List.of(issue)));
+  }
+
+  @Test
   void should_not_return_known_issues_that_are_already_fixed() {
     var active = knownIssue("rule:A", null);
     var fixed = knownIssue("rule:B", FIXED_AT);
@@ -305,6 +327,10 @@ class MatchingSessionTests {
 
   private static KnownFinding knownIssue(String ruleKey, @Nullable Instant fixedAt, boolean raisedEventSent) {
     return KnownFinding.fromStorage(UUID.randomUUID(), null, null, null, ruleKey, "message", INTRODUCTION_DATE, fixedAt, null, raisedEventSent);
+  }
+
+  private static KnownFinding issueWithBlob(String blobId) {
+    return KnownFinding.fromStorage(UUID.randomUUID(), null, null, null, "rule:A", "message", INTRODUCTION_DATE, null, blobId, false);
   }
 
   private static TrackedIssue trackedIssue(UUID id, @Nullable String serverKey, String ruleKey, boolean resolved) {

@@ -39,6 +39,7 @@ import org.sonarsource.sonarlint.core.analysis.AnalysisStartedEvent;
 import org.sonarsource.sonarlint.core.analysis.RawIssueDetectedEvent;
 import org.sonarsource.sonarlint.core.analysis.RawIssueRetractedEvent;
 import org.sonarsource.sonarlint.core.branch.SonarProjectBranchTrackingService;
+import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.commons.LocalOnlyIssue;
 import org.sonarsource.sonarlint.core.commons.MultiFileBlameResult;
 import org.sonarsource.sonarlint.core.commons.NewCodeDefinition;
@@ -82,7 +83,7 @@ public class TrackingService {
   private final SonarProjectBranchTrackingService branchTrackingService;
   private final PathTranslationService pathTranslationService;
   private final FindingReportingService reportingService;
-  private final Map<UUID, MatchingSession> matchingSessionByAnalysisId = new HashMap<>();
+  private final Map<UUID, AnalysisMatchingSession> matchingSessionByAnalysisId = new HashMap<>();
   private final StorageService storageService;
   private final LocalOnlyIssueRepository localOnlyIssueRepository;
   private final FindingsSynchronizationService findingsSynchronizationService;
@@ -118,8 +119,9 @@ public class TrackingService {
   public void onAnalysisStarted(AnalysisStartedEvent event) {
     var configurationScopeId = event.getConfigurationScopeId();
     var fileUris = event.getFileUris();
-    var matchingSession = startMatchingSession(event, fileUris);
-    matchingSessionByAnalysisId.put(event.getAnalysisId(), matchingSession);
+    var fileUrisByPath = event.getFileUrisByRelativePath();
+    var matchingSession = startMatchingSession(configurationScopeId, fileUrisByPath.keySet(), fileUris, event.getFileContentProvider(), event.getActiveRuleKeys());
+    matchingSessionByAnalysisId.put(event.getAnalysisId(), new AnalysisMatchingSession(matchingSession, fileUrisByPath));
     reportingService.resetFindingsForFiles(configurationScopeId, fileUris);
     reportingService.initFilesToAnalyze(event.getAnalysisId(), fileUris);
   }
@@ -136,7 +138,7 @@ public class TrackingService {
     var isSupported = detectedIssue.isInFile();
     if (isSupported) {
       // we don't support global issues for now
-      var trackedIssue = matchingSession.matchWithKnownFinding(requireNonNull(detectedIssue.getIdeRelativePath()), detectedIssue);
+      var trackedIssue = matchingSession.session().matchWithKnownFinding(requireNonNull(detectedIssue.getIdeRelativePath()), detectedIssue);
       reportingService.streamIssue(event.configurationScopeId(), analysisId, trackedIssue);
     }
   }
@@ -151,7 +153,7 @@ public class TrackingService {
     if (!retractedIssue.isInFile()) {
       return;
     }
-    matchingSession.removeMatching(retractedIssue)
+    matchingSession.session().removeMatching(retractedIssue)
       .forEach(trackedIssue -> reportingService.retractIssue(event.configurationScopeId(), event.analysisId(), trackedIssue));
   }
 
@@ -163,20 +165,22 @@ public class TrackingService {
   @EventListener
   public void onAnalysisFinished(AnalysisFinishedEvent event) {
     var analysisId = event.getAnalysisId();
-    var matchingSession = matchingSessionByAnalysisId.remove(analysisId);
-    if (matchingSession == null) {
+    var analysisMatchingSession = matchingSessionByAnalysisId.remove(analysisId);
+    if (analysisMatchingSession == null) {
       // a not-started analysis finished, this normally shouldn't happen
       return;
     }
+    var matchingSession = analysisMatchingSession.session();
     var configurationScopeId = event.getConfigurationScopeId();
     if (event.shouldFetchServerIssues()) {
       findingsSynchronizationService.refreshServerFindings(configurationScopeId, matchingSession.getRelativePathsInvolved());
     }
     var result = matchWithServerFindings(configurationScopeId, matchingSession);
     var unmatchedActiveIssuesByFile = matchingSession.getUnmatchedActiveIssuesByFile(event.getFailedAnalysisFiles());
-    var blobIdsByFile = getCommittedBlobIds(result.issuesToReport);
+    var blobIdsByFile = getCommittedBlobIds(result.issuesToReport, unmatchedActiveIssuesByFile, analysisMatchingSession.fileUrisByPath());
+    var issuesToMarkAsFixedByFile = MatchingSession.getIssuesToMarkAsFixedByFile(unmatchedActiveIssuesByFile, blobIdsByFile);
     var fixedIssues = matchingSessionPersister.persist(configurationScopeId, result.issuesToReport, result.hotspotsToReport,
-      unmatchedActiveIssuesByFile, blobIdsByFile, Instant.now());
+      issuesToMarkAsFixedByFile, blobIdsByFile, Instant.now());
     reportingService.reportTrackedFindings(configurationScopeId, analysisId, result.issuesToReport, result.hotspotsToReport);
     eventPublisher.publishEvent(new MatchingSessionEndedEvent(
       configurationScopeId,
@@ -186,13 +190,18 @@ public class TrackingService {
       IssueMapper.toIssueSummaries(fixedIssues)));
   }
 
-  private static Map<Path, String> getCommittedBlobIds(Map<Path, List<TrackedIssue>> issuesByFile) {
+  private static Map<Path, String> getCommittedBlobIds(Map<Path, List<TrackedIssue>> issuesByFile,
+    Map<Path, List<KnownFinding>> unmatchedActiveIssuesByFile, Map<Path, URI> fileUrisByPath) {
     var localPaths = new HashMap<Path, Path>();
     issuesByFile.forEach((relativePath, issues) -> issues.stream().findFirst()
       .map(TrackedIssue::getFileUri)
-      .filter(uri -> "file".equalsIgnoreCase(uri.getScheme()))
       .flatMap(TrackingService::getLocalPath)
       .ifPresent(path -> localPaths.put(relativePath, path)));
+    unmatchedActiveIssuesByFile.forEach((path, issues) -> {
+      if (!localPaths.containsKey(path) && issues.stream().anyMatch(issue -> issue.getLastSeenBlobId() != null)) {
+        Optional.ofNullable(fileUrisByPath.get(path)).flatMap(TrackingService::getLocalPath).ifPresent(localPath -> localPaths.put(path, localPath));
+      }
+    });
     var blobIds = GitService.getCommittedBlobIds(localPaths.values());
     var result = new HashMap<Path, String>();
     localPaths.forEach((relativePath, localPath) -> Optional.ofNullable(blobIds.get(localPath)).ifPresent(id -> result.put(relativePath, id)));
@@ -200,6 +209,9 @@ public class TrackingService {
   }
 
   private static Optional<Path> getLocalPath(URI uri) {
+    if (!"file".equalsIgnoreCase(uri.getScheme())) {
+      return Optional.empty();
+    }
     try {
       return Optional.of(FileUtils.getFilePathFromUri(uri));
     } catch (IllegalArgumentException e) {
@@ -312,16 +324,15 @@ public class TrackingService {
       trackedIssue.getCleanCodeAttribute(), trackedIssue.getFileUri());
   }
 
-  private MatchingSession startMatchingSession(AnalysisStartedEvent event, Set<URI> fileUris) {
-    var configurationScopeId = event.getConfigurationScopeId();
-    var fileRelativePaths = event.getFileRelativePaths();
+  private MatchingSession startMatchingSession(String configurationScopeId, Set<Path> fileRelativePaths, Set<URI> fileUris,
+    UnaryOperator<String> fileContentProvider, Set<String> activeRuleKeys) {
     var issuesByRelativePath = fileRelativePaths.stream()
       .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadIssuesForFile(configurationScopeId, relativePath)));
     var hotspotsByRelativePath = fileRelativePaths.stream()
       .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadSecurityHotspotsForFile(configurationScopeId, relativePath)));
-    var introductionDateProvider = getIntroductionDateProvider(configurationScopeId, fileRelativePaths, fileUris, event.getFileContentProvider());
+    var introductionDateProvider = getIntroductionDateProvider(configurationScopeId, fileRelativePaths, fileUris, fileContentProvider);
     var previousFindings = new KnownFindings(issuesByRelativePath, hotspotsByRelativePath);
-    return new MatchingSession(previousFindings, introductionDateProvider, event.getActiveRuleKeys());
+    return new MatchingSession(previousFindings, introductionDateProvider, activeRuleKeys);
   }
 
   private IntroductionDateProvider getIntroductionDateProvider(String configurationScopeId, Set<Path> fileRelativePaths, Set<URI> fileUris,
@@ -356,6 +367,9 @@ public class TrackingService {
 
   private static Instant determineIntroductionDate(Path path, Collection<Integer> lineNumbers, MultiFileBlameResult multiFileBlameResult) {
     return multiFileBlameResult.getLatestChangeDateForLinesInFile(path, lineNumbers).orElse(Instant.now());
+  }
+
+  private record AnalysisMatchingSession(MatchingSession session, Map<Path, URI> fileUrisByPath) {
   }
 
   private record MatchingResult(Map<Path, List<TrackedIssue>> issuesToReport,

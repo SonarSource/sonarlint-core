@@ -111,6 +111,38 @@ class IssueLifecycleMediumTests {
   }
 
   @SonarLintTest
+  void it_should_keep_an_issue_active_across_branch_switches_until_fixed_locally(SonarLintTestHarness harness, @TempDir Path repoDir) throws IOException, GitAPIException {
+    try (var git = createRepository(repoDir)) {
+      var file = createFile(repoDir, "file.py", "# TODO try this\n");
+      commit(git, "file.py");
+      var originalBranch = git.getRepository().getBranch();
+      var originalBlob = git.getRepository().resolve("HEAD:file.py").name();
+      var cleanContents = "print('hello')\n";
+      git.checkout().setCreateBranch(true).setName("without-issue").call();
+      editFile(repoDir, "file.py", cleanContents);
+      commit(git, "file.py");
+      git.checkout().setName(originalBranch).call();
+
+      var workspace = startStandalonePython(harness, repoDir, file);
+      var issueId = workspace.analyzeSingleIssue(file.toUri()).getId();
+
+      git.checkout().setName("without-issue").call();
+      assertThat(workspace.analyzeAllIssues(file.toUri())).isEmpty();
+      assertThat(workspace.loadKnownIssues(file.getFileName()))
+        .extracting(KnownFinding::getId, KnownFinding::getFixedAt, KnownFinding::getLastSeenBlobId)
+        .containsExactly(tuple(issueId, null, originalBlob));
+
+      git.checkout().setName(originalBranch).call();
+      assertThat(workspace.analyzeSingleIssue(file.toUri()).getId()).isEqualTo(issueId);
+
+      editFile(repoDir, "file.py", cleanContents);
+      assertThat(workspace.analyzeAllIssues(file.toUri())).isEmpty();
+      assertThat(workspace.loadKnownIssues(file.getFileName())).singleElement()
+        .satisfies(issue -> assertKnownIssue(issue, issueId, true));
+    }
+  }
+
+  @SonarLintTest
   void it_should_store_no_blob_for_an_issue_outside_git(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var file = createFile(baseDir, "file.py", "# TODO try this\n");
     var workspace = startStandalonePython(harness, baseDir, file);
