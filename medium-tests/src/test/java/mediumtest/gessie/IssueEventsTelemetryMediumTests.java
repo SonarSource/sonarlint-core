@@ -395,6 +395,8 @@ class IssueEventsTelemetryMediumTests {
     workspace.backend().getIssueService()
       .changeStatus(new ChangeIssueStatusParams(CONFIG_SCOPE_ID, localToResolve.getId().toString(), ResolutionStatus.WONT_FIX, false))
       .join();
+    await().untilAsserted(() -> gessie.assertIssueBatchCount(2));
+    gessie.resetRequests();
 
     editFile(baseDir, "file.py", "print('hello')\n");
     assertThat(workspace.analyzeAllIssues(fileUri)).isEmpty();
