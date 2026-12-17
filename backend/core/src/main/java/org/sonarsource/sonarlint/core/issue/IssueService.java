@@ -19,6 +19,7 @@
  */
 package org.sonarsource.sonarlint.core.issue;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -28,6 +29,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -42,6 +45,7 @@ import org.sonarsource.sonarlint.core.commons.NewCodeDefinition;
 import org.sonarsource.sonarlint.core.commons.Transition;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
 import org.sonarsource.sonarlint.core.event.LocalOnlyIssueStatusChangedEvent;
+import org.sonarsource.sonarlint.core.event.LocalOnlyIssuesReopenedEvent;
 import org.sonarsource.sonarlint.core.event.ServerIssueStatusChangedEvent;
 import org.sonarsource.sonarlint.core.event.ServerTaintIssueStatusChangedEvent;
 import org.sonarsource.sonarlint.core.event.SonarServerEventReceivedEvent;
@@ -156,12 +160,6 @@ public class IssueService {
     return Stream.concat(issues.stream(), Stream.of(issue)).toList();
   }
 
-  private static List<LocalOnlyIssue> subtract(List<LocalOnlyIssue> allIssues, List<LocalOnlyIssue> issueToSubtract) {
-    return allIssues.stream()
-      .filter(it -> issueToSubtract.stream().noneMatch(issue -> issue.getId().equals(it.getId())))
-      .toList();
-  }
-
   public boolean checkAnticipatedStatusChangeSupported(String configScopeId) {
     var binding = configurationRepository.getEffectiveBindingOrThrow(configScopeId);
     var connectionId = binding.connectionId();
@@ -256,21 +254,42 @@ public class IssueService {
   public boolean reopenAllIssuesForFile(ReopenAllIssuesForFileParams params, SonarLintCancelMonitor cancelMonitor) {
     var configurationScopeId = params.getConfigurationScopeId();
     var ideRelativePath = params.getIdeRelativePath();
-    var allIssues = localOnlyIssuesRepository.loadAll(configurationScopeId);
-    var issuesForFile = localOnlyIssuesRepository.loadForFile(configurationScopeId, ideRelativePath);
-    var issuesToSync = subtract(allIssues, issuesForFile);
-    var binding = configurationRepository.getEffectiveBindingOrThrow(configurationScopeId);
-    sonarQubeClientManager.getValidClientOrThrow(binding.connectionId())
-      .withClientApi(serverApi -> serverApi.issue().anticipatedTransitions(binding.sonarProjectKey(), issuesToSync, cancelMonitor));
-    return !localOnlyIssuesRepository.removeAllIssuesForFile(configurationScopeId, ideRelativePath).isEmpty();
+    return reopenLocalOnlyIssues(
+      configurationScopeId,
+      issue -> isForFile(issue, ideRelativePath),
+      () -> localOnlyIssuesRepository.removeAllIssuesForFile(configurationScopeId, ideRelativePath),
+      cancelMonitor);
   }
 
-  private void removeIssueOnServer(String configurationScopeId, UUID issueId, SonarLintCancelMonitor cancelMonitor) {
+  private boolean reopenLocalOnlyIssues(
+    String configurationScopeId,
+    Predicate<LocalOnlyIssue> isReopened,
+    Supplier<List<UUID>> removeLocally,
+    SonarLintCancelMonitor cancelMonitor) {
     var allIssues = localOnlyIssuesRepository.loadAll(configurationScopeId);
-    var issuesToSync = allIssues.stream().filter(it -> !it.getId().equals(issueId)).toList();
+    var issuesToSync = allIssues.stream().filter(isReopened.negate()).toList();
     var binding = configurationRepository.getEffectiveBindingOrThrow(configurationScopeId);
+    var sonarProjectKey = binding.sonarProjectKey();
     sonarQubeClientManager.getValidClientOrThrow(binding.connectionId())
-      .withClientApi(serverApi -> serverApi.issue().anticipatedTransitions(binding.sonarProjectKey(), issuesToSync, cancelMonitor));
+      .withClientApi(serverApi -> syncAnticipatedTransitions(serverApi, sonarProjectKey, issuesToSync, cancelMonitor));
+    var removedIds = removeLocally.get();
+    if (removedIds.isEmpty()) {
+      return false;
+    }
+    eventPublisher.publishEvent(new LocalOnlyIssuesReopenedEvent(configurationScopeId, removedIds));
+    return true;
+  }
+
+  private static void syncAnticipatedTransitions(ServerApi serverApi, String sonarProjectKey, List<LocalOnlyIssue> issuesToSync, SonarLintCancelMonitor cancelMonitor) {
+    serverApi.issue().anticipatedTransitions(sonarProjectKey, issuesToSync, cancelMonitor);
+  }
+
+  private static boolean isForFile(LocalOnlyIssue issue, Path ideRelativePath) {
+    return issue.getServerRelativePath().toString().equals(ideRelativePath.toString());
+  }
+
+  private static boolean hasId(LocalOnlyIssue issue, UUID issueUuid) {
+    return issue.getId().equals(issueUuid);
   }
 
   private void setCommentOnLocalOnlyIssue(String configurationScopeId, UUID issueId, String comment, SonarLintCancelMonitor cancelMonitor) {
@@ -329,13 +348,22 @@ public class IssueService {
   }
 
   private boolean reopenLocalIssue(String issueId, String configurationScopeId, SonarLintCancelMonitor cancelMonitor) {
-    var issueUuidOptional = asUUID(issueId);
-    if (issueUuidOptional.isEmpty()) {
-      return false;
-    }
-    var issueUuid = issueUuidOptional.get();
-    removeIssueOnServer(configurationScopeId, issueUuid, cancelMonitor);
-    return localOnlyIssuesRepository.removeIssue(configurationScopeId, issueUuid);
+    return asUUID(issueId)
+      .map(issueUuid -> reopenLocalIssueById(configurationScopeId, issueUuid, cancelMonitor))
+      .orElse(false);
+  }
+
+  private boolean reopenLocalIssueById(String configurationScopeId, UUID issueUuid, SonarLintCancelMonitor cancelMonitor) {
+    return reopenLocalOnlyIssues(
+      configurationScopeId,
+      issue -> hasId(issue, issueUuid),
+      () -> removeSingleLocalOnlyIssue(configurationScopeId, issueUuid),
+      cancelMonitor);
+  }
+
+  private List<UUID> removeSingleLocalOnlyIssue(String configurationScopeId, UUID issueUuid) {
+    var removed = localOnlyIssuesRepository.removeIssue(configurationScopeId, issueUuid);
+    return removed ? List.of(issueUuid) : List.of();
   }
 
   public EffectiveIssueDetailsDto getEffectiveIssueDetails(String configurationScopeId, UUID findingId, SonarLintCancelMonitor cancelMonitor)
