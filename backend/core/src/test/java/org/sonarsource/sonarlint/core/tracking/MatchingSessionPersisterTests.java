@@ -94,6 +94,37 @@ class MatchingSessionPersisterTests {
   }
 
   @Test
+  void should_return_only_issues_with_matching_or_missing_stored_blobs_for_the_same_file() {
+    var currentBlobId = "b".repeat(40);
+    var current = issueWithBlob(currentBlobId);
+    var different = issueWithBlob("a".repeat(40));
+    var legacy = knownIssue("rule:legacy");
+    var issues = List.of(current, different, legacy);
+    repo.storeKnownIssues(CONFIG_SCOPE, FILE, issues);
+
+    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, issues), Map.of(FILE, currentBlobId), FIXED_AT);
+
+    assertThat(fixed).extracting(KnownFinding::getId).containsExactlyInAnyOrder(current.getId(), legacy.getId());
+    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).filteredOn(issue -> issue.getFixedAt() == null)
+      .extracting(KnownFinding::getId).containsExactly(different.getId());
+  }
+
+  @Test
+  void should_mark_an_issue_as_fixed_when_the_current_blob_is_unavailable() {
+    var issue = issueWithBlob("a".repeat(40));
+    repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(issue));
+
+    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(issue)), Map.of(), FIXED_AT);
+
+    assertThat(fixed).extracting(KnownFinding::getId).containsExactly(issue.getId());
+    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).extracting(KnownFinding::getFixedAt).containsExactly(FIXED_AT);
+  }
+
+  private static KnownFinding issueWithBlob(String blobId) {
+    return KnownFinding.fromStorage(UUID.randomUUID(), null, null, null, "rule:issue", "message", INTRODUCTION_DATE, null, blobId, false);
+  }
+
+  @Test
   void should_not_return_an_unmatched_issue_that_was_already_fixed() {
     var alreadyFixed = knownIssue("rule:fixed");
     repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(alreadyFixed));

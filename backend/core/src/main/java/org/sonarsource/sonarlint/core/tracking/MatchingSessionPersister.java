@@ -41,8 +41,11 @@ public class MatchingSessionPersister {
 
   public List<KnownFinding> persist(String configurationScopeId, Map<Path, List<TrackedIssue>> issuesByFile, Map<Path, List<TrackedIssue>> hotspotsByFile,
     Map<Path, List<KnownFinding>> unmatchedActiveIssuesByFile, Map<Path, String> blobIdsByFile, Instant fixedAt) {
-    var unmatchedIssueIds = unmatchedActiveIssuesByFile.values().stream()
-      .flatMap(List::stream)
+    var unmatchedIssueIds = unmatchedActiveIssuesByFile.entrySet().stream()
+      .flatMap(entry -> {
+        var currentBlobId = blobIdsByFile.get(entry.getKey());
+        return entry.getValue().stream().filter(issue -> canMarkAsFixed(issue, currentBlobId));
+      })
       .map(KnownFinding::getId)
       .toList();
     var knownIssuesByFile = issuesByFile.entrySet().stream()
@@ -51,6 +54,11 @@ public class MatchingSessionPersister {
         return entry.getValue().stream().map(issue -> toKnownFinding(issue, blobId)).toList();
       }));
     return knownFindingsRepository.inTransactionResult(tx -> persistInTransaction(tx, configurationScopeId, knownIssuesByFile, hotspotsByFile, unmatchedIssueIds, fixedAt));
+  }
+
+  private static boolean canMarkAsFixed(KnownFinding issue, @Nullable String currentBlobId) {
+    var lastSeenBlobId = issue.getLastSeenBlobId();
+    return currentBlobId == null || lastSeenBlobId == null || currentBlobId.equals(lastSeenBlobId);
   }
 
   private static List<KnownFinding> persistInTransaction(KnownFindingsTransaction tx, String configurationScopeId, Map<Path, List<KnownFinding>> issuesByFile,
