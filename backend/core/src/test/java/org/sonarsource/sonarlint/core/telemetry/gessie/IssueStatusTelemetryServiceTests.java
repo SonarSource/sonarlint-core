@@ -31,6 +31,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.invocation.InvocationOnMock;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.commons.Transition;
+import org.sonarsource.sonarlint.core.event.LocalOnlyIssueStatusChangedEvent;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.IssueSummary;
 import org.sonarsource.sonarlint.core.event.ServerIssueStatusChangedEvent;
@@ -327,12 +328,122 @@ class IssueStatusTelemetryServiceTests {
   }
 
   @ParameterizedTest
+  @EnumSource(value = Transition.class, names = {"ACCEPT", "WONT_FIX"})
+  void should_send_accepted_without_marking_for_resolved_announced_server_issue(Transition transition) {
+    var issueId = UUID.randomUUID();
+    var knownFinding = knownFinding(issueId, "server-key-1", "java:S1234", true);
+    when(knownFindingsRepository.findActiveIssueByServerKey(CONFIG_SCOPE_ID, "server-key-1")).thenReturn(Optional.of(knownFinding));
+
+    underTest.onServerIssueStatusChanged(serverIssueStatusChanged("server-key-1", transition));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, "server-key-1", "java:S1234", Resolution.ACCEPTED))), any());
+    verify(knownFindingsRepository, never()).markRaisedEventSent(any());
+  }
+
+  @Test
+  void should_send_false_positive_without_marking_for_resolved_announced_server_issue() {
+    var issueId = UUID.randomUUID();
+    var knownFinding = knownFinding(issueId, "server-key-1", "java:S1234", true);
+    when(knownFindingsRepository.findActiveIssueByServerKey(CONFIG_SCOPE_ID, "server-key-1")).thenReturn(Optional.of(knownFinding));
+
+    underTest.onServerIssueStatusChanged(serverIssueStatusChanged("server-key-1", Transition.FALSE_POSITIVE));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, "server-key-1", "java:S1234", Resolution.FALSE_POSITIVE))), any());
+    verify(knownFindingsRepository, never()).markRaisedEventSent(any());
+  }
+
+  @ParameterizedTest
   @EnumSource(value = Transition.class, mode = EnumSource.Mode.EXCLUDE, names = "REOPEN")
-  void should_ignore_non_reopen_server_issue_transitions(Transition transition) {
+  void should_do_nothing_when_resolved_server_issue_was_not_announced(Transition transition) {
+    var issueId = UUID.randomUUID();
+    var knownFinding = knownFinding(issueId, "server-key-1", "java:S1234", false);
+    when(knownFindingsRepository.findActiveIssueByServerKey(CONFIG_SCOPE_ID, "server-key-1")).thenReturn(Optional.of(knownFinding));
+
     underTest.onServerIssueStatusChanged(serverIssueStatusChanged("server-key-1", transition));
 
     verify(gessieService, never()).issueStatusChanged(anyList(), any());
+    verify(knownFindingsRepository, never()).markRaisedEventSent(any());
+  }
+
+  @Test
+  void should_do_nothing_when_resolved_server_issue_has_no_active_known_finding() {
+    when(knownFindingsRepository.findActiveIssueByServerKey(CONFIG_SCOPE_ID, "server-key-1")).thenReturn(Optional.empty());
+
+    underTest.onServerIssueStatusChanged(serverIssueStatusChanged("server-key-1", Transition.ACCEPT));
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
+    verify(knownFindingsRepository, never()).markRaisedEventSent(any());
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = Transition.class, names = {"ACCEPT", "WONT_FIX"})
+  void should_send_accepted_without_marking_for_resolved_announced_local_only_issue(Transition transition) {
+    var issueId = UUID.randomUUID();
+    var knownFinding = knownFinding(issueId, null, "java:S1234", true);
+    when(knownFindingsRepository.findActiveLocalOnlyIssuesByIds(CONFIG_SCOPE_ID, List.of(issueId))).thenReturn(List.of(knownFinding));
+
+    underTest.onLocalOnlyIssueStatusChanged(localOnlyIssueStatusChanged(issueId, transition));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.ACCEPTED))), any());
+    verify(knownFindingsRepository, never()).markRaisedEventSent(any());
+  }
+
+  @Test
+  void should_send_false_positive_without_marking_for_resolved_announced_local_only_issue() {
+    var issueId = UUID.randomUUID();
+    var knownFinding = knownFinding(issueId, null, "java:S1234", true);
+    when(knownFindingsRepository.findActiveLocalOnlyIssuesByIds(CONFIG_SCOPE_ID, List.of(issueId))).thenReturn(List.of(knownFinding));
+
+    underTest.onLocalOnlyIssueStatusChanged(localOnlyIssueStatusChanged(issueId, Transition.FALSE_POSITIVE));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.FALSE_POSITIVE))), any());
+    verify(knownFindingsRepository, never()).markRaisedEventSent(any());
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = Transition.class, mode = EnumSource.Mode.EXCLUDE, names = "REOPEN")
+  void should_do_nothing_when_resolved_local_only_issue_was_not_announced(Transition transition) {
+    var issueId = UUID.randomUUID();
+    var knownFinding = knownFinding(issueId, null, "java:S1234", false);
+    when(knownFindingsRepository.findActiveLocalOnlyIssuesByIds(CONFIG_SCOPE_ID, List.of(issueId))).thenReturn(List.of(knownFinding));
+
+    underTest.onLocalOnlyIssueStatusChanged(localOnlyIssueStatusChanged(issueId, transition));
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
+    verify(knownFindingsRepository, never()).markRaisedEventSent(any());
+  }
+
+  @Test
+  void should_do_nothing_when_resolved_local_only_issue_has_no_active_known_finding() {
+    var issueId = UUID.randomUUID();
+    when(knownFindingsRepository.findActiveLocalOnlyIssuesByIds(CONFIG_SCOPE_ID, List.of(issueId))).thenReturn(List.of());
+
+    underTest.onLocalOnlyIssueStatusChanged(localOnlyIssueStatusChanged(issueId, Transition.ACCEPT));
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
+    verify(knownFindingsRepository, never()).markRaisedEventSent(any());
+  }
+
+  @Test
+  void should_do_nothing_for_local_only_issue_when_gessie_is_disabled() {
+    when(gessieService.isEnabled()).thenReturn(false);
+
+    underTest.onLocalOnlyIssueStatusChanged(localOnlyIssueStatusChanged(UUID.randomUUID(), Transition.ACCEPT));
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
     verifyNoInteractions(knownFindingsRepository);
+  }
+
+  @Test
+  void should_isolate_failure_when_looking_up_known_findings_for_local_only_issue_throws() {
+    var issueId = UUID.randomUUID();
+    when(knownFindingsRepository.findActiveLocalOnlyIssuesByIds(CONFIG_SCOPE_ID, List.of(issueId)))
+      .thenThrow(new IllegalStateException("db closed"));
+    var event = localOnlyIssueStatusChanged(issueId, Transition.ACCEPT);
+
+    assertThatCode(() -> underTest.onLocalOnlyIssueStatusChanged(event)).doesNotThrowAnyException();
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
   }
 
   @Test
@@ -372,6 +483,10 @@ class IssueStatusTelemetryServiceTests {
 
   private static ServerIssueStatusChangedEvent serverIssueStatusChanged(String serverKey, Transition transition) {
     return new ServerIssueStatusChangedEvent(CONFIG_SCOPE_ID, serverKey, "java:S1234", transition);
+  }
+
+  private static LocalOnlyIssueStatusChangedEvent localOnlyIssueStatusChanged(UUID issueId, Transition transition) {
+    return new LocalOnlyIssueStatusChangedEvent(CONFIG_SCOPE_ID, issueId, "java:S1234", transition);
   }
 
   private static KnownFinding knownFinding(UUID id, String serverKey, String ruleKey, boolean raisedEventSent) {
