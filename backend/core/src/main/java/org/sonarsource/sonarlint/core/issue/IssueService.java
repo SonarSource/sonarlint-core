@@ -262,7 +262,7 @@ public class IssueService {
     var binding = configurationRepository.getEffectiveBindingOrThrow(configurationScopeId);
     sonarQubeClientManager.getValidClientOrThrow(binding.connectionId())
       .withClientApi(serverApi -> serverApi.issue().anticipatedTransitions(binding.sonarProjectKey(), issuesToSync, cancelMonitor));
-    return localOnlyIssuesRepository.removeAllIssuesForFile(configurationScopeId, ideRelativePath);
+    return !localOnlyIssuesRepository.removeAllIssuesForFile(configurationScopeId, ideRelativePath).isEmpty();
   }
 
   private void removeIssueOnServer(String configurationScopeId, UUID issueId, SonarLintCancelMonitor cancelMonitor) {
@@ -335,7 +335,7 @@ public class IssueService {
     }
     var issueUuid = issueUuidOptional.get();
     removeIssueOnServer(configurationScopeId, issueUuid, cancelMonitor);
-    return localOnlyIssuesRepository.removeIssue(issueUuid);
+    return localOnlyIssuesRepository.removeIssue(configurationScopeId, issueUuid);
   }
 
   public EffectiveIssueDetailsDto getEffectiveIssueDetails(String configurationScopeId, UUID findingId, SonarLintCancelMonitor cancelMonitor)

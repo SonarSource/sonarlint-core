@@ -183,7 +183,7 @@ class LocalOnlyIssuesRepositoryTests {
     repository.storeLocalOnlyIssue(configScopeId, issue1);
     repository.storeLocalOnlyIssue(configScopeId, issue2);
 
-    var removed = repository.removeIssue(issueUuid1);
+    var removed = repository.removeIssue(configScopeId, issueUuid1);
 
     assertThat(removed).isTrue();
     var remainingIssues = repository.loadForFile(configScopeId, filePath);
@@ -193,9 +193,22 @@ class LocalOnlyIssuesRepositoryTests {
 
   @Test
   void should_return_false_when_removing_nonexistent_issue() {
-    var removed = repository.removeIssue(UUID.randomUUID());
+    var removed = repository.removeIssue("configScopeId", UUID.randomUUID());
 
     assertThat(removed).isFalse();
+  }
+
+  @Test
+  void should_not_remove_issue_belonging_to_another_configuration_scope() {
+    var filePath = Path.of("/file/path");
+    var issueUuid = UUID.randomUUID();
+    var issue = new LocalOnlyIssue(issueUuid, filePath, null, null, "test-rule-1", "Message 1", null);
+    repository.storeLocalOnlyIssue("scope-1", issue);
+
+    var removed = repository.removeIssue("scope-2", issueUuid);
+
+    assertThat(removed).isFalse();
+    assertThat(repository.loadForFile("scope-1", filePath)).extracting(LocalOnlyIssue::getId).containsExactly(issueUuid);
   }
 
   @Test
@@ -211,11 +224,25 @@ class LocalOnlyIssuesRepositoryTests {
     repository.storeLocalOnlyIssue(configScopeId, issue2);
     repository.storeLocalOnlyIssue(configScopeId, issue3);
 
-    var removed = repository.removeAllIssuesForFile(configScopeId, filePath1);
+    var removedIds = repository.removeAllIssuesForFile(configScopeId, filePath1);
 
-    assertThat(removed).isTrue();
+    assertThat(removedIds).containsExactlyInAnyOrder(issue1.getId(), issue2.getId());
     assertThat(repository.loadForFile(configScopeId, filePath1)).isEmpty();
     assertThat(repository.loadForFile(configScopeId, filePath2)).hasSize(1);
+  }
+
+  @Test
+  void should_return_empty_list_when_removing_all_issues_for_file_with_no_matches() {
+    var configScopeId = "configScopeId";
+    var otherScopeId = "otherScopeId";
+    var filePath = Path.of("/file/path1");
+    var missingFilePath = Path.of("/file/missing");
+    var issue = new LocalOnlyIssue(UUID.randomUUID(), filePath, null, null, "test-rule-1", "Message 1", null);
+    repository.storeLocalOnlyIssue(configScopeId, issue);
+
+    assertThat(repository.removeAllIssuesForFile(configScopeId, missingFilePath)).isEmpty();
+    assertThat(repository.removeAllIssuesForFile(otherScopeId, filePath)).isEmpty();
+    assertThat(repository.loadForFile(configScopeId, filePath)).extracting(LocalOnlyIssue::getId).containsExactly(issue.getId());
   }
 
   @Test
