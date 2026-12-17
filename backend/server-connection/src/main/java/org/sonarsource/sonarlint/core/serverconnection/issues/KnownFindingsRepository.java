@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -74,6 +75,18 @@ public class KnownFindingsRepository {
 
   public void markRaisedEventSent(Collection<UUID> ids) {
     inTransaction(tx -> tx.markRaisedEventSent(ids));
+  }
+
+  public Optional<KnownFinding> findActiveIssueByServerKey(String configurationScopeId, String serverKey) {
+    return database.dsl()
+      .selectFrom(KNOWN_FINDINGS)
+      .where(KNOWN_FINDINGS.CONFIGURATION_SCOPE_ID.eq(configurationScopeId)
+        .and(KNOWN_FINDINGS.SERVER_KEY.eq(serverKey))
+        .and(KNOWN_FINDINGS.FINDING_TYPE.eq(KnownFindingType.ISSUE.name()))
+        .and(KNOWN_FINDINGS.FIXED_AT.isNull()))
+      .orderBy(KNOWN_FINDINGS.ID.asc())
+      .limit(1)
+      .fetchOptional(KnownFindingsRepository::recordToKnownFinding);
   }
 
   private List<KnownFinding> getKnownFindingsForFile(String configurationScopeId, Path filePath, KnownFindingType type) {

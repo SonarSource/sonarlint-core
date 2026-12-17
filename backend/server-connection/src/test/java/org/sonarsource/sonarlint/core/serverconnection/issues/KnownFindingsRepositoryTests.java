@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
@@ -341,6 +342,70 @@ class KnownFindingsRepositoryTests {
       .isInstanceOf(IllegalStateException.class);
 
     assertThat(repo.loadIssuesForFile("configScope", path)).usingRecursiveComparison().isEqualTo(List.of(findingWith(alreadyKnownId, null, false)));
+  }
+
+  @Test
+  void should_find_active_issue_by_server_key() {
+    var path = Path.of("path");
+    var id = UUID.randomUUID();
+    var expected = Optional.of(findingWith(id, null, true));
+    repo.storeKnownIssues("configScope", path, List.of(newFinding(id)));
+    repo.markRaisedEventSent(List.of(id));
+
+    var found = repo.findActiveIssueByServerKey("configScope", "serverKey");
+
+    assertThat(found).usingRecursiveComparison().isEqualTo(expected);
+  }
+
+  @Test
+  void should_return_empty_when_no_issue_matches_server_key() {
+    repo.storeKnownIssues("configScope", Path.of("path"), List.of(newFinding(UUID.randomUUID())));
+
+    var found = repo.findActiveIssueByServerKey("configScope", "unknownServerKey");
+
+    assertThat(found).isEmpty();
+  }
+
+  @Test
+  void should_return_empty_when_active_issue_is_in_another_configuration_scope() {
+    repo.storeKnownIssues("otherScope", Path.of("path"), List.of(newFinding(UUID.randomUUID())));
+
+    var found = repo.findActiveIssueByServerKey("configScope", "serverKey");
+
+    assertThat(found).isEmpty();
+  }
+
+  @Test
+  void should_ignore_security_hotspots_when_finding_active_issue_by_server_key() {
+    repo.storeKnownSecurityHotspots("configScope", Path.of("path"), List.of(newFinding(UUID.randomUUID())));
+
+    var found = repo.findActiveIssueByServerKey("configScope", "serverKey");
+
+    assertThat(found).isEmpty();
+  }
+
+  @Test
+  void should_ignore_fixed_issues_when_finding_active_issue_by_server_key() {
+    var id = UUID.randomUUID();
+    repo.storeKnownIssues("configScope", Path.of("path"), List.of(newFinding(id)));
+    repo.markAsFixed(List.of(id), FIXED_AT);
+
+    var found = repo.findActiveIssueByServerKey("configScope", "serverKey");
+
+    assertThat(found).isEmpty();
+  }
+
+  @Test
+  void should_select_smallest_id_deterministically_when_multiple_active_rows_share_server_key() {
+    var smallerId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+    var largerId = UUID.fromString("00000000-0000-0000-0000-000000000002");
+    var expected = Optional.of(findingWith(smallerId, null, false));
+    repo.storeKnownIssues("configScope", Path.of("path-b"), List.of(newFinding(largerId)));
+    repo.storeKnownIssues("configScope", Path.of("path-a"), List.of(newFinding(smallerId)));
+
+    var found = repo.findActiveIssueByServerKey("configScope", "serverKey");
+
+    assertThat(found).usingRecursiveComparison().isEqualTo(expected);
   }
 
   private static List<KnownFinding> storeHotspotAndMarkAsFixed(KnownFindingsTransaction tx, Path path, UUID hotspotId, UUID issueId) {

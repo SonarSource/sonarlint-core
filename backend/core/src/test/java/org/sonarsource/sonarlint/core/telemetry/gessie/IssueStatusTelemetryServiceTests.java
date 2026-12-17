@@ -19,14 +19,21 @@
  */
 package org.sonarsource.sonarlint.core.telemetry.gessie;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.invocation.InvocationOnMock;
+import org.sonarsource.sonarlint.core.commons.KnownFinding;
+import org.sonarsource.sonarlint.core.commons.Transition;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.IssueSummary;
+import org.sonarsource.sonarlint.core.event.ServerIssueStatusChangedEvent;
 import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepository;
 import org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange.Resolution;
 import org.sonarsource.sonarlint.core.tracking.IssueResolutionLookup;
@@ -265,6 +272,110 @@ class IssueStatusTelemetryServiceTests {
 
     verify(gessieService, never()).issueStatusChanged(anyList(), any());
     verifyNoInteractions(knownFindingsRepository);
+  }
+
+  @Test
+  void should_send_reintroduced_without_marking_for_reopened_announced_server_issue() {
+    var issueId = UUID.randomUUID();
+    var knownFinding = knownFinding(issueId, "server-key-1", "java:S1234", true);
+    when(knownFindingsRepository.findActiveIssueByServerKey(CONFIG_SCOPE_ID, "server-key-1")).thenReturn(Optional.of(knownFinding));
+
+    underTest.onServerIssueStatusChanged(serverIssueStatusChanged("server-key-1", Transition.REOPEN));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, "server-key-1", "java:S1234", Resolution.REINTRODUCED))), any());
+    verify(knownFindingsRepository, never()).markRaisedEventSent(any());
+  }
+
+  @Test
+  void should_send_raised_and_mark_sent_for_reopened_unannounced_server_issue() {
+    var issueId = UUID.randomUUID();
+    var knownFinding = knownFinding(issueId, "server-key-1", "java:S1234", false);
+    when(knownFindingsRepository.findActiveIssueByServerKey(CONFIG_SCOPE_ID, "server-key-1")).thenReturn(Optional.of(knownFinding));
+
+    underTest.onServerIssueStatusChanged(serverIssueStatusChanged("server-key-1", Transition.REOPEN));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, "server-key-1", "java:S1234", Resolution.RAISED))), any());
+    verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
+  }
+
+  @Test
+  void should_mark_raised_event_sent_only_after_delivery_succeeds_for_reopened_server_issue() {
+    doNothing().when(gessieService).issueStatusChanged(anyList(), any());
+    var issueId = UUID.randomUUID();
+    var knownFinding = knownFinding(issueId, "server-key-1", "java:S1234", false);
+    when(knownFindingsRepository.findActiveIssueByServerKey(CONFIG_SCOPE_ID, "server-key-1")).thenReturn(Optional.of(knownFinding));
+
+    underTest.onServerIssueStatusChanged(serverIssueStatusChanged("server-key-1", Transition.REOPEN));
+
+    var onDelivered = ArgumentCaptor.forClass(Runnable.class);
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, "server-key-1", "java:S1234", Resolution.RAISED))), onDelivered.capture());
+    verify(knownFindingsRepository, never()).markRaisedEventSent(any());
+
+    onDelivered.getValue().run();
+
+    verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
+  }
+
+  @Test
+  void should_do_nothing_when_reopened_server_issue_has_no_active_known_finding() {
+    when(knownFindingsRepository.findActiveIssueByServerKey(CONFIG_SCOPE_ID, "server-key-1")).thenReturn(Optional.empty());
+
+    underTest.onServerIssueStatusChanged(serverIssueStatusChanged("server-key-1", Transition.REOPEN));
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
+    verify(knownFindingsRepository, never()).markRaisedEventSent(any());
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = Transition.class, mode = EnumSource.Mode.EXCLUDE, names = "REOPEN")
+  void should_ignore_non_reopen_server_issue_transitions(Transition transition) {
+    underTest.onServerIssueStatusChanged(serverIssueStatusChanged("server-key-1", transition));
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
+    verifyNoInteractions(knownFindingsRepository);
+  }
+
+  @Test
+  void should_do_nothing_for_reopened_server_issue_when_gessie_is_disabled() {
+    when(gessieService.isEnabled()).thenReturn(false);
+
+    underTest.onServerIssueStatusChanged(serverIssueStatusChanged("server-key-1", Transition.REOPEN));
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
+    verifyNoInteractions(knownFindingsRepository);
+  }
+
+  @Test
+  void should_isolate_failure_when_looking_up_known_finding_for_reopened_server_issue_throws() {
+    when(knownFindingsRepository.findActiveIssueByServerKey(CONFIG_SCOPE_ID, "server-key-1"))
+      .thenThrow(new IllegalStateException("db closed"));
+    var event = serverIssueStatusChanged("server-key-1", Transition.REOPEN);
+
+    assertThatCode(() -> underTest.onServerIssueStatusChanged(event)).doesNotThrowAnyException();
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
+  }
+
+  @Test
+  void should_isolate_failure_when_marking_raised_event_sent_for_reopened_server_issue_throws() {
+    var issueId = UUID.randomUUID();
+    var knownFinding = knownFinding(issueId, "server-key-1", "java:S1234", false);
+    when(knownFindingsRepository.findActiveIssueByServerKey(CONFIG_SCOPE_ID, "server-key-1")).thenReturn(Optional.of(knownFinding));
+    doThrow(new IllegalStateException("db closed")).when(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
+    var event = serverIssueStatusChanged("server-key-1", Transition.REOPEN);
+
+    assertThatCode(() -> underTest.onServerIssueStatusChanged(event)).doesNotThrowAnyException();
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, "server-key-1", "java:S1234", Resolution.RAISED))), any());
+    verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
+  }
+
+  private static ServerIssueStatusChangedEvent serverIssueStatusChanged(String serverKey, Transition transition) {
+    return new ServerIssueStatusChangedEvent(CONFIG_SCOPE_ID, serverKey, "java:S1234", transition);
+  }
+
+  private static KnownFinding knownFinding(UUID id, String serverKey, String ruleKey, boolean raisedEventSent) {
+    return KnownFinding.fromStorage(id, serverKey, null, null, ruleKey, "message", Instant.EPOCH, null, null, raisedEventSent);
   }
 
   private static Void runOnDelivered(InvocationOnMock invocation) {

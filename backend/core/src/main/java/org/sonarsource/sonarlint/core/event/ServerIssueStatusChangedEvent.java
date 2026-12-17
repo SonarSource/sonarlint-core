@@ -19,28 +19,7 @@
  */
 package org.sonarsource.sonarlint.core.event;
 
-import org.sonarsource.sonarlint.core.serverconnection.issues.ServerFinding;
+import org.sonarsource.sonarlint.core.commons.Transition;
 
-public class ServerIssueStatusChangedEvent {
-  private final String connectionId;
-  private final String projectKey;
-  private final ServerFinding finding;
-
-  public ServerIssueStatusChangedEvent(String connectionId, String projectKey, ServerFinding finding) {
-    this.connectionId = connectionId;
-    this.projectKey = projectKey;
-    this.finding = finding;
-  }
-
-  public String getConnectionId() {
-    return connectionId;
-  }
-
-  public String getProjectKey() {
-    return projectKey;
-  }
-
-  public ServerFinding getFinding() {
-    return finding;
-  }
+public record ServerIssueStatusChangedEvent(String configurationScopeId, String serverKey, String ruleKey, Transition transition) {
 }
