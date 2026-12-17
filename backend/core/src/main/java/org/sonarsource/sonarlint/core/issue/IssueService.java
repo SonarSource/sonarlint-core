@@ -148,7 +148,7 @@ public class IssueService {
       serverConnection.withClientApi(serverApi -> serverApi.issue()
         .anticipatedTransitions(binding.sonarProjectKey(), concat(allIssues, issue), cancelMonitor));
       localOnlyIssuesRepository.storeLocalOnlyIssue(configurationScopeId, issue);
-      eventPublisher.publishEvent(new LocalOnlyIssueStatusChangedEvent(issue));
+      eventPublisher.publishEvent(new LocalOnlyIssueStatusChangedEvent(configurationScopeId, issue.getId(), issue.getRuleKey(), reviewStatus));
     }
   }
 
