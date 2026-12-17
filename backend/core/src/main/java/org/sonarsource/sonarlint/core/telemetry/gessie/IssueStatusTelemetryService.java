@@ -28,6 +28,7 @@ import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.commons.Transition;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.event.LocalOnlyIssueStatusChangedEvent;
+import org.sonarsource.sonarlint.core.event.LocalOnlyIssuesReopenedEvent;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.IssueSummary;
 import org.sonarsource.sonarlint.core.event.ServerIssueStatusChangedEvent;
@@ -85,11 +86,20 @@ public class IssueStatusTelemetryService {
 
   @EventListener
   public void onLocalOnlyIssueStatusChanged(LocalOnlyIssueStatusChangedEvent event) {
-    if (!gessieService.isEnabled()) {
+    sendLocalOnlyTransition(event.configurationScopeId(), List.of(event.issueId()), event.transition());
+  }
+
+  @EventListener
+  public void onLocalOnlyIssuesReopened(LocalOnlyIssuesReopenedEvent event) {
+    sendLocalOnlyTransition(event.configurationScopeId(), event.issueIds(), Transition.REOPEN);
+  }
+
+  private void sendLocalOnlyTransition(String configurationScopeId, Collection<UUID> issueIds, Transition transition) {
+    if (!gessieService.isEnabled() || issueIds.isEmpty()) {
       return;
     }
-    var findings = findActiveLocalOnlyIssuesByIdsSafely(event.configurationScopeId(), List.of(event.issueId()));
-    sendTransition(findings, event.transition());
+    var findings = findActiveLocalOnlyIssuesByIdsSafely(configurationScopeId, issueIds);
+    sendTransition(findings, transition);
   }
 
   private void sendTransition(List<KnownFinding> findings, Transition transition) {

@@ -32,6 +32,7 @@ import org.mockito.invocation.InvocationOnMock;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.commons.Transition;
 import org.sonarsource.sonarlint.core.event.LocalOnlyIssueStatusChangedEvent;
+import org.sonarsource.sonarlint.core.event.LocalOnlyIssuesReopenedEvent;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent.IssueSummary;
 import org.sonarsource.sonarlint.core.event.ServerIssueStatusChangedEvent;
@@ -481,12 +482,66 @@ class IssueStatusTelemetryServiceTests {
     verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
   }
 
+  @Test
+  void should_send_reintroduced_without_marking_for_reopened_announced_local_only_issue() {
+    var issueId = UUID.randomUUID();
+    var knownFinding = knownFinding(issueId, null, "java:S1234", true);
+    when(knownFindingsRepository.findActiveLocalOnlyIssuesByIds(CONFIG_SCOPE_ID, List.of(issueId))).thenReturn(List.of(knownFinding));
+
+    underTest.onLocalOnlyIssuesReopened(localOnlyIssuesReopened(issueId));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.REINTRODUCED))), any());
+    verify(knownFindingsRepository, never()).markRaisedEventSent(any());
+  }
+
+  @Test
+  void should_send_raised_and_mark_sent_for_reopened_unannounced_local_only_issue() {
+    var issueId = UUID.randomUUID();
+    var knownFinding = knownFinding(issueId, null, "java:S1234", false);
+    when(knownFindingsRepository.findActiveLocalOnlyIssuesByIds(CONFIG_SCOPE_ID, List.of(issueId))).thenReturn(List.of(knownFinding));
+
+    underTest.onLocalOnlyIssuesReopened(localOnlyIssuesReopened(issueId));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(new IssueStatusChange(issueId, null, "java:S1234", Resolution.RAISED))), any());
+    verify(knownFindingsRepository).markRaisedEventSent(List.of(issueId));
+  }
+
+  @Test
+  void should_batch_reopened_local_only_issues_and_mark_only_raised_ids() {
+    var announcedId = UUID.randomUUID();
+    var unannouncedId = UUID.randomUUID();
+    var missingId = UUID.randomUUID();
+    var announcedFinding = knownFinding(announcedId, null, "java:S100", true);
+    var unannouncedFinding = knownFinding(unannouncedId, null, "java:S200", false);
+    when(knownFindingsRepository.findActiveLocalOnlyIssuesByIds(CONFIG_SCOPE_ID, List.of(announcedId, unannouncedId, missingId)))
+      .thenReturn(List.of(announcedFinding, unannouncedFinding));
+
+    underTest.onLocalOnlyIssuesReopened(localOnlyIssuesReopened(announcedId, unannouncedId, missingId));
+
+    verify(gessieService).issueStatusChanged(eq(List.of(
+      new IssueStatusChange(announcedId, null, "java:S100", Resolution.REINTRODUCED),
+      new IssueStatusChange(unannouncedId, null, "java:S200", Resolution.RAISED))), any());
+    verify(knownFindingsRepository).markRaisedEventSent(List.of(unannouncedId));
+  }
+
+  @Test
+  void should_do_nothing_when_reopened_local_only_issue_ids_are_empty() {
+    underTest.onLocalOnlyIssuesReopened(localOnlyIssuesReopened());
+
+    verify(gessieService, never()).issueStatusChanged(anyList(), any());
+    verifyNoInteractions(knownFindingsRepository);
+  }
+
   private static ServerIssueStatusChangedEvent serverIssueStatusChanged(String serverKey, Transition transition) {
     return new ServerIssueStatusChangedEvent(CONFIG_SCOPE_ID, serverKey, "java:S1234", transition);
   }
 
   private static LocalOnlyIssueStatusChangedEvent localOnlyIssueStatusChanged(UUID issueId, Transition transition) {
     return new LocalOnlyIssueStatusChangedEvent(CONFIG_SCOPE_ID, issueId, "java:S1234", transition);
+  }
+
+  private static LocalOnlyIssuesReopenedEvent localOnlyIssuesReopened(UUID... issueIds) {
+    return new LocalOnlyIssuesReopenedEvent(CONFIG_SCOPE_ID, List.of(issueIds));
   }
 
   private static KnownFinding knownFinding(UUID id, String serverKey, String ruleKey, boolean raisedEventSent) {
