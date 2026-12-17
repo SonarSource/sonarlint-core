@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core.commons.util.git;
 import java.io.File;
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -43,6 +44,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
@@ -56,6 +58,7 @@ import static java.util.function.Predicate.not;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.eclipse.jgit.lib.Constants.GITIGNORE_FILENAME;
 import static org.eclipse.jgit.util.FileUtils.RECURSIVE;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.sonarsource.sonarlint.core.commons.testutils.GitUtils.addFileToGitIgnoreAndCommit;
@@ -135,6 +138,114 @@ class GitServiceTests {
   @AfterEach
   void cleanup() throws IOException {
     org.eclipse.jgit.util.FileUtils.delete(projectDirPath.toFile(), RECURSIVE);
+  }
+
+  @Test
+  void should_read_the_committed_blob_of_a_symlink_without_following_it() throws IOException, GitAPIException {
+    createFile(projectDirPath, "src/target.py", "target");
+    var link = createSymlink(projectDirPath.toRealPath().resolve("src/link.py"), Path.of("target.py"));
+    commit(git, "src/target.py", "src/link.py");
+
+    assertThat(GitService.getCommittedBlobId(link)).isEqualTo(git.getRepository().resolve("HEAD:src/link.py").name());
+  }
+
+  @Test
+  void should_read_the_committed_blob_through_a_directory_symlink() throws IOException, GitAPIException {
+    createFile(projectDirPath, "src/file.py", "tracked");
+    commit(git, "src/file.py");
+    var alias = createSymlink(projectDirPath.resolve("alias"), projectDirPath.resolve("src"));
+
+    assertThat(GitService.getCommittedBlobId(alias.resolve("file.py"))).isEqualTo(git.getRepository().resolve("HEAD:src/file.py").name());
+  }
+
+  private static Path createSymlink(Path link, Path target) throws IOException {
+    try {
+      return Files.createSymbolicLink(link, target);
+    } catch (FileSystemException e) {
+      assumeFalse(OS.WINDOWS.isCurrentOs(), "Creating symlinks requires Windows privileges");
+      throw e;
+    }
+  }
+
+  @Test
+  void should_read_the_committed_blob_after_deleting_the_file_and_its_directory() throws IOException, GitAPIException {
+    createFile(projectDirPath, "src/file.py", "tracked");
+    commit(git, "src/file.py");
+    var file = projectDirPath.toRealPath().resolve("src/file.py");
+    var blobId = git.getRepository().resolve("HEAD:src/file.py").name();
+
+    Files.delete(file);
+    assertThat(GitService.getCommittedBlobId(file)).isEqualTo(blobId);
+
+    Files.delete(file.getParent());
+    assertThat(GitService.getCommittedBlobId(file)).isEqualTo(blobId);
+  }
+
+  @Test
+  void should_batch_blobs_from_their_own_repositories(@TempDir Path outsideRepo) throws IOException, GitAPIException {
+    createFile(projectDirPath, "parent.py", "parent");
+    createFile(projectDirPath, "nested/tracked.py", "parent copy");
+    createFile(projectDirPath, "nested/untracked.py", "parent copy");
+    commit(git, "parent.py", "nested/tracked.py", "nested/untracked.py");
+    var nested = projectDirPath.resolve("nested");
+    try (var nestedGit = createRepository(nested)) {
+      createFile(nested, "tracked.py", "nested copy");
+      commit(nestedGit, "tracked.py");
+      createFile(outsideRepo, "outside.py", "outside");
+
+      var parentFile = projectDirPath.resolve("parent.py");
+      var nestedFile = nested.resolve("tracked.py");
+      var blobs = GitService.getCommittedBlobIds(List.of(parentFile, nestedFile, nested.resolve("untracked.py"), outsideRepo.resolve("outside.py")));
+
+      assertThat(blobs).containsExactlyInAnyOrderEntriesOf(Map.of(
+        parentFile, git.getRepository().resolve("HEAD:parent.py").name(),
+        nestedFile, nestedGit.getRepository().resolve("HEAD:tracked.py").name()));
+    }
+  }
+
+  @Test
+  void should_keep_blobs_from_other_repositories_when_one_head_is_unreadable(@TempDir Path brokenWorkTree) throws IOException, GitAPIException {
+    createFile(projectDirPath, "tracked.py", "valid");
+    commit(git, "tracked.py");
+    try (var broken = createRepository(brokenWorkTree)) {
+      createFile(brokenWorkTree, "tracked.py", "broken");
+      commit(broken, "tracked.py");
+      Files.writeString(broken.getRepository().getDirectory().toPath().resolve("HEAD"), "1111111111111111111111111111111111111111\n");
+
+      var validFile = projectDirPath.resolve("tracked.py");
+      var blobs = GitService.getCommittedBlobIds(List.of(brokenWorkTree.resolve("tracked.py"), validFile));
+
+      assertThat(blobs).containsExactlyEntriesOf(Map.of(validFile, git.getRepository().resolve("HEAD:tracked.py").name()));
+    }
+  }
+
+  @Test
+  void should_return_no_blob_when_head_has_no_commit(@TempDir Path workTree) throws IOException, GitAPIException {
+    try (var emptyRepo = Git.init().setDirectory(workTree.toFile()).call()) {
+      createFile(workTree, "staged.py", "staged");
+      emptyRepo.add().addFilepattern("staged.py").call();
+
+      assertThat(GitService.getCommittedBlobId(workTree.resolve("staged.py"))).isNull();
+    }
+  }
+
+  @Test
+  void should_keep_blobs_from_the_same_repository_when_one_file_tree_is_unreadable() throws IOException, GitAPIException {
+    createFile(projectDirPath, "broken/tracked.py", "broken");
+    createFile(projectDirPath, "valid.py", "valid");
+    commit(git, "broken/tracked.py", "valid.py");
+    var repository = git.getRepository();
+    var brokenTreeId = repository.resolve("HEAD:broken").name();
+    var brokenTree = repository.getDirectory().toPath().resolve("objects").resolve(brokenTreeId.substring(0, 2)).resolve(brokenTreeId.substring(2));
+    assertThat(brokenTree.toFile().setWritable(true)).isTrue();
+    Files.delete(brokenTree);
+
+    var brokenFile = projectDirPath.resolve("broken/tracked.py");
+    var validFile = projectDirPath.resolve("valid.py");
+    var blobs = GitService.getCommittedBlobIds(List.of(brokenFile, validFile));
+
+    assertThat(blobs).containsExactlyEntriesOf(Map.of(validFile, repository.resolve("HEAD:valid.py").name()));
+    assertThat(logTester.logs(LogOutput.Level.DEBUG)).anySatisfy(message -> assertThat(message).contains("Unable to read the committed blob for", brokenFile.toString()));
   }
 
   @Test

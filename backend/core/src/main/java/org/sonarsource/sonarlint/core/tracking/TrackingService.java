@@ -26,6 +26,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -43,6 +44,7 @@ import org.sonarsource.sonarlint.core.commons.MultiFileBlameResult;
 import org.sonarsource.sonarlint.core.commons.NewCodeDefinition;
 import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
+import org.sonarsource.sonarlint.core.commons.util.FileUtils;
 import org.sonarsource.sonarlint.core.commons.util.git.GitService;
 import org.sonarsource.sonarlint.core.commons.util.git.exceptions.GitException;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent;
@@ -172,8 +174,9 @@ public class TrackingService {
     }
     var result = matchWithServerFindings(configurationScopeId, matchingSession);
     var unmatchedActiveIssuesByFile = matchingSession.getUnmatchedActiveIssuesByFile(event.getFailedAnalysisFiles());
+    var blobIdsByFile = getCommittedBlobIds(result.issuesToReport);
     var fixedIssues = matchingSessionPersister.persist(configurationScopeId, result.issuesToReport, result.hotspotsToReport,
-      unmatchedActiveIssuesByFile, Instant.now());
+      unmatchedActiveIssuesByFile, blobIdsByFile, Instant.now());
     reportingService.reportTrackedFindings(configurationScopeId, analysisId, result.issuesToReport, result.hotspotsToReport);
     eventPublisher.publishEvent(new MatchingSessionEndedEvent(
       configurationScopeId,
@@ -181,6 +184,28 @@ public class TrackingService {
       fixedIssues.size(),
       matchingSession.appearedOpenIssues(result.issuesToReport),
       IssueMapper.toIssueSummaries(fixedIssues)));
+  }
+
+  private static Map<Path, String> getCommittedBlobIds(Map<Path, List<TrackedIssue>> issuesByFile) {
+    var localPaths = new HashMap<Path, Path>();
+    issuesByFile.forEach((relativePath, issues) -> issues.stream().findFirst()
+      .map(TrackedIssue::getFileUri)
+      .filter(uri -> "file".equalsIgnoreCase(uri.getScheme()))
+      .flatMap(TrackingService::getLocalPath)
+      .ifPresent(path -> localPaths.put(relativePath, path)));
+    var blobIds = GitService.getCommittedBlobIds(localPaths.values());
+    var result = new HashMap<Path, String>();
+    localPaths.forEach((relativePath, localPath) -> Optional.ofNullable(blobIds.get(localPath)).ifPresent(id -> result.put(relativePath, id)));
+    return result;
+  }
+
+  private static Optional<Path> getLocalPath(URI uri) {
+    try {
+      return Optional.of(FileUtils.getFilePathFromUri(uri));
+    } catch (IllegalArgumentException e) {
+      LOG.debug("Unable to resolve local path for {}", uri, e);
+      return Optional.empty();
+    }
   }
 
   private MatchingResult matchWithServerFindings(String configurationScopeId, MatchingSession matchingSession) {

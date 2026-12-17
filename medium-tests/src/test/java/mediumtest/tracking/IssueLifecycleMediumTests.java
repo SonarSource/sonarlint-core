@@ -19,11 +19,14 @@
  */
 package mediumtest.tracking;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.eclipse.jgit.api.errors.GitAPIException;
 import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.analysis.AnalyzeFullProjectParams;
@@ -44,6 +47,8 @@ import static java.util.Collections.emptyMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
+import static org.sonarsource.sonarlint.core.commons.testutils.GitUtils.commit;
+import static org.sonarsource.sonarlint.core.commons.testutils.GitUtils.createRepository;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.FULL_SYNCHRONIZATION;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.SECURITY_HOTSPOTS;
 import static org.sonarsource.sonarlint.core.test.utils.plugins.SonarPluginBuilder.newSonarPlugin;
@@ -62,6 +67,59 @@ class IssueLifecycleMediumTests {
         echo "Hello world!;
     }
     """;
+
+  @SonarLintTest
+  void it_should_store_and_refresh_the_committed_blob_for_a_matched_issue(SonarLintTestHarness harness, @TempDir Path repoDir) throws IOException, GitAPIException {
+    try (var git = createRepository(repoDir)) {
+      var baseDir = Files.createDirectories(repoDir.resolve("project"));
+      var tracked = createFile(baseDir, "tracked.py", "# TODO try this\n");
+      var untracked = createFile(baseDir, "untracked.py", "# TODO try that\n");
+      var gitPath = "project/tracked.py";
+      commit(git, gitPath);
+      var initialBlob = git.getRepository().resolve("HEAD:" + gitPath).name();
+      var workspace = startStandalonePython(harness, baseDir, tracked, untracked);
+      var issueId = workspace.analyzeSingleIssue(tracked.toUri()).getId();
+      assertThat(workspace.loadKnownIssues(baseDir.relativize(tracked)))
+        .extracting(KnownFinding::getId, KnownFinding::getLastSeenBlobId)
+        .containsExactly(tuple(issueId, initialBlob));
+
+      editFile(baseDir, "tracked.py", "# TODO try this\n\nprint('hello')\n");
+      assertThat(workspace.analyzeSingleIssue(tracked.toUri()).getId()).isEqualTo(issueId);
+      assertThat(workspace.loadKnownIssues(baseDir.relativize(tracked)))
+        .extracting(KnownFinding::getLastSeenBlobId)
+        .containsExactly(initialBlob);
+
+      git.add().addFilepattern(gitPath).call();
+      assertThat(workspace.analyzeSingleIssue(tracked.toUri()).getId()).isEqualTo(issueId);
+      assertThat(workspace.loadKnownIssues(baseDir.relativize(tracked)))
+        .extracting(KnownFinding::getLastSeenBlobId)
+        .containsExactly(initialBlob);
+
+      commit(git, gitPath);
+      var updatedBlob = git.getRepository().resolve("HEAD:" + gitPath).name();
+      assertThat(updatedBlob).isNotEqualTo(initialBlob);
+      assertThat(workspace.analyzeSingleIssue(tracked.toUri()).getId()).isEqualTo(issueId);
+      assertThat(workspace.loadKnownIssues(baseDir.relativize(tracked)))
+        .extracting(KnownFinding::getLastSeenBlobId)
+        .containsExactly(updatedBlob);
+
+      var untrackedIssueId = workspace.analyzeSingleIssue(untracked.toUri()).getId();
+      assertThat(workspace.loadKnownIssues(baseDir.relativize(untracked)))
+        .extracting(KnownFinding::getId, KnownFinding::getLastSeenBlobId)
+        .containsExactly(tuple(untrackedIssueId, null));
+    }
+  }
+
+  @SonarLintTest
+  void it_should_store_no_blob_for_an_issue_outside_git(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var file = createFile(baseDir, "file.py", "# TODO try this\n");
+    var workspace = startStandalonePython(harness, baseDir, file);
+    var issueId = workspace.analyzeSingleIssue(file.toUri()).getId();
+
+    assertThat(workspace.loadKnownIssues(baseDir.relativize(file)))
+      .extracting(KnownFinding::getId, KnownFinding::getLastSeenBlobId)
+      .containsExactly(tuple(issueId, null));
+  }
 
   @SonarLintTest
   void it_should_reuse_the_id_of_a_fixed_issue_when_it_reappears(SonarLintTestHarness harness, @TempDir Path baseDir) {

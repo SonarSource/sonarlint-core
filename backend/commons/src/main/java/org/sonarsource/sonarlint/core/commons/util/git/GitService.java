@@ -26,9 +26,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -46,9 +51,10 @@ import org.eclipse.jgit.api.errors.NoHeadException;
 import org.eclipse.jgit.diff.RawTextComparator;
 import org.eclipse.jgit.ignore.IgnoreNode;
 import org.eclipse.jgit.lib.Constants;
-import org.eclipse.jgit.lib.ObjectLoader;
+import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.lib.RepositoryBuilder;
+import org.eclipse.jgit.revwalk.RevTree;
 import org.eclipse.jgit.revwalk.RevWalk;
 import org.eclipse.jgit.transport.URIish;
 import org.eclipse.jgit.treewalk.TreeWalk;
@@ -105,6 +111,78 @@ public class GitService {
     } catch (IOException | IllegalArgumentException e) {
       LOG.debug("Unable to resolve the work tree of {}: {}", dir, e.getMessage());
       return null;
+    }
+  }
+
+  @CheckForNull
+  public static String getCommittedBlobId(Path file) {
+    return getCommittedBlobIds(List.of(file)).get(file);
+  }
+
+  public static Map<Path, String> getCommittedBlobIds(Collection<Path> files) {
+    var gitDirsByParent = new HashMap<Path, Optional<File>>();
+    var filesByGitDir = new HashMap<File, List<Path>>();
+    for (var file : files) {
+      var parent = file.toAbsolutePath().normalize().getParent();
+      if (parent != null) {
+        gitDirsByParent.computeIfAbsent(parent, GitService::findGitDirectory)
+          .ifPresent(gitDir -> filesByGitDir.computeIfAbsent(gitDir, ignored -> new ArrayList<>()).add(file));
+      }
+    }
+
+    var blobIds = new HashMap<Path, String>();
+    filesByGitDir.forEach((gitDir, paths) -> readCommittedBlobIds(gitDir, paths, blobIds));
+    return blobIds;
+  }
+
+  private static Optional<File> findGitDirectory(Path parent) {
+    try {
+      return ofNullable(new RepositoryBuilder().findGitDir(parent.toFile()).getGitDir())
+        .map(gitDir -> gitDir.toPath().toAbsolutePath().normalize().toFile());
+    } catch (RuntimeException e) {
+      LOG.debug("Unable to locate the Git repository for {}", parent, e);
+      return Optional.empty();
+    }
+  }
+
+  private static void readCommittedBlobIds(File gitDir, List<Path> files, Map<Path, String> blobIds) {
+    try (var repository = new RepositoryBuilder().setGitDir(gitDir).setMustExist(true).build();
+         var revWalk = new RevWalk(repository)) {
+      if (repository.isBare()) {
+        return;
+      }
+      var headId = repository.resolve(Constants.HEAD);
+      if (headId == null) {
+        return;
+      }
+      var tree = revWalk.parseCommit(headId).getTree();
+      var workTree = repository.getWorkTree().toPath().toRealPath();
+      for (var file : files) {
+        readCommittedBlobId(repository, tree, workTree, file, blobIds);
+      }
+    } catch (IOException | RuntimeException e) {
+      LOG.debug("Unable to read committed blobs from {}", gitDir, e);
+    }
+  }
+
+  private static void readCommittedBlobId(Repository repository, RevTree tree, Path workTree, Path file, Map<Path, String> blobIds) {
+    try {
+      var absoluteFile = resolveCommittedFilePath(file);
+      if (absoluteFile.startsWith(workTree) && !absoluteFile.equals(workTree)) {
+        var relativePath = FilenameUtils.separatorsToUnix(workTree.relativize(absoluteFile).toString());
+        ofNullable(findCommittedBlobId(repository, tree, relativePath)).ifPresent(blobId -> blobIds.put(file, blobId.name()));
+      }
+    } catch (IOException | RuntimeException e) {
+      LOG.debug("Unable to read the committed blob for {}", file, e);
+    }
+  }
+
+  private static Path resolveCommittedFilePath(Path file) throws IOException {
+    var absoluteFile = file.toAbsolutePath();
+    try {
+      return absoluteFile.getParent().toRealPath().resolve(absoluteFile.getFileName());
+    } catch (NoSuchFileException e) {
+      return absoluteFile.normalize();
     }
   }
 
@@ -308,9 +386,9 @@ public class GitService {
   }
 
   private static void readGitIgnoreFileFromBareRepo(Repository repository, IgnoreNode ignoreNode) throws IOException {
-    var loader = readFileContentFromGitRepo(repository, GITIGNORE_FILENAME);
-    if (loader.isPresent()) {
-      try (InputStream inputStream = loader.get().openStream()) {
+    var blobId = findCommittedBlobId(repository, GITIGNORE_FILENAME);
+    if (blobId != null) {
+      try (InputStream inputStream = repository.open(blobId).openStream()) {
         ignoreNode.parse(inputStream);
       }
     }
@@ -331,27 +409,22 @@ public class GitService {
     };
   }
 
-  private static Optional<ObjectLoader> readFileContentFromGitRepo(Repository repository, String fileName) throws IOException {
+  @CheckForNull
+  private static ObjectId findCommittedBlobId(Repository repository, String fileName) throws IOException {
     var headId = repository.resolve(Constants.HEAD);
     if (headId == null) {
-      // No commits in the repository
-      return Optional.empty();
+      return null;
     }
 
     try (var revWalk = new RevWalk(repository)) {
-      var commit = revWalk.parseCommit(headId);
+      return findCommittedBlobId(repository, revWalk.parseCommit(headId).getTree(), fileName);
+    }
+  }
 
-      try (var treeWalk = new TreeWalk(repository)) {
-        treeWalk.addTree(commit.getTree());
-        treeWalk.setRecursive(true);
-        treeWalk.setFilter(org.eclipse.jgit.treewalk.filter.PathFilter.create(fileName));
-
-        if (!treeWalk.next()) {
-          return Optional.empty();
-        }
-
-        return Optional.of(repository.open(treeWalk.getObjectId(0)));
-      }
+  @CheckForNull
+  private static ObjectId findCommittedBlobId(Repository repository, RevTree tree, String fileName) throws IOException {
+    try (var treeWalk = TreeWalk.forPath(repository, fileName, tree)) {
+      return treeWalk == null || treeWalk.getFileMode(0).getObjectType() != Constants.OBJ_BLOB ? null : treeWalk.getObjectId(0);
     }
   }
 

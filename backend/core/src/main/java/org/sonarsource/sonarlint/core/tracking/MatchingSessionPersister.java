@@ -25,6 +25,8 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepository;
 import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsTransaction;
@@ -38,35 +40,32 @@ public class MatchingSessionPersister {
   }
 
   public List<KnownFinding> persist(String configurationScopeId, Map<Path, List<TrackedIssue>> issuesByFile, Map<Path, List<TrackedIssue>> hotspotsByFile,
-    Map<Path, List<KnownFinding>> unmatchedActiveIssuesByFile, Instant fixedAt) {
+    Map<Path, List<KnownFinding>> unmatchedActiveIssuesByFile, Map<Path, String> blobIdsByFile, Instant fixedAt) {
     var unmatchedIssueIds = unmatchedActiveIssuesByFile.values().stream()
       .flatMap(List::stream)
       .map(KnownFinding::getId)
       .toList();
-    return knownFindingsRepository.inTransactionResult(tx -> persistInTransaction(tx, configurationScopeId, issuesByFile, hotspotsByFile, unmatchedIssueIds, fixedAt));
+    var knownIssuesByFile = issuesByFile.entrySet().stream()
+      .collect(Collectors.toMap(Map.Entry::getKey, entry -> {
+        var blobId = blobIdsByFile.get(entry.getKey());
+        return entry.getValue().stream().map(issue -> toKnownFinding(issue, blobId)).toList();
+      }));
+    return knownFindingsRepository.inTransactionResult(tx -> persistInTransaction(tx, configurationScopeId, knownIssuesByFile, hotspotsByFile, unmatchedIssueIds, fixedAt));
   }
 
-  private static List<KnownFinding> persistInTransaction(KnownFindingsTransaction tx, String configurationScopeId, Map<Path, List<TrackedIssue>> issuesByFile,
+  private static List<KnownFinding> persistInTransaction(KnownFindingsTransaction tx, String configurationScopeId, Map<Path, List<KnownFinding>> issuesByFile,
     Map<Path, List<TrackedIssue>> hotspotsByFile, Collection<UUID> unmatchedIssueIds, Instant fixedAt) {
-    issuesByFile.forEach((clientRelativePath, trackedIssues) -> storeIssues(tx, configurationScopeId, clientRelativePath, trackedIssues));
+    issuesByFile.forEach((clientRelativePath, knownIssues) -> tx.storeKnownIssues(configurationScopeId, clientRelativePath, knownIssues));
     hotspotsByFile.forEach((clientRelativePath, trackedHotspots) -> storeHotspots(tx, configurationScopeId, clientRelativePath, trackedHotspots));
     return tx.markAsFixed(unmatchedIssueIds, fixedAt);
   }
 
-  private static void storeIssues(KnownFindingsTransaction tx, String configurationScopeId, Path clientRelativePath, Collection<TrackedIssue> trackedIssues) {
-    tx.storeKnownIssues(configurationScopeId, clientRelativePath, toKnownFindings(trackedIssues));
-  }
-
   private static void storeHotspots(KnownFindingsTransaction tx, String configurationScopeId, Path clientRelativePath, Collection<TrackedIssue> trackedHotspots) {
-    tx.storeKnownSecurityHotspots(configurationScopeId, clientRelativePath, toKnownFindings(trackedHotspots));
+    tx.storeKnownSecurityHotspots(configurationScopeId, clientRelativePath, trackedHotspots.stream().map(hotspot -> toKnownFinding(hotspot, null)).toList());
   }
 
-  private static List<KnownFinding> toKnownFindings(Collection<TrackedIssue> trackedIssues) {
-    return trackedIssues.stream().map(MatchingSessionPersister::toKnownFinding).toList();
-  }
-
-  private static KnownFinding toKnownFinding(TrackedIssue issue) {
+  private static KnownFinding toKnownFinding(TrackedIssue issue, @Nullable String blobId) {
     return KnownFinding.forStorage(issue.getId(), issue.getServerKey(), issue.getTextRangeWithHash(), issue.getLineWithHash(), issue.getRuleKey(), issue.getMessage(),
-      issue.getIntroductionDate(), null);
+      issue.getIntroductionDate(), blobId);
   }
 }
