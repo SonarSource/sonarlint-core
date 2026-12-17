@@ -143,16 +143,42 @@ class GitServiceTests {
   @Test
   void should_read_the_committed_blob_of_a_symlink_without_following_it() throws IOException, GitAPIException {
     createFile(projectDirPath, "src/target.py", "target");
-    var link = projectDirPath.toRealPath().resolve("src/link.py");
+    var link = createSymlink(projectDirPath.toRealPath().resolve("src/link.py"), Path.of("target.py"));
+    commit(git, "src/target.py", "src/link.py");
+
+    assertThat(GitService.getCommittedBlobId(link)).isEqualTo(git.getRepository().resolve("HEAD:src/link.py").name());
+  }
+
+  @Test
+  void should_read_the_committed_blob_through_a_directory_symlink() throws IOException, GitAPIException {
+    createFile(projectDirPath, "src/file.py", "tracked");
+    commit(git, "src/file.py");
+    var alias = createSymlink(projectDirPath.resolve("alias"), projectDirPath.resolve("src"));
+
+    assertThat(GitService.getCommittedBlobId(alias.resolve("file.py"))).isEqualTo(git.getRepository().resolve("HEAD:src/file.py").name());
+  }
+
+  private static Path createSymlink(Path link, Path target) throws IOException {
     try {
-      Files.createSymbolicLink(link, Path.of("target.py"));
+      return Files.createSymbolicLink(link, target);
     } catch (FileSystemException e) {
       assumeFalse(OS.WINDOWS.isCurrentOs(), "Creating symlinks requires Windows privileges");
       throw e;
     }
-    commit(git, "src/target.py", "src/link.py");
+  }
 
-    assertThat(GitService.getCommittedBlobId(link)).isEqualTo(git.getRepository().resolve("HEAD:src/link.py").name());
+  @Test
+  void should_read_the_committed_blob_after_deleting_the_file_and_its_directory() throws IOException, GitAPIException {
+    createFile(projectDirPath, "src/file.py", "tracked");
+    commit(git, "src/file.py");
+    var file = projectDirPath.toRealPath().resolve("src/file.py");
+    var blobId = git.getRepository().resolve("HEAD:src/file.py").name();
+
+    Files.delete(file);
+    assertThat(GitService.getCommittedBlobId(file)).isEqualTo(blobId);
+
+    Files.delete(file.getParent());
+    assertThat(GitService.getCommittedBlobId(file)).isEqualTo(blobId);
   }
 
   @Test

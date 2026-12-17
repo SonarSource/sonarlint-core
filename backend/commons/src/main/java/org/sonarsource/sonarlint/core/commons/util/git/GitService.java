@@ -26,7 +26,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -167,13 +167,22 @@ public class GitService {
 
   private static void readCommittedBlobId(Repository repository, RevTree tree, Path workTree, Path file, Map<Path, String> blobIds) {
     try {
-      var absoluteFile = file.toRealPath(LinkOption.NOFOLLOW_LINKS);
+      var absoluteFile = resolveCommittedFilePath(file);
       if (absoluteFile.startsWith(workTree) && !absoluteFile.equals(workTree)) {
         var relativePath = FilenameUtils.separatorsToUnix(workTree.relativize(absoluteFile).toString());
         ofNullable(findCommittedBlobId(repository, tree, relativePath)).ifPresent(blobId -> blobIds.put(file, blobId.name()));
       }
     } catch (IOException | RuntimeException e) {
       LOG.debug("Unable to read the committed blob for {}", file, e);
+    }
+  }
+
+  private static Path resolveCommittedFilePath(Path file) throws IOException {
+    var absoluteFile = file.toAbsolutePath();
+    try {
+      return absoluteFile.getParent().toRealPath().resolve(absoluteFile.getFileName());
+    } catch (NoSuchFileException e) {
+      return absoluteFile.normalize();
     }
   }
 
