@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -51,7 +52,6 @@ import org.eclipse.jgit.diff.RawTextComparator;
 import org.eclipse.jgit.ignore.IgnoreNode;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
-import org.eclipse.jgit.lib.ObjectLoader;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.lib.RepositoryBuilder;
 import org.eclipse.jgit.revwalk.RevTree;
@@ -123,14 +123,10 @@ public class GitService {
     var gitDirsByParent = new HashMap<Path, Optional<File>>();
     var filesByGitDir = new HashMap<File, List<Path>>();
     for (var file : files) {
-      try {
-        var parent = file.toAbsolutePath().normalize().getParent();
-        if (parent != null) {
-          gitDirsByParent.computeIfAbsent(parent, GitService::findGitDirectory)
-            .ifPresent(gitDir -> filesByGitDir.computeIfAbsent(gitDir, ignored -> new ArrayList<>()).add(file));
-        }
-      } catch (RuntimeException e) {
-        LOG.debug("Unable to locate the Git repository for {}", file, e);
+      var parent = file.toAbsolutePath().normalize().getParent();
+      if (parent != null) {
+        gitDirsByParent.computeIfAbsent(parent, GitService::findGitDirectory)
+          .ifPresent(gitDir -> filesByGitDir.computeIfAbsent(gitDir, ignored -> new ArrayList<>()).add(file));
       }
     }
 
@@ -141,8 +137,8 @@ public class GitService {
 
   private static Optional<File> findGitDirectory(Path parent) {
     try {
-      var gitDir = new RepositoryBuilder().findGitDir(parent.toFile()).getGitDir();
-      return gitDir == null ? Optional.empty() : Optional.of(gitDir.toPath().toAbsolutePath().normalize().toFile());
+      return ofNullable(new RepositoryBuilder().findGitDir(parent.toFile()).getGitDir())
+        .map(gitDir -> gitDir.toPath().toAbsolutePath().normalize().toFile());
     } catch (RuntimeException e) {
       LOG.debug("Unable to locate the Git repository for {}", parent, e);
       return Optional.empty();
@@ -160,7 +156,7 @@ public class GitService {
         return;
       }
       var tree = revWalk.parseCommit(headId).getTree();
-      var workTree = repository.getWorkTree().toPath().toAbsolutePath().normalize();
+      var workTree = repository.getWorkTree().toPath().toRealPath();
       for (var file : files) {
         readCommittedBlobId(repository, tree, workTree, file, blobIds);
       }
@@ -171,13 +167,10 @@ public class GitService {
 
   private static void readCommittedBlobId(Repository repository, RevTree tree, Path workTree, Path file, Map<Path, String> blobIds) {
     try {
-      var absoluteFile = file.toAbsolutePath().normalize();
+      var absoluteFile = file.toRealPath(LinkOption.NOFOLLOW_LINKS);
       if (absoluteFile.startsWith(workTree) && !absoluteFile.equals(workTree)) {
         var relativePath = FilenameUtils.separatorsToUnix(workTree.relativize(absoluteFile).toString());
-        var blobId = findCommittedBlobId(repository, tree, relativePath);
-        if (blobId != null) {
-          blobIds.put(file, blobId.name());
-        }
+        ofNullable(findCommittedBlobId(repository, tree, relativePath)).ifPresent(blobId -> blobIds.put(file, blobId.name()));
       }
     } catch (IOException | RuntimeException e) {
       LOG.debug("Unable to read the committed blob for {}", file, e);
@@ -384,9 +377,9 @@ public class GitService {
   }
 
   private static void readGitIgnoreFileFromBareRepo(Repository repository, IgnoreNode ignoreNode) throws IOException {
-    var loader = readFileContentFromGitRepo(repository, GITIGNORE_FILENAME);
-    if (loader.isPresent()) {
-      try (InputStream inputStream = loader.get().openStream()) {
+    var blobId = findCommittedBlobId(repository, GITIGNORE_FILENAME);
+    if (blobId != null) {
+      try (InputStream inputStream = repository.open(blobId).openStream()) {
         ignoreNode.parse(inputStream);
       }
     }
@@ -405,11 +398,6 @@ public class GitService {
       var platformBasedPath = Path.of(unixPath).toString();
       return provider.apply(platformBasedPath);
     };
-  }
-
-  private static Optional<ObjectLoader> readFileContentFromGitRepo(Repository repository, String fileName) throws IOException {
-    var blobId = findCommittedBlobId(repository, fileName);
-    return blobId == null ? Optional.empty() : Optional.of(repository.open(blobId));
   }
 
   @CheckForNull

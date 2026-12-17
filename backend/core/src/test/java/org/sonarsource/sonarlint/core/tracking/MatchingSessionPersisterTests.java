@@ -72,7 +72,7 @@ class MatchingSessionPersisterTests {
     var issueInOtherFile = trackedIssue(UUID.randomUUID(), "rule:other");
     var hotspot = trackedIssue(UUID.randomUUID(), "rule:hotspot");
 
-    underTest.persist(CONFIG_SCOPE, Map.of(FILE, List.of(issue), OTHER_FILE, List.of(issueInOtherFile)), Map.of(FILE, List.of(hotspot)), Map.of(), FIXED_AT);
+    underTest.persist(CONFIG_SCOPE, Map.of(FILE, List.of(issue), OTHER_FILE, List.of(issueInOtherFile)), Map.of(FILE, List.of(hotspot)), Map.of(), Map.of(), FIXED_AT);
 
     assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().isEqualTo(List.of(stored(issue.getId(), issue.getRuleKey(), null)));
     assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, OTHER_FILE)).usingRecursiveComparison().isEqualTo(List.of(stored(issueInOtherFile.getId(), issueInOtherFile.getRuleKey(), null)));
@@ -86,7 +86,7 @@ class MatchingSessionPersisterTests {
     var expectedFixed = stored(stale.getId(), stale.getRuleKey(), FIXED_AT);
     repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(stale, kept));
 
-    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(stale)), FIXED_AT);
+    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(stale)), Map.of(), FIXED_AT);
 
     assertThat(fixed).usingRecursiveComparison().isEqualTo(List.of(expectedFixed));
     assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().ignoringCollectionOrder()
@@ -99,7 +99,7 @@ class MatchingSessionPersisterTests {
     repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(alreadyFixed));
     repo.markAsFixed(List.of(alreadyFixed.getId()), FIXED_AT);
 
-    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(alreadyFixed)), FIXED_AT.plusSeconds(3600));
+    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(alreadyFixed)), Map.of(), FIXED_AT.plusSeconds(3600));
 
     assertThat(fixed).isEmpty();
     assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().isEqualTo(List.of(stored(alreadyFixed.getId(), alreadyFixed.getRuleKey(), FIXED_AT)));
@@ -114,7 +114,7 @@ class MatchingSessionPersisterTests {
     repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(newlyFixed, alreadyFixed));
     repo.markAsFixed(List.of(alreadyFixed.getId()), FIXED_AT);
 
-    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(newlyFixed, alreadyFixed)), laterFixedAt);
+    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(newlyFixed, alreadyFixed)), Map.of(), laterFixedAt);
 
     assertThat(fixed).usingRecursiveComparison().isEqualTo(expected);
   }
@@ -126,7 +126,7 @@ class MatchingSessionPersisterTests {
     repo.storeKnownIssues(CONFIG_SCOPE, FILE, List.of(staleSnapshot));
     repo.markRaisedEventSent(List.of(staleSnapshot.getId()));
 
-    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(staleSnapshot)), FIXED_AT);
+    var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(staleSnapshot)), Map.of(), FIXED_AT);
 
     assertThat(fixed).usingRecursiveComparison().isEqualTo(expected);
   }

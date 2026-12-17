@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core.commons.util.git;
 import java.io.File;
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -43,6 +44,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
@@ -56,6 +58,7 @@ import static java.util.function.Predicate.not;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.eclipse.jgit.lib.Constants.GITIGNORE_FILENAME;
 import static org.eclipse.jgit.util.FileUtils.RECURSIVE;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.sonarsource.sonarlint.core.commons.testutils.GitUtils.addFileToGitIgnoreAndCommit;
@@ -135,6 +138,21 @@ class GitServiceTests {
   @AfterEach
   void cleanup() throws IOException {
     org.eclipse.jgit.util.FileUtils.delete(projectDirPath.toFile(), RECURSIVE);
+  }
+
+  @Test
+  void should_read_the_committed_blob_of_a_symlink_without_following_it() throws IOException, GitAPIException {
+    createFile(projectDirPath, "src/target.py", "target");
+    var link = projectDirPath.toRealPath().resolve("src/link.py");
+    try {
+      Files.createSymbolicLink(link, Path.of("target.py"));
+    } catch (FileSystemException e) {
+      assumeFalse(OS.WINDOWS.isCurrentOs(), "Creating symlinks requires Windows privileges");
+      throw e;
+    }
+    commit(git, "src/target.py", "src/link.py");
+
+    assertThat(GitService.getCommittedBlobId(link)).isEqualTo(git.getRepository().resolve("HEAD:src/link.py").name());
   }
 
   @Test
