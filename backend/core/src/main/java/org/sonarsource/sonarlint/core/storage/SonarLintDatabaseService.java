@@ -35,7 +35,6 @@ import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepos
 import org.sonarsource.sonarlint.core.serverconnection.issues.LocalOnlyIssuesRepository;
 import org.springframework.context.annotation.Lazy;
 
-import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.KNOWN_FINDINGS;
 import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.SERVER_BRANCHES;
 import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.SERVER_DEPENDENCY_RISKS;
 import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.SERVER_FINDINGS;
@@ -45,13 +44,15 @@ public class SonarLintDatabaseService {
 
   private final SonarLintDatabase database;
   private final LocalOnlyIssuesRepository localOnlyIssuesRepository;
+  private final KnownFindingsRepository knownFindingsRepository;
   private final AiCodeFixRepository aiCodeFixRepository;
   private final Set<String> initialConnectionIds;
 
-  public SonarLintDatabaseService(SonarLintDatabase database, LocalOnlyIssuesRepository localOnlyIssuesRepository, AiCodeFixRepository aiCodeFixRepository,
-    InitializeParams params) {
+  public SonarLintDatabaseService(SonarLintDatabase database, LocalOnlyIssuesRepository localOnlyIssuesRepository, KnownFindingsRepository knownFindingsRepository,
+    AiCodeFixRepository aiCodeFixRepository, InitializeParams params) {
     this.database = database;
     this.localOnlyIssuesRepository = localOnlyIssuesRepository;
+    this.knownFindingsRepository = knownFindingsRepository;
     this.aiCodeFixRepository = aiCodeFixRepository;
     this.initialConnectionIds = Stream.concat(
       params.getSonarQubeConnections().stream().map(SonarQubeConnectionConfigurationDto::getConnectionId),
@@ -68,7 +69,7 @@ public class SonarLintDatabaseService {
     try {
       cleanupNonExistingConnections();
       localOnlyIssuesRepository.purgeIssuesOlderThan(Instant.now().minus(7, ChronoUnit.DAYS));
-      database.dsl().deleteFrom(KNOWN_FINDINGS).where(KnownFindingsRepository.expiredFixedIssues()).execute();
+      knownFindingsRepository.purgeIssuesFixedBefore(Instant.now().minus(KnownFindingsRepository.FIXED_ISSUE_RETENTION));
     } catch (RuntimeException e) {
       database.logIfCorrupted(e);
       throw e;

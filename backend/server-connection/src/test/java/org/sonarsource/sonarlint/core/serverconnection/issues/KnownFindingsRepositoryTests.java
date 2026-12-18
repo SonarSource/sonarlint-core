@@ -21,7 +21,6 @@ package org.sonarsource.sonarlint.core.serverconnection.issues;
 
 import java.nio.file.Path;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -40,15 +39,13 @@ import org.sonarsource.sonarlint.core.commons.storage.SonarLintDatabase;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
-import static org.mockito.Mockito.mockStatic;
 
 class KnownFindingsRepositoryTests {
 
   @RegisterExtension
   static SonarLintLogTester logTester = new SonarLintLogTester();
   private static final Instant INTRODUCTION_DATE = Instant.parse("2026-01-01T10:00:00Z");
-  private static final Instant FIXED_AT = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+  private static final Instant FIXED_AT = Instant.parse("2026-02-03T04:05:06Z");
   private static final int TOO_MANY_IDS_FOR_ONE_STATEMENT = 100_000;
   private SonarLintDatabase db;
   private KnownFindingsRepository repo;
@@ -94,7 +91,7 @@ class KnownFindingsRepositoryTests {
     repo.storeKnownIssues(configScopeId, filePath, issues);
     repo.storeKnownSecurityHotspots(configScopeId, filePath, hotspots);
 
-    var knownIssues = repo.loadIssuesForFile(configScopeId, filePath);
+    var knownIssues = repo.loadIssuesForFile(configScopeId, filePath, Instant.EPOCH);
     var knownHotspots = repo.loadSecurityHotspotsForFile(configScopeId, filePath);
 
     assertThat(knownIssues).hasSize(2);
@@ -121,14 +118,14 @@ class KnownFindingsRepositoryTests {
     var path = Path.of("path");
     repo.storeKnownIssues("configScope", path, List.of(KnownFinding.forStorage(UUID.randomUUID(), "serverKey", null, null, "rule:key", longMessage, Instant.now(), null)));
 
-    var issues = repo.loadIssuesForFile("configScope", path);
+    var issues = repo.loadIssuesForFile("configScope", path, Instant.EPOCH);
 
     assertThat(issues).hasSize(1);
     assertThat(issues.get(0).getMessage()).isEqualTo(longMessage);
   }
 
   @Test
-  void should_load_active_issues_and_issues_fixed_up_to_seven_days_ago() {
+  void should_load_active_issues_and_issues_fixed_on_or_after_the_cutoff() {
     var path = Path.of("file.py");
     var active = newFinding(UUID.randomUUID());
     var atCutoff = newFinding(UUID.randomUUID());
@@ -137,14 +134,31 @@ class KnownFindingsRepositoryTests {
     repo.markAsFixed(List.of(atCutoff.getId()), FIXED_AT);
     repo.markAsFixed(List.of(expired.getId()), FIXED_AT.minusSeconds(1));
 
-    var now = FIXED_AT.plus(7, ChronoUnit.DAYS);
-    try (var clock = mockStatic(Instant.class, CALLS_REAL_METHODS)) {
-      clock.when(Instant::now).thenReturn(now);
+    assertThat(repo.loadIssuesForFile("configScope", path, FIXED_AT))
+      .extracting(KnownFinding::getId)
+      .containsExactlyInAnyOrder(active.getId(), atCutoff.getId());
+  }
 
-      assertThat(repo.loadIssuesForFile("configScope", path))
-        .extracting(KnownFinding::getId)
-        .containsExactlyInAnyOrder(active.getId(), atCutoff.getId());
-    }
+  @Test
+  void should_purge_only_issues_fixed_before_the_cutoff() {
+    var path = Path.of("file.py");
+    var active = newFinding(UUID.randomUUID());
+    var atCutoff = newFinding(UUID.randomUUID());
+    var expired = newFinding(UUID.randomUUID());
+    var hotspot = newFinding(UUID.randomUUID());
+    repo.storeKnownIssues("configScope", path, List.of(active, atCutoff, expired));
+    repo.storeKnownSecurityHotspots("configScope", path, List.of(hotspot));
+    repo.markAsFixed(List.of(atCutoff.getId()), FIXED_AT);
+    repo.markAsFixed(List.of(expired.getId(), hotspot.getId()), FIXED_AT.minusSeconds(1));
+
+    repo.purgeIssuesFixedBefore(FIXED_AT);
+
+    assertThat(repo.loadIssuesForFile("configScope", path, Instant.EPOCH))
+      .extracting(KnownFinding::getId)
+      .containsExactlyInAnyOrder(active.getId(), atCutoff.getId());
+    assertThat(repo.loadSecurityHotspotsForFile("configScope", path))
+      .extracting(KnownFinding::getId)
+      .containsExactly(hotspot.getId());
   }
 
   @Test
@@ -156,7 +170,7 @@ class KnownFindingsRepositoryTests {
     repo.markAsFixed(List.of(id), FIXED_AT);
     repo.markRaisedEventSent(List.of(id));
 
-    var loaded = repo.loadIssuesForFile("configScope", path);
+    var loaded = repo.loadIssuesForFile("configScope", path, Instant.EPOCH);
 
     assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(expected));
   }
@@ -169,7 +183,7 @@ class KnownFindingsRepositoryTests {
 
     repo.storeKnownIssues("configScope", path, List.of(newFinding(id)));
 
-    var loaded = repo.loadIssuesForFile("configScope", path);
+    var loaded = repo.loadIssuesForFile("configScope", path, Instant.EPOCH);
     assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(expected));
   }
 
@@ -184,7 +198,7 @@ class KnownFindingsRepositoryTests {
 
     repo.storeKnownIssues("configScope", path, List.of(newFinding(id, "otherBlobId")));
 
-    var loaded = repo.loadIssuesForFile("configScope", path);
+    var loaded = repo.loadIssuesForFile("configScope", path, Instant.EPOCH);
     assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(expected));
   }
 
@@ -197,7 +211,7 @@ class KnownFindingsRepositoryTests {
 
     repo.markAsFixed(List.of(markedId), FIXED_AT);
 
-    var loaded = repo.loadIssuesForFile("configScope", path);
+    var loaded = repo.loadIssuesForFile("configScope", path, Instant.EPOCH);
     assertThat(loaded).usingRecursiveComparison().ignoringCollectionOrder()
       .isEqualTo(List.of(findingWith(markedId, FIXED_AT, false), findingWith(otherId, null, false)));
   }
@@ -211,7 +225,7 @@ class KnownFindingsRepositoryTests {
 
     repo.markAsFixed(List.of(id), FIXED_AT.plusSeconds(3600));
 
-    var loaded = repo.loadIssuesForFile("configScope", path);
+    var loaded = repo.loadIssuesForFile("configScope", path, Instant.EPOCH);
     assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(findingWith(id, FIXED_AT, false)));
   }
 
@@ -256,7 +270,7 @@ class KnownFindingsRepositoryTests {
 
     repo.markAsFixed(List.of(), FIXED_AT);
 
-    var loaded = repo.loadIssuesForFile("configScope", path);
+    var loaded = repo.loadIssuesForFile("configScope", path, Instant.EPOCH);
     assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(findingWith(id, null, false)));
   }
 
@@ -268,7 +282,7 @@ class KnownFindingsRepositoryTests {
 
     repo.markAsFixed(List.of(UUID.randomUUID(), knownId), FIXED_AT);
 
-    var loaded = repo.loadIssuesForFile("configScope", path);
+    var loaded = repo.loadIssuesForFile("configScope", path, Instant.EPOCH);
     assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(findingWith(knownId, FIXED_AT, false)));
   }
 
@@ -281,7 +295,7 @@ class KnownFindingsRepositoryTests {
 
     repo.markRaisedEventSent(List.of(markedId));
 
-    var loaded = repo.loadIssuesForFile("configScope", path);
+    var loaded = repo.loadIssuesForFile("configScope", path, Instant.EPOCH);
     assertThat(loaded).usingRecursiveComparison().ignoringCollectionOrder()
       .isEqualTo(List.of(findingWith(markedId, null, true), findingWith(otherId, null, false)));
   }
@@ -294,7 +308,7 @@ class KnownFindingsRepositoryTests {
 
     repo.markRaisedEventSent(List.of());
 
-    var loaded = repo.loadIssuesForFile("configScope", path);
+    var loaded = repo.loadIssuesForFile("configScope", path, Instant.EPOCH);
     assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(findingWith(id, null, false)));
   }
 
@@ -306,7 +320,7 @@ class KnownFindingsRepositoryTests {
 
     repo.markRaisedEventSent(List.of(UUID.randomUUID(), knownId));
 
-    var loaded = repo.loadIssuesForFile("configScope", path);
+    var loaded = repo.loadIssuesForFile("configScope", path, Instant.EPOCH);
     assertThat(loaded).usingRecursiveComparison().isEqualTo(List.of(findingWith(knownId, null, true)));
   }
 
@@ -321,7 +335,7 @@ class KnownFindingsRepositoryTests {
     var updated = repo.markAsFixed(idsAround(firstId, lastId), FIXED_AT);
 
     assertThat(updated).usingRecursiveComparison().ignoringCollectionOrder().isEqualTo(expected);
-    var loaded = repo.loadIssuesForFile("configScope", path);
+    var loaded = repo.loadIssuesForFile("configScope", path, Instant.EPOCH);
     assertThat(loaded).usingRecursiveComparison().ignoringCollectionOrder().isEqualTo(expected);
   }
 
@@ -334,7 +348,7 @@ class KnownFindingsRepositoryTests {
 
     repo.markRaisedEventSent(idsAround(firstId, lastId));
 
-    var loaded = repo.loadIssuesForFile("configScope", path);
+    var loaded = repo.loadIssuesForFile("configScope", path, Instant.EPOCH);
     assertThat(loaded).usingRecursiveComparison().ignoringCollectionOrder()
       .isEqualTo(List.of(findingWith(firstId, null, true), findingWith(lastId, null, true)));
   }
@@ -350,7 +364,7 @@ class KnownFindingsRepositoryTests {
     var fixed = repo.inTransactionResult(tx -> storeHotspotAndMarkAsFixed(tx, path, hotspotId, issueId));
 
     assertThat(fixed).usingRecursiveComparison().isEqualTo(expectedFixed);
-    assertThat(repo.loadIssuesForFile("configScope", path)).usingRecursiveComparison().isEqualTo(expectedFixed);
+    assertThat(repo.loadIssuesForFile("configScope", path, Instant.EPOCH)).usingRecursiveComparison().isEqualTo(expectedFixed);
     assertThat(repo.loadSecurityHotspotsForFile("configScope", path)).usingRecursiveComparison().isEqualTo(List.of(findingWith(hotspotId, null, false)));
   }
 
@@ -364,7 +378,7 @@ class KnownFindingsRepositoryTests {
     assertThatThrownBy(() -> repo.inTransaction(tx -> markAsFixedStoreAndFail(tx, path, alreadyKnownId, newId)))
       .isInstanceOf(IllegalStateException.class);
 
-    assertThat(repo.loadIssuesForFile("configScope", path)).usingRecursiveComparison().isEqualTo(List.of(findingWith(alreadyKnownId, null, false)));
+    assertThat(repo.loadIssuesForFile("configScope", path, Instant.EPOCH)).usingRecursiveComparison().isEqualTo(List.of(findingWith(alreadyKnownId, null, false)));
   }
 
   @Test

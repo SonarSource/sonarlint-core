@@ -21,6 +21,7 @@ package utils;
 
 import java.net.URI;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -104,7 +105,7 @@ public record TrackedAnalysisWorkspace(
   }
 
   public List<KnownFinding> loadKnownIssues(Path ideRelativePath) {
-    return new KnownFindingsRepository(backend.getSonarLintDatabase()).loadIssuesForFile(configScopeId, ideRelativePath);
+    return new KnownFindingsRepository(backend.getSonarLintDatabase()).loadIssuesForFile(configScopeId, ideRelativePath, Instant.EPOCH);
   }
 
   public List<KnownFinding> loadKnownHotspots(Path ideRelativePath) {

@@ -42,7 +42,7 @@ import static org.sonarsource.sonarlint.core.serverconnection.storage.InClauseCh
 
 public class KnownFindingsRepository {
 
-  private static final Duration FIXED_ISSUE_RETENTION = Duration.ofDays(7);
+  public static final Duration FIXED_ISSUE_RETENTION = Duration.ofDays(7);
 
   private final SonarLintDatabase database;
 
@@ -50,10 +50,11 @@ public class KnownFindingsRepository {
     this.database = database;
   }
 
-  public static Condition expiredFixedIssues() {
-    return KNOWN_FINDINGS.FINDING_TYPE.eq(KnownFindingType.ISSUE.name())
-      .and(KNOWN_FINDINGS.FIXED_AT.isNotNull())
-      .and(KNOWN_FINDINGS.FIXED_AT.lt(Instant.now().minus(FIXED_ISSUE_RETENTION)));
+  public void purgeIssuesFixedBefore(Instant cutoff) {
+    database.dsl().deleteFrom(KNOWN_FINDINGS)
+      .where(KNOWN_FINDINGS.FINDING_TYPE.eq(KnownFindingType.ISSUE.name()))
+      .and(KNOWN_FINDINGS.FIXED_AT.lt(cutoff))
+      .execute();
   }
 
   public void inTransaction(Consumer<KnownFindingsTransaction> work) {
@@ -73,11 +74,22 @@ public class KnownFindingsRepository {
   }
 
   public List<KnownFinding> loadSecurityHotspotsForFile(String configurationScopeId, Path filePath) {
-    return getKnownFindingsForFile(configurationScopeId, filePath, KnownFindingType.HOTSPOT);
+    return database.dsl().selectFrom(KNOWN_FINDINGS)
+      .where(findingsForFile(configurationScopeId, filePath, KnownFindingType.HOTSPOT))
+      .fetch(KnownFindingsRepository::recordToKnownFinding);
   }
 
-  public List<KnownFinding> loadIssuesForFile(String configurationScopeId, Path filePath) {
-    return getKnownFindingsForFile(configurationScopeId, filePath, KnownFindingType.ISSUE);
+  public List<KnownFinding> loadIssuesForFile(String configurationScopeId, Path filePath, Instant fixedSince) {
+    return database.dsl().selectFrom(KNOWN_FINDINGS)
+      .where(findingsForFile(configurationScopeId, filePath, KnownFindingType.ISSUE))
+      .and(KNOWN_FINDINGS.FIXED_AT.isNull().or(KNOWN_FINDINGS.FIXED_AT.ge(fixedSince)))
+      .fetch(KnownFindingsRepository::recordToKnownFinding);
+  }
+
+  private static Condition findingsForFile(String configurationScopeId, Path filePath, KnownFindingType type) {
+    return KNOWN_FINDINGS.CONFIGURATION_SCOPE_ID.eq(configurationScopeId)
+      .and(KNOWN_FINDINGS.IDE_RELATIVE_FILE_PATH.eq(filePath.toString()))
+      .and(KNOWN_FINDINGS.FINDING_TYPE.eq(type.name()));
   }
 
   public List<KnownFinding> markAsFixed(Collection<UUID> ids, Instant fixedAt) {
@@ -113,19 +125,6 @@ public class KnownFindingsRepository {
         .and(KNOWN_FINDINGS.FIXED_AT.isNull())
         .and(KNOWN_FINDINGS.SERVER_KEY.isNull()))
       .fetch(KnownFindingsRepository::recordToKnownFinding);
-  }
-
-  private List<KnownFinding> getKnownFindingsForFile(String configurationScopeId, Path filePath, KnownFindingType type) {
-    var issuesInFile = database.dsl()
-      .selectFrom(KNOWN_FINDINGS)
-      .where(KNOWN_FINDINGS.CONFIGURATION_SCOPE_ID.eq(configurationScopeId)
-        .and(KNOWN_FINDINGS.IDE_RELATIVE_FILE_PATH.eq(filePath.toString()))
-        .and(expiredFixedIssues().not())
-        .and(KNOWN_FINDINGS.FINDING_TYPE.eq(type.name())))
-      .fetch();
-    return issuesInFile.stream()
-      .map(KnownFindingsRepository::recordToKnownFinding)
-      .toList();
   }
 
   static KnownFinding recordToKnownFinding(Record rec) {

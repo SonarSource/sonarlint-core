@@ -21,7 +21,6 @@ package org.sonarsource.sonarlint.core.tracking;
 
 import java.nio.file.Path;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -49,7 +48,7 @@ class MatchingSessionPersisterTests {
   private static final Path FILE = Path.of("file.py");
   private static final Path OTHER_FILE = Path.of("other.py");
   private static final Instant INTRODUCTION_DATE = Instant.parse("2026-01-01T10:00:00Z");
-  private static final Instant FIXED_AT = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+  private static final Instant FIXED_AT = Instant.parse("2026-02-03T04:05:06Z");
 
   private SonarLintDatabase db;
   private KnownFindingsRepository repo;
@@ -75,8 +74,8 @@ class MatchingSessionPersisterTests {
 
     underTest.persist(CONFIG_SCOPE, Map.of(FILE, List.of(issue), OTHER_FILE, List.of(issueInOtherFile)), Map.of(FILE, List.of(hotspot)), Map.of(), Map.of(), FIXED_AT);
 
-    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().isEqualTo(List.of(stored(issue.getId(), issue.getRuleKey(), null)));
-    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, OTHER_FILE)).usingRecursiveComparison().isEqualTo(List.of(stored(issueInOtherFile.getId(), issueInOtherFile.getRuleKey(), null)));
+    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE, Instant.EPOCH)).usingRecursiveComparison().isEqualTo(List.of(stored(issue.getId(), issue.getRuleKey(), null)));
+    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, OTHER_FILE, Instant.EPOCH)).usingRecursiveComparison().isEqualTo(List.of(stored(issueInOtherFile.getId(), issueInOtherFile.getRuleKey(), null)));
     assertThat(repo.loadSecurityHotspotsForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().isEqualTo(List.of(stored(hotspot.getId(), hotspot.getRuleKey(), null)));
   }
 
@@ -90,7 +89,7 @@ class MatchingSessionPersisterTests {
     var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(stale)), Map.of(), FIXED_AT);
 
     assertThat(fixed).usingRecursiveComparison().isEqualTo(List.of(expectedFixed));
-    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().ignoringCollectionOrder()
+    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE, Instant.EPOCH)).usingRecursiveComparison().ignoringCollectionOrder()
       .isEqualTo(List.of(expectedFixed, stored(kept.getId(), kept.getRuleKey(), null)));
   }
 
@@ -103,7 +102,7 @@ class MatchingSessionPersisterTests {
     var fixed = underTest.persist(CONFIG_SCOPE, Map.of(), Map.of(), Map.of(FILE, List.of(alreadyFixed)), Map.of(), FIXED_AT.plusSeconds(3600));
 
     assertThat(fixed).isEmpty();
-    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE)).usingRecursiveComparison().isEqualTo(List.of(stored(alreadyFixed.getId(), alreadyFixed.getRuleKey(), FIXED_AT)));
+    assertThat(repo.loadIssuesForFile(CONFIG_SCOPE, FILE, Instant.EPOCH)).usingRecursiveComparison().isEqualTo(List.of(stored(alreadyFixed.getId(), alreadyFixed.getRuleKey(), FIXED_AT)));
   }
 
   @Test

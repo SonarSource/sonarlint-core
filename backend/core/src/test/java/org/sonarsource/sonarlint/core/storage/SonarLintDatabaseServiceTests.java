@@ -19,17 +19,12 @@
  */
 package org.sonarsource.sonarlint.core.storage;
 
-import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.UUID;
 import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.RegisterExtension;
-import org.junit.jupiter.api.io.TempDir;
-import org.sonarsource.sonarlint.core.commons.KnownFinding;
-import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
+import org.mockito.ArgumentCaptor;
 import org.sonarsource.sonarlint.core.commons.storage.SonarLintDatabase;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
 import org.sonarsource.sonarlint.core.serverconnection.aicodefix.AiCodeFixRepository;
@@ -39,41 +34,27 @@ import org.sonarsource.sonarlint.core.serverconnection.issues.LocalOnlyIssuesRep
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.sonarsource.sonarlint.core.commons.storage.model.Tables.KNOWN_FINDINGS;
 
 class SonarLintDatabaseServiceTests {
 
-  @RegisterExtension
-  static SonarLintLogTester logTester = new SonarLintLogTester();
-
   @Test
-  void should_delete_only_issues_fixed_more_than_seven_days_ago_at_startup(@TempDir Path temp) {
-    var database = new SonarLintDatabase(temp.resolve("storage"));
-    try {
-      var repository = new KnownFindingsRepository(database);
-      var active = issue();
-      var recent = issue();
-      var expired = issue();
-      repository.storeKnownIssues("scope", Path.of("file.py"), List.of(active, recent, expired));
-      repository.markAsFixed(List.of(recent.getId()), Instant.now().minus(6, ChronoUnit.DAYS));
-      repository.markAsFixed(List.of(expired.getId()), Instant.now().minus(8, ChronoUnit.DAYS));
-      var service = new SonarLintDatabaseService(database, mock(LocalOnlyIssuesRepository.class), mock(AiCodeFixRepository.class), mock(InitializeParams.class));
+  void should_purge_issues_fixed_more_than_seven_days_ago_at_startup() {
+    var repository = mock(KnownFindingsRepository.class);
+    var service = new SonarLintDatabaseService(mock(SonarLintDatabase.class, RETURNS_DEEP_STUBS), mock(LocalOnlyIssuesRepository.class),
+      repository, mock(AiCodeFixRepository.class), mock(InitializeParams.class));
+    var before = Instant.now();
 
-      service.postConstruct();
+    service.postConstruct();
 
-      assertThat(database.dsl().select(KNOWN_FINDINGS.ID).from(KNOWN_FINDINGS).fetch(KNOWN_FINDINGS.ID))
-        .containsExactlyInAnyOrder(active.getId(), recent.getId());
-    } finally {
-      database.shutdown();
-    }
-  }
-
-  private static KnownFinding issue() {
-    return KnownFinding.forStorage(UUID.randomUUID(), null, null, null, "rule:key", "message", Instant.now().minus(10, ChronoUnit.DAYS), null);
+    var after = Instant.now();
+    var cutoff = ArgumentCaptor.forClass(Instant.class);
+    verify(repository).purgeIssuesFixedBefore(cutoff.capture());
+    assertThat(cutoff.getValue()).isBetween(before.minus(7, ChronoUnit.DAYS), after.minus(7, ChronoUnit.DAYS));
   }
 
   @Test
@@ -85,7 +66,8 @@ class SonarLintDatabaseServiceTests {
     var params = mock(InitializeParams.class);
     when(params.getSonarQubeConnections()).thenReturn(List.of());
     when(params.getSonarCloudConnections()).thenReturn(List.of());
-    var service = new SonarLintDatabaseService(database, mock(LocalOnlyIssuesRepository.class), aiCodeFixRepository, params);
+    var service = new SonarLintDatabaseService(database, mock(LocalOnlyIssuesRepository.class), mock(KnownFindingsRepository.class),
+      aiCodeFixRepository, params);
 
     assertThatThrownBy(service::postConstruct).isSameAs(failure);
     verify(database).logIfCorrupted(failure);
