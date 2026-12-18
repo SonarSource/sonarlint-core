@@ -21,6 +21,7 @@ package org.sonarsource.sonarlint.core.tracking;
 
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -48,7 +49,7 @@ class MatchingSessionPersisterTests {
   private static final Path FILE = Path.of("file.py");
   private static final Path OTHER_FILE = Path.of("other.py");
   private static final Instant INTRODUCTION_DATE = Instant.parse("2026-01-01T10:00:00Z");
-  private static final Instant FIXED_AT = Instant.parse("2026-02-03T04:05:06Z");
+  private static final Instant FIXED_AT = Instant.now().truncatedTo(ChronoUnit.SECONDS);
 
   private SonarLintDatabase db;
   private KnownFindingsRepository repo;

@@ -22,6 +22,8 @@ package mediumtest.tracking;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -36,6 +38,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.issue.RaisedFindingDto
 import org.sonarsource.sonarlint.core.rpc.protocol.client.issue.RaisedIssueDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.IssueSeverity;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
+import org.sonarsource.sonarlint.core.serverconnection.issues.KnownFindingsRepository;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
@@ -174,6 +177,24 @@ class IssueLifecycleMediumTests {
     assertThat(workspace.loadKnownIssues(baseDir.relativize(filePath)))
       .extracting(KnownFinding::getFixedAt)
       .containsOnlyNulls();
+  }
+
+  @SonarLintTest
+  void it_should_only_reuse_the_id_and_introduction_date_within_seven_days_of_a_fix(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var file = createFile(baseDir, "file.py", "# TODO try this\n");
+    var workspace = startStandalonePython(harness, baseDir, file);
+    var repository = new KnownFindingsRepository(workspace.backend().getSonarLintDatabase());
+    var original = workspace.analyzeSingleIssue(file.toUri());
+
+    repository.markAsFixed(List.of(original.getId()), Instant.now().minus(6, ChronoUnit.DAYS));
+    var recent = workspace.analyzeSingleIssue(file.toUri());
+    assertThat(recent.getId()).isEqualTo(original.getId());
+    assertThat(recent.getIntroductionDate()).isEqualTo(original.getIntroductionDate());
+
+    repository.markAsFixed(List.of(original.getId()), Instant.now().minus(8, ChronoUnit.DAYS));
+    var returning = workspace.analyzeSingleIssue(file.toUri());
+    assertThat(returning.getId()).isNotEqualTo(original.getId());
+    assertThat(returning.getIntroductionDate()).isAfter(original.getIntroductionDate());
   }
 
   @SonarLintTest

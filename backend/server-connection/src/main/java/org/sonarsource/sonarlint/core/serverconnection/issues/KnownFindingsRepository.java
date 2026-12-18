@@ -20,6 +20,7 @@
 package org.sonarsource.sonarlint.core.serverconnection.issues;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -27,6 +28,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import org.jooq.Condition;
 import org.jooq.Configuration;
 import org.jooq.Record;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
@@ -40,10 +42,18 @@ import static org.sonarsource.sonarlint.core.serverconnection.storage.InClauseCh
 
 public class KnownFindingsRepository {
 
+  private static final Duration FIXED_ISSUE_RETENTION = Duration.ofDays(7);
+
   private final SonarLintDatabase database;
 
   public KnownFindingsRepository(SonarLintDatabase database) {
     this.database = database;
+  }
+
+  public static Condition expiredFixedIssues() {
+    return KNOWN_FINDINGS.FINDING_TYPE.eq(KnownFindingType.ISSUE.name())
+      .and(KNOWN_FINDINGS.FIXED_AT.isNotNull())
+      .and(KNOWN_FINDINGS.FIXED_AT.lt(Instant.now().minus(FIXED_ISSUE_RETENTION)));
   }
 
   public void inTransaction(Consumer<KnownFindingsTransaction> work) {
@@ -110,6 +120,7 @@ public class KnownFindingsRepository {
       .selectFrom(KNOWN_FINDINGS)
       .where(KNOWN_FINDINGS.CONFIGURATION_SCOPE_ID.eq(configurationScopeId)
         .and(KNOWN_FINDINGS.IDE_RELATIVE_FILE_PATH.eq(filePath.toString()))
+        .and(expiredFixedIssues().not())
         .and(KNOWN_FINDINGS.FINDING_TYPE.eq(type.name())))
       .fetch();
     return issuesInFile.stream()

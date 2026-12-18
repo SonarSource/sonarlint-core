@@ -21,6 +21,7 @@ package org.sonarsource.sonarlint.core.serverconnection.issues;
 
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -39,13 +40,15 @@ import org.sonarsource.sonarlint.core.commons.storage.SonarLintDatabase;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 
 class KnownFindingsRepositoryTests {
 
   @RegisterExtension
   static SonarLintLogTester logTester = new SonarLintLogTester();
   private static final Instant INTRODUCTION_DATE = Instant.parse("2026-01-01T10:00:00Z");
-  private static final Instant FIXED_AT = Instant.parse("2026-02-03T04:05:06Z");
+  private static final Instant FIXED_AT = Instant.now().truncatedTo(ChronoUnit.SECONDS);
   private static final int TOO_MANY_IDS_FOR_ONE_STATEMENT = 100_000;
   private SonarLintDatabase db;
   private KnownFindingsRepository repo;
@@ -122,6 +125,26 @@ class KnownFindingsRepositoryTests {
 
     assertThat(issues).hasSize(1);
     assertThat(issues.get(0).getMessage()).isEqualTo(longMessage);
+  }
+
+  @Test
+  void should_load_active_issues_and_issues_fixed_up_to_seven_days_ago() {
+    var path = Path.of("file.py");
+    var active = newFinding(UUID.randomUUID());
+    var atCutoff = newFinding(UUID.randomUUID());
+    var expired = newFinding(UUID.randomUUID());
+    repo.storeKnownIssues("configScope", path, List.of(active, atCutoff, expired));
+    repo.markAsFixed(List.of(atCutoff.getId()), FIXED_AT);
+    repo.markAsFixed(List.of(expired.getId()), FIXED_AT.minusSeconds(1));
+
+    var now = FIXED_AT.plus(7, ChronoUnit.DAYS);
+    try (var clock = mockStatic(Instant.class, CALLS_REAL_METHODS)) {
+      clock.when(Instant::now).thenReturn(now);
+
+      assertThat(repo.loadIssuesForFile("configScope", path))
+        .extracting(KnownFinding::getId)
+        .containsExactlyInAnyOrder(active.getId(), atCutoff.getId());
+    }
   }
 
   @Test
