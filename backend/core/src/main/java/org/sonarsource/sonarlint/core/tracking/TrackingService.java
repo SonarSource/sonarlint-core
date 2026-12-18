@@ -326,8 +326,9 @@ public class TrackingService {
 
   private MatchingSession startMatchingSession(String configurationScopeId, Set<Path> fileRelativePaths, Set<URI> fileUris,
     UnaryOperator<String> fileContentProvider, Set<String> activeRuleKeys) {
+    var fixedSince = Instant.now().minus(KnownFindingsRepository.FIXED_ISSUE_RETENTION);
     var issuesByRelativePath = fileRelativePaths.stream()
-      .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadIssuesForFile(configurationScopeId, relativePath)));
+      .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadIssuesForFile(configurationScopeId, relativePath, fixedSince)));
     var hotspotsByRelativePath = fileRelativePaths.stream()
       .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadSecurityHotspotsForFile(configurationScopeId, relativePath)));
     var introductionDateProvider = getIntroductionDateProvider(configurationScopeId, fileRelativePaths, fileUris, fileContentProvider);

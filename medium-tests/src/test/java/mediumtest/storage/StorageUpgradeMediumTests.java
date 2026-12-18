@@ -20,6 +20,7 @@
 package mediumtest.storage;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import org.jooq.DSLContext;
@@ -99,7 +100,7 @@ class StorageUpgradeMediumTests {
       .extracting(LocalOnlyIssue::getRuleKey)
       .containsExactly("java:S1481");
     var knownFindingsRepository = new KnownFindingsRepository(backend.getSonarLintDatabase());
-    assertThat(knownFindingsRepository.loadIssuesForFile(CONFIG_SCOPE_ID, Path.of(KNOWN_FINDINGS_FILE)))
+    assertThat(knownFindingsRepository.loadIssuesForFile(CONFIG_SCOPE_ID, Path.of(KNOWN_FINDINGS_FILE), Instant.EPOCH))
       .extracting(KnownFinding::getServerKey, KnownFinding::getFixedAt, KnownFinding::getLastSeenBlobId, KnownFinding::isRaisedEventSent)
       .containsExactly(tuple("issueKey1", null, null, false));
     assertReadsServerData(dsl);
