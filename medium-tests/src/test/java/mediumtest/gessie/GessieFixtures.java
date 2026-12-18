@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
+import org.assertj.core.groups.Tuple;
 import org.sonarsource.sonarlint.core.commons.KnownFinding;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintBackendFixture.SonarLintBackendBuilder;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
@@ -38,7 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static utils.TrackedAnalysisWorkspace.clientFileDto;
 
-final class GessiePythonFixtures {
+final class GessieFixtures {
 
   static final String CONFIG_SCOPE_ID = "CONFIG_SCOPE_ID";
   static final String CONNECTION_ID = "connectionId";
@@ -47,7 +48,7 @@ final class GessiePythonFixtures {
   static final String TODO_RULE_KEY = "python:S1135";
   static final String TODO_MESSAGE = "Complete the task associated to this \"TODO\" comment.";
 
-  private GessiePythonFixtures() {
+  private GessieFixtures() {
   }
 
   static TrackedAnalysisWorkspace startConnectedPython(SonarLintTestHarness harness, Path baseDir, Path filePath,
@@ -78,9 +79,13 @@ final class GessiePythonFixtures {
   }
 
   static void assertKnownIssueRaisedSent(TrackedAnalysisWorkspace workspace, Path relativePath, UUID expectedId, boolean expectedRaisedEventSent) {
+    assertKnownIssuesRaisedSent(workspace, relativePath, tuple(expectedId, expectedRaisedEventSent));
+  }
+
+  static void assertKnownIssuesRaisedSent(TrackedAnalysisWorkspace workspace, Path relativePath, Tuple... expected) {
     assertThat(workspace.loadKnownIssues(relativePath))
       .extracting(KnownFinding::getId, KnownFinding::isRaisedEventSent)
-      .containsExactly(tuple(expectedId, expectedRaisedEventSent));
+      .containsExactlyInAnyOrder(expected);
   }
 
   private static void configurePythonProject(ProjectStorageBuilder project, ServerIssueBuilder... serverIssues) {

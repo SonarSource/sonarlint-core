@@ -139,21 +139,22 @@ public class LocalOnlyIssuesRepository {
     });
   }
 
-  public boolean removeIssue(UUID issueId) {
+  public boolean removeIssue(String configurationScopeId, UUID issueId) {
     var deleted = database
       .deleteFrom(LOCAL_ONLY_ISSUES)
-      .where(LOCAL_ONLY_ISSUES.ID.eq(issueId))
+      .where(LOCAL_ONLY_ISSUES.CONFIGURATION_SCOPE_ID.eq(configurationScopeId)
+        .and(LOCAL_ONLY_ISSUES.ID.eq(issueId)))
       .execute();
     return deleted > 0;
   }
 
-  public boolean removeAllIssuesForFile(String configurationScopeId, Path filePath) {
-    var deleted = database
+  public List<UUID> removeAllIssuesForFile(String configurationScopeId, Path filePath) {
+    return database
       .deleteFrom(LOCAL_ONLY_ISSUES)
       .where(LOCAL_ONLY_ISSUES.CONFIGURATION_SCOPE_ID.eq(configurationScopeId)
         .and(LOCAL_ONLY_ISSUES.SERVER_RELATIVE_PATH.eq(filePath.toString())))
-      .execute();
-    return deleted > 0;
+      .returning(LOCAL_ONLY_ISSUES.ID)
+      .fetch(LOCAL_ONLY_ISSUES.ID);
   }
 
   public Optional<LocalOnlyIssue> find(UUID issueId) {
