@@ -99,7 +99,7 @@
     <omnisharp.plugin.version>1.52.0.102286</omnisharp.plugin.version>
     <javascript.plugin.version>14.7.0.46738</javascript.plugin.version>
     <php.plugin.version>4.3.0.27406</php.plugin.version>
-    <python.plugin.version>5.33.0.48743</python.plugin.version>
+    <python.plugin.version>5.35.0.51447</python.plugin.version>
     <kotlin.plugin.version>3.14.0.11245</kotlin.plugin.version>
     <ruby.plugin.version>1.25.0.2597</ruby.plugin.version>
     <go.plugin.version>1.49.0.9582</go.plugin.version>
