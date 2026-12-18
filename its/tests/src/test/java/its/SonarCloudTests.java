@@ -86,6 +86,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.common.Tra
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.SonarCloudConnectionConfigurationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.org.GetOrganizationParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.org.ListUserOrganizationsParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.org.OrganizationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.projects.GetAllProjectsParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.projects.SonarProjectDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.validate.ValidateConnectionParams;
@@ -418,7 +419,9 @@ class SonarCloudTests extends AbstractConnectedTests {
   void downloadUserOrganizations() throws ExecutionException, InterruptedException {
     var response = backend.getConnectionService()
       .listUserOrganizations(new ListUserOrganizationsParams(Either.forLeft(new TokenDto(SONARCLOUD_TOKEN)), region)).get();
-    assertThat(response.getUserOrganizations()).hasSize(1);
+    assertThat(response.getUserOrganizations())
+      .extracting(OrganizationDto::getKey)
+      .contains(SONARCLOUD_ORGANIZATION);
   }
 
   @Test
