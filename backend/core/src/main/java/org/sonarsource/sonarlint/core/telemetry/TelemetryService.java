@@ -377,7 +377,7 @@ public class TelemetryService {
 
   @EventListener
   public void onLocalOnlyIssueStatusChanged(LocalOnlyIssueStatusChangedEvent event) {
-    issueStatusChanged(event.getIssue().getRuleKey());
+    issueStatusChanged(event.ruleKey());
   }
 
   @EventListener

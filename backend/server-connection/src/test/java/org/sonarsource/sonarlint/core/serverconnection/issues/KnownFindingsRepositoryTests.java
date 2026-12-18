@@ -408,6 +408,103 @@ class KnownFindingsRepositoryTests {
     assertThat(found).usingRecursiveComparison().isEqualTo(expected);
   }
 
+  @Test
+  void should_find_active_local_only_issues_by_ids() {
+    var path = Path.of("path");
+    var announcedId = UUID.randomUUID();
+    var unannouncedId = UUID.randomUUID();
+    var expected = List.of(localOnlyFindingWith(announcedId, null, true), localOnlyFindingWith(unannouncedId, null, false));
+    repo.storeKnownIssues("configScope", path, List.of(newLocalOnlyFinding(announcedId), newLocalOnlyFinding(unannouncedId)));
+    repo.markRaisedEventSent(List.of(announcedId));
+
+    var found = repo.findActiveLocalOnlyIssuesByIds("configScope", List.of(announcedId, unannouncedId));
+
+    assertThat(found).usingRecursiveComparison().ignoringCollectionOrder().isEqualTo(expected);
+  }
+
+  @Test
+  void should_return_empty_when_finding_active_local_only_issues_for_empty_ids() {
+    repo.storeKnownIssues("configScope", Path.of("path"), List.of(newLocalOnlyFinding(UUID.randomUUID())));
+
+    var found = repo.findActiveLocalOnlyIssuesByIds("configScope", List.of());
+
+    assertThat(found).isEmpty();
+  }
+
+  @Test
+  void should_return_empty_when_no_local_only_issue_matches_ids() {
+    repo.storeKnownIssues("configScope", Path.of("path"), List.of(newLocalOnlyFinding(UUID.randomUUID())));
+
+    var found = repo.findActiveLocalOnlyIssuesByIds("configScope", List.of(UUID.randomUUID()));
+
+    assertThat(found).isEmpty();
+  }
+
+  @Test
+  void should_ignore_local_only_issues_in_another_configuration_scope() {
+    var id = UUID.randomUUID();
+    repo.storeKnownIssues("otherScope", Path.of("path"), List.of(newLocalOnlyFinding(id)));
+
+    var found = repo.findActiveLocalOnlyIssuesByIds("configScope", List.of(id));
+
+    assertThat(found).isEmpty();
+  }
+
+  @Test
+  void should_ignore_security_hotspots_when_finding_active_local_only_issues_by_ids() {
+    var id = UUID.randomUUID();
+    repo.storeKnownSecurityHotspots("configScope", Path.of("path"), List.of(newLocalOnlyFinding(id)));
+
+    var found = repo.findActiveLocalOnlyIssuesByIds("configScope", List.of(id));
+
+    assertThat(found).isEmpty();
+  }
+
+  @Test
+  void should_ignore_fixed_issues_when_finding_active_local_only_issues_by_ids() {
+    var id = UUID.randomUUID();
+    repo.storeKnownIssues("configScope", Path.of("path"), List.of(newLocalOnlyFinding(id)));
+    repo.markAsFixed(List.of(id), FIXED_AT);
+
+    var found = repo.findActiveLocalOnlyIssuesByIds("configScope", List.of(id));
+
+    assertThat(found).isEmpty();
+  }
+
+  @Test
+  void should_ignore_server_matched_issues_when_finding_active_local_only_issues_by_ids() {
+    var id = UUID.randomUUID();
+    repo.storeKnownIssues("configScope", Path.of("path"), List.of(newFinding(id)));
+
+    var found = repo.findActiveLocalOnlyIssuesByIds("configScope", List.of(id));
+
+    assertThat(found).isEmpty();
+  }
+
+  @Test
+  void should_return_only_matching_active_local_only_issues_when_mixed_with_unknown_ids() {
+    var knownId = UUID.randomUUID();
+    var expected = List.of(localOnlyFindingWith(knownId, null, false));
+    repo.storeKnownIssues("configScope", Path.of("path"), List.of(newLocalOnlyFinding(knownId)));
+
+    var found = repo.findActiveLocalOnlyIssuesByIds("configScope", List.of(UUID.randomUUID(), knownId));
+
+    assertThat(found).usingRecursiveComparison().isEqualTo(expected);
+  }
+
+  @Test
+  void should_find_active_local_only_issues_across_chunks_when_there_are_too_many_ids_for_one_statement() {
+    var path = Path.of("path");
+    var firstId = UUID.randomUUID();
+    var lastId = UUID.randomUUID();
+    var expected = List.of(localOnlyFindingWith(firstId, null, false), localOnlyFindingWith(lastId, null, false));
+    repo.storeKnownIssues("configScope", path, List.of(newLocalOnlyFinding(firstId), newLocalOnlyFinding(lastId)));
+
+    var found = repo.findActiveLocalOnlyIssuesByIds("configScope", idsAround(firstId, lastId));
+
+    assertThat(found).usingRecursiveComparison().ignoringCollectionOrder().isEqualTo(expected);
+  }
+
   private static List<KnownFinding> storeHotspotAndMarkAsFixed(KnownFindingsTransaction tx, Path path, UUID hotspotId, UUID issueId) {
     tx.storeKnownSecurityHotspots("configScope", path, List.of(newFinding(hotspotId)));
     return tx.markAsFixed(List.of(issueId), FIXED_AT);
@@ -437,6 +534,14 @@ class KnownFindingsRepositoryTests {
 
   private static KnownFinding findingWith(UUID id, Instant fixedAt, boolean raisedEventSent) {
     return KnownFinding.fromStorage(id, "serverKey", null, null, "rule:key", "message", INTRODUCTION_DATE, fixedAt, null, raisedEventSent);
+  }
+
+  private static KnownFinding newLocalOnlyFinding(UUID id) {
+    return KnownFinding.forStorage(id, null, null, null, "rule:key", "message", INTRODUCTION_DATE, null);
+  }
+
+  private static KnownFinding localOnlyFindingWith(UUID id, Instant fixedAt, boolean raisedEventSent) {
+    return KnownFinding.fromStorage(id, null, null, null, "rule:key", "message", INTRODUCTION_DATE, fixedAt, null, raisedEventSent);
   }
 
 }

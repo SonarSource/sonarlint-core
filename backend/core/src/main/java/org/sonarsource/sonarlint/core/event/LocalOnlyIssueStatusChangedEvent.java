@@ -19,16 +19,8 @@
  */
 package org.sonarsource.sonarlint.core.event;
 
-import org.sonarsource.sonarlint.core.commons.LocalOnlyIssue;
+import java.util.UUID;
+import org.sonarsource.sonarlint.core.commons.Transition;
 
-public class LocalOnlyIssueStatusChangedEvent {
-  private final LocalOnlyIssue issue;
-
-  public LocalOnlyIssueStatusChangedEvent(LocalOnlyIssue issue) {
-    this.issue = issue;
-  }
-
-  public LocalOnlyIssue getIssue() {
-    return issue;
-  }
+public record LocalOnlyIssueStatusChangedEvent(String configurationScopeId, UUID issueId, String ruleKey, Transition transition) {
 }
