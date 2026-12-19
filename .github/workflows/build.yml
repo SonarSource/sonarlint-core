@@ -308,6 +308,12 @@ jobs:
           list-suites: failed
           list-tests: failed
           fail-on-empty: false
+      - name: Record SonarQube bundled plugins on failure
+        if: failure()
+        shell: bash
+        run: |
+          find its/tests/target -path '*/sonarqube-*/lib/extensions/*.jar' -type f -exec sha256sum {} + > its/tests/target/sonarqube-bundled-plugins.txt || true
+          find its/tests/target -path '*/sonarqube-*/lib/extensions/*.jar' -type f -exec ls -l {} + >> its/tests/target/sonarqube-bundled-plugins.txt || true
       - name: Upload failure diagnostics
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -316,6 +322,8 @@ jobs:
           path: |
             **/target/surefire-reports/**
             **/target/failsafe-reports/**
+            its/tests/target/**/sonarqube-*/logs/**
+            its/tests/target/sonarqube-bundled-plugins.txt
       - name: debug
         if: failure()
         shell: bash
