@@ -21,11 +21,13 @@ package org.sonarsource.sonarlint.core.fs;
 
 import java.net.URI;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -45,6 +47,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class ClientFileSystemServiceTests {
+
+  private final List<ClientFileSystemService> services = new ArrayList<>();
+
+  @AfterEach
+  void tearDown() {
+    services.forEach(ClientFileSystemService::shutdown);
+  }
 
   @Test
   void should_prefer_an_exact_match_over_an_escaped_alias(@TempDir Path dir) {
@@ -83,10 +92,11 @@ class ClientFileSystemServiceTests {
       .isEqualTo(Map.of("scope", Set.of(escaped)));
   }
 
-  private static ClientFileSystemService index(URI... uris) {
+  private ClientFileSystemService index(URI... uris) {
     var client = mock(SonarLintRpcClient.class);
     when(client.listFiles(any())).thenReturn(CompletableFuture.completedFuture(new ListFilesResponse(List.of())));
     var service = new ClientFileSystemService(client, mock(ApplicationEventPublisher.class), mock(OpenFilesRepository.class), mock(TelemetryService.class));
+    services.add(service);
     var files = Arrays.stream(uris)
       .map(uri -> new ClientFileDto(uri, Path.of("probe"), "scope", false, null, null, null, null, true))
       .toList();
