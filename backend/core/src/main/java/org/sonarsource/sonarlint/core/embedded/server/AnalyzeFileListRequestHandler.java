@@ -46,6 +46,7 @@ import org.sonarsource.sonarlint.core.commons.api.TextRange;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.analysis.AnalysisService;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
+import org.sonarsource.sonarlint.core.commons.util.FileUtils;
 import org.sonarsource.sonarlint.core.fs.ClientFileSystemService;
 import org.sonarsource.sonarlint.core.tracking.TaintVulnerabilityTrackingService;
 
@@ -134,9 +135,10 @@ public class AnalyzeFileListRequestHandler implements HttpRequestHandler {
   }
 
   private Stream<RawFindingResponse> getTaintsAsRawFindings(String configScopeId, Set<URI> files, SonarLintCancelMonitor cancelMonitor) {
+    var paths = files.stream().map(FileUtils::getFilePathFromUri).collect(Collectors.toSet());
     return taintService.listAll(configScopeId, true, cancelMonitor)
       .stream()
-      .filter(taint -> files.contains(taint.getIdeFilePath().toUri()))
+      .filter(taint -> paths.contains(taint.getIdeFilePath().toAbsolutePath()))
       .map(taint -> {
         var isMqrMode = taint.getSeverityMode().isRight();
         var textRange = taint.getTextRange();

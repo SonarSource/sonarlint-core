@@ -25,6 +25,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
@@ -62,12 +63,13 @@ class AnalyzeFileListMediumTests {
   private final Gson gson = new Gson();
 
   @SonarLintTest
-  void it_should_analyze_single_file_and_return_issues_and_taints(SonarLintTestHarness harness, @TempDir Path baseDir) throws Exception {
-    var inputFile1 = prepareJavaInputFile(baseDir);
+  void it_should_return_issues_and_taints_for_an_escaped_client_uri(SonarLintTestHarness harness, @TempDir Path baseDir) throws Exception {
+    var inputFile1 = prepareJavaInputFile(Files.createDirectories(baseDir.resolve("(app)")));
 
+    var escapedUri = URI.create(inputFile1.toUri().toString().replace("(app)", "%28app%29"));
     var fakeClient = harness.newFakeClient()
       .withInitialFs(CONFIG_SCOPE_ID, List.of(
-        new ClientFileDto(inputFile1.toUri(), baseDir.relativize(inputFile1), CONFIG_SCOPE_ID, false, null, inputFile1, null,
+        new ClientFileDto(escapedUri, baseDir.relativize(inputFile1), CONFIG_SCOPE_ID, false, null, inputFile1, null,
           Language.JAVA, true)
       ))
       .build();
@@ -125,15 +127,16 @@ class AnalyzeFileListMediumTests {
   }
 
   @SonarLintTest
-  void it_should_analyze_multiple_files_and_return_issues(SonarLintTestHarness harness, @TempDir Path baseDir) throws Exception {
+  void it_should_analyze_both_literal_and_escaped_client_uris(SonarLintTestHarness harness, @TempDir Path baseDir) throws Exception {
     var inputFile1 = prepareJavaInputFile(baseDir);
-    var inputFile2 = prepareJavaInputFile2(baseDir);
+    var inputFile2 = prepareJavaInputFile2(Files.createDirectories(baseDir.resolve("@slot")));
 
+    var escapedUri = URI.create(inputFile2.toUri().toString().replace("@slot", "%40slot"));
     var fakeClient = harness.newFakeClient()
       .withInitialFs(CONFIG_SCOPE_ID, List.of(
         new ClientFileDto(inputFile1.toUri(), baseDir.relativize(inputFile1), CONFIG_SCOPE_ID, false, null, inputFile1, null,
           Language.JAVA, true),
-        new ClientFileDto(inputFile2.toUri(), baseDir.relativize(inputFile2), CONFIG_SCOPE_ID, false, null, inputFile2, null,
+        new ClientFileDto(escapedUri, baseDir.relativize(inputFile2), CONFIG_SCOPE_ID, false, null, inputFile2, null,
           Language.JAVA, true)
       ))
       .build();

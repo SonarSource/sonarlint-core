@@ -23,9 +23,9 @@ import java.net.URI;
 import java.nio.charset.Charset;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -226,9 +226,21 @@ public class ClientFileSystemService {
   }
 
   public Map<String, Set<URI>> groupFilesByConfigScope(Set<URI> fileUris) {
-    return fileUris.stream()
-      .map(filesByUri::get)
-      .filter(Objects::nonNull)
+    var matches = new ArrayList<ClientFile>();
+    var missingPaths = new HashSet<String>();
+    for (var uri : fileUris) {
+      var file = filesByUri.get(uri);
+      if (file != null) {
+        matches.add(file);
+      } else if (isLocalFile(uri)) {
+        missingPaths.add(uri.getPath());
+      }
+    }
+
+    if (!missingPaths.isEmpty()) {
+      addFilesWithEquivalentPaths(missingPaths, matches);
+    }
+    return matches.stream()
       .collect(Collectors.groupingBy(
         ClientFile::getConfigScopeId,
         Collectors.mapping(
@@ -236,6 +248,25 @@ public class ClientFileSystemService {
           Collectors.toSet()
         )
       ));
+  }
+
+  // VS Code escapes characters such as parentheses and @ that Path.toUri() leaves literal.
+  // Compare decoded paths once for the whole batch, but keep the indexed URI for analysis.
+  private void addFilesWithEquivalentPaths(Set<String> missingPaths, List<ClientFile> matches) {
+    for (var file : filesByUri.values()) {
+      var uri = file.getUri();
+      if (isLocalFile(uri) && missingPaths.remove(uri.getPath())) {
+        matches.add(file);
+        if (missingPaths.isEmpty()) {
+          return;
+        }
+      }
+    }
+  }
+
+  private static boolean isLocalFile(URI uri) {
+    return "file".equalsIgnoreCase(uri.getScheme()) && !uri.isOpaque() && uri.getAuthority() == null
+      && uri.getQuery() == null && uri.getFragment() == null;
   }
 
 }
