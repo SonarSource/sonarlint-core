@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -46,6 +47,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
+import static com.github.tomakehurst.wiremock.client.WireMock.moreThanOrExactly;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
@@ -178,11 +180,14 @@ class GessieIntegrationMediumTests {
 
     service.issueStatusChanged(List.of(issueChange()), () -> {});
     var request = postRequestedFor(urlEqualTo(IDE_ENDPOINT)).withRequestBody(batch);
-    await().untilAsserted(() -> gessieEndpointMock.verify(1, request));
+    // On a loaded machine the retry may legitimately be sent before the shutdown starts, so do not expect exactly one request.
+    await().untilAsserted(() -> gessieEndpointMock.verify(moreThanOrExactly(1), request));
     service.shutdown();
+    var shutdownReturnedAt = Instant.now();
 
-    // Keep the HTTP client open past Retry-After to catch any surviving scheduled POST.
-    await().during(3, TimeUnit.SECONDS).untilAsserted(() -> gessieEndpointMock.verify(1, request));
+    // Keep the HTTP client open past Retry-After to catch any surviving scheduled POST: nothing may be sent once shutdown returned.
+    await().during(3, TimeUnit.SECONDS).untilAsserted(() -> assertThat(gessieEndpointMock.findAll(request))
+      .noneMatch(sent -> sent.getLoggedDate().toInstant().isAfter(shutdownReturnedAt)));
   }
 
   private static GessieService issueEventService(SonarLintTestHarness harness) {
