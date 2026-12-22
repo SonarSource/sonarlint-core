@@ -19,6 +19,7 @@
  */
 package org.sonarsource.sonarlint.core.test.utils.plugins.src;
 
+import java.util.List;
 import org.sonar.api.Plugin;
 
 public class DefaultPlugin implements Plugin {
@@ -26,5 +27,13 @@ public class DefaultPlugin implements Plugin {
   public void define(Context context) {
     context.addExtension(DefaultRulesDefinition.class);
     context.addExtension(DefaultSensor.class);
+    context.addExtensions(List.of(additionalExtensions()));
+  }
+
+  /**
+   * Overridden when generating the plugin, see {@link org.sonarsource.sonarlint.core.test.utils.plugins.SonarPluginBuilder#withExtension(Class)}
+   */
+  private static Object[] additionalExtensions() {
+    return new Object[0];
   }
 }

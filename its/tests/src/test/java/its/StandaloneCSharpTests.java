@@ -44,8 +44,8 @@ import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.Initialize
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.LanguageSpecificRequirements;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.issue.RaisedIssueDto;
 
-import static its.StandaloneTests.IT_CLIENT_INFO;
-import static its.StandaloneTests.IT_TELEMETRY_ATTRIBUTES;
+import static its.AbstractConnectedTests.IT_CLIENT_INFO;
+import static its.AbstractConnectedTests.IT_TELEMETRY_ATTRIBUTES;
 import static its.utils.AnalysisUtils.analyzeFile;
 import static its.utils.AnalysisUtils.analyzeUntilIssuesAreRaised;
 import static its.utils.AnalysisUtils.registerFiles;

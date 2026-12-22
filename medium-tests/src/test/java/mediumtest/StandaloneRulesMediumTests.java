@@ -19,9 +19,12 @@
  */
 package mediumtest;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import mediumtest.analysis.sensor.GlobalRulesDefinition;
+import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.GetStandaloneRuleDescriptionParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.ImpactDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.ListAllStandaloneRulesDefinitionsResponse;
@@ -39,6 +42,7 @@ import utils.TestPlugin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.sonarsource.sonarlint.core.test.utils.plugins.SonarPluginBuilder.newSonarPlugin;
 
 class StandaloneRulesMediumTests {
 
@@ -73,6 +77,32 @@ class StandaloneRulesMediumTests {
         false,
         List.of(),
         "**.api.**");
+  }
+
+  @SonarLintTest
+  void it_should_return_param_definitions_of_all_types(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var plugin = newSonarPlugin("xml")
+      .withRulesDefinition(GlobalRulesDefinition.class)
+      .generate(baseDir);
+    var backend = harness.newBackend()
+      .withStandaloneEmbeddedPlugin(plugin)
+      .withEnabledLanguageInStandaloneMode(Language.XML)
+      .start();
+
+    var allRules = listAllStandaloneRulesDefinitions(backend).getRulesByKey();
+
+    assertThat(allRules).containsOnlyKeys("global:inc");
+    assertThat(allRules.get("global:inc").getParamsByKey().values())
+      .extracting(RuleParamDefinitionDto::getKey, RuleParamDefinitionDto::getType, RuleParamDefinitionDto::isMultiple, RuleParamDefinitionDto::getPossibleValues)
+      .containsExactlyInAnyOrder(
+        tuple("stringParam", RuleParamType.STRING, false, List.of()),
+        tuple("textParam", RuleParamType.TEXT, false, List.of()),
+        tuple("boolParam", RuleParamType.BOOLEAN, false, List.of()),
+        tuple("intParam", RuleParamType.INTEGER, false, List.of()),
+        tuple("floatParam", RuleParamType.FLOAT, false, List.of()),
+        tuple("enumParam", RuleParamType.STRING, false, List.of("enum1", "enum2", "enum3")),
+        tuple("enumListParam", RuleParamType.STRING, true, List.of("list1", "list2", "list3")),
+        tuple("multipleIntegersParam", RuleParamType.INTEGER, true, List.of("80", "120", "160")));
   }
 
   @SonarLintTest
