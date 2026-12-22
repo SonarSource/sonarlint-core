@@ -32,7 +32,8 @@ public enum IssueStatus {
   @CheckForNull
   public static IssueStatus parse(String stringRepresentation) {
     return switch (stringRepresentation) {
-      // ACCEPTED transition leads to WONTFIX status on server so we are not making difference between them.
+      // Legacy `resolution` values, as returned by the batch/issues endpoint (SonarQube Cloud).
+      // Accepting an issue sets its resolution to WONTFIX on the server, so we do not make a difference between them.
       case "WONTFIX" -> IssueStatus.ACCEPT;
       case "FALSE-POSITIVE" -> IssueStatus.FALSE_POSITIVE;
       default -> null;
