@@ -53,6 +53,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.awaitility.Awaitility.await;
 
 @ExtendWith(SystemStubsExtension.class)
@@ -182,6 +183,9 @@ class GessieIntegrationMediumTests {
     var request = postRequestedFor(urlEqualTo(IDE_ENDPOINT)).withRequestBody(batch);
     // On a loaded machine the retry may legitimately be sent before the shutdown starts, so do not expect exactly one request.
     await().untilAsserted(() -> gessieEndpointMock.verify(moreThanOrExactly(1), request));
+    // Attempts allowed: the first one plus 2 retries. If all were already sent, no retry is pending and the test would check nothing.
+    var attemptsSentBeforeShutdown = gessieEndpointMock.findAll(request).size();
+    assumeTrue(attemptsSentBeforeShutdown < 3, "all attempts were sent before the shutdown started, there is no retry left to cancel");
     service.shutdown();
     var shutdownReturnedAt = Instant.now();
 
