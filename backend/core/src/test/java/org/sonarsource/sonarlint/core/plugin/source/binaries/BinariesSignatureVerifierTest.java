@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 
@@ -81,6 +82,15 @@ class BinariesSignatureVerifierTest {
 
     // Verify it fails with a nonexistent signature path
     assertThat(underTest.verify(jarPath, "ondemand/sonar-cpp-plugin-nonexistent.jar.asc")).isFalse();
+  }
+
+  /**
+   * Fails when an analyzer is bumped to a version signed with a key that is not bundled: its download would be rejected.
+   */
+  @ParameterizedTest
+  @EnumSource(value = BinariesArtifact.class, mode = EnumSource.Mode.EXCLUDE, names = {"JS", "OMNISHARP"})
+  void should_bundle_the_public_key_of_every_bundled_signature(BinariesArtifact artifact) {
+    assertThat(underTest.hasPublicKeyFor(artifact.signatureResourcePath())).isTrue();
   }
 
   private Path createMinimalPluginJar(String pluginKey, String pluginVersion) throws IOException {

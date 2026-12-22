@@ -23,18 +23,19 @@ import java.io.BufferedInputStream;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import javax.annotation.CheckForNull;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.openpgp.PGPCompressedData;
 import org.bouncycastle.openpgp.PGPException;
 import org.bouncycastle.openpgp.PGPObjectFactory;
 import org.bouncycastle.openpgp.PGPPublicKey;
 import org.bouncycastle.openpgp.PGPPublicKeyRingCollection;
+import org.bouncycastle.openpgp.PGPSignature;
 import org.bouncycastle.openpgp.PGPSignatureList;
 import org.bouncycastle.openpgp.PGPUtil;
 import org.bouncycastle.openpgp.operator.jcajce.JcaKeyFingerprintCalculator;
@@ -102,15 +103,30 @@ public class BinariesSignatureVerifier {
     return keyRings;
   }
 
-  private InputStream loadBundledSignature(String signatureResourcePath) {
-    return getClass().getClassLoader().getResourceAsStream(signatureResourcePath);
+  /**
+   * Whether the bundled signature was made with one of the bundled public keys. Unlike {@link #verify(Path, String)}, this
+   * does not need the signed file.
+   */
+  boolean hasPublicKeyFor(String signatureResourcePath) {
+    var keyRings = loadPublicKeyRings();
+    if (keyRings == null) {
+      return false;
+    }
+    try {
+      var signature = readBundledSignature(signatureResourcePath);
+      return signature != null && findPublicKey(keyRings, signature.getKeyID()) != null;
+    } catch (IOException | PGPException e) {
+      LOG.error("Error reading PGP signature", e);
+      return false;
+    }
   }
 
-  private boolean verifyPgpSignature(Path dataFile, String signatureResourcePath, List<PGPPublicKeyRingCollection> keyRings) {
-    try (var signatureStream = loadBundledSignature(signatureResourcePath)) {
+  @CheckForNull
+  private PGPSignature readBundledSignature(String signatureResourcePath) throws IOException, PGPException {
+    try (var signatureStream = getClass().getClassLoader().getResourceAsStream(signatureResourcePath)) {
       if (signatureStream == null) {
         LOG.error("Could not find bundled signature at resource path: {}", signatureResourcePath);
-        return false;
+        return null;
       }
 
       try (var decoderStream = PGPUtil.getDecoderStream(new BufferedInputStream(signatureStream))) {
@@ -120,28 +136,37 @@ public class BinariesSignatureVerifier {
         var signatureList = extractSignatureList(pgpFact);
         if (signatureList == null || signatureList.isEmpty()) {
           LOG.error("No signatures found in signature file");
-          return false;
+          return null;
         }
-
-        var signature = signatureList.get(0);
-        var publicKey = findPublicKey(keyRings, signature.getKeyID());
-        if (publicKey == null) {
-          LOG.error("Public key not found for signature keyID={}", signature.getKeyID());
-          return false;
-        }
-
-        signature.init(new JcaPGPContentVerifierBuilderProvider().setProvider(BOUNCY_CASTLE_PROVIDER), publicKey);
-
-        try (var dataIn = new FileInputStream(dataFile.toFile())) {
-          var buffer = new byte[8192];
-          int bytesRead;
-          while ((bytesRead = dataIn.read(buffer)) != -1) {
-            signature.update(buffer, 0, bytesRead);
-          }
-        }
-
-        return signature.verify();
+        return signatureList.get(0);
       }
+    }
+  }
+
+  private boolean verifyPgpSignature(Path dataFile, String signatureResourcePath, List<PGPPublicKeyRingCollection> keyRings) {
+    try {
+      var signature = readBundledSignature(signatureResourcePath);
+      if (signature == null) {
+        return false;
+      }
+
+      var publicKey = findPublicKey(keyRings, signature.getKeyID());
+      if (publicKey == null) {
+        LOG.error("Public key not found for signature keyID={}", signature.getKeyID());
+        return false;
+      }
+
+      signature.init(new JcaPGPContentVerifierBuilderProvider().setProvider(BOUNCY_CASTLE_PROVIDER), publicKey);
+
+      try (var dataIn = new FileInputStream(dataFile.toFile())) {
+        var buffer = new byte[8192];
+        int bytesRead;
+        while ((bytesRead = dataIn.read(buffer)) != -1) {
+          signature.update(buffer, 0, bytesRead);
+        }
+      }
+
+      return signature.verify();
     } catch (IOException | PGPException e) {
       LOG.error("Error verifying PGP signature", e);
       return false;
