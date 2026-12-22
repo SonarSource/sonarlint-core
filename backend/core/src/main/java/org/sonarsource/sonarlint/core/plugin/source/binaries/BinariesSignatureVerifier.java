@@ -115,14 +115,14 @@ public class BinariesSignatureVerifier {
     try {
       var signature = readBundledSignature(signatureResourcePath);
       return signature != null && findPublicKey(keyRings, signature.getKeyID()) != null;
-    } catch (IOException | PGPException e) {
+    } catch (IOException e) {
       LOG.error("Error reading PGP signature", e);
       return false;
     }
   }
 
   @CheckForNull
-  private PGPSignature readBundledSignature(String signatureResourcePath) throws IOException, PGPException {
+  private PGPSignature readBundledSignature(String signatureResourcePath) throws IOException {
     try (var signatureStream = getClass().getClassLoader().getResourceAsStream(signatureResourcePath)) {
       if (signatureStream == null) {
         LOG.error("Could not find bundled signature at resource path: {}", signatureResourcePath);
