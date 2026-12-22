@@ -1316,6 +1316,7 @@ public class ServerFixture {
                   Issues.Issue.newBuilder()
                     .setKey(issue.getKey()).setRule(issue.getRule()).setCreationDate(issue.getCreationDate()).setMessage(issue.getMessage())
                     .setTextRange(issue.getTextRange()).setComponent(issue.getComponent())
+                    .setIssueStatus(issue.getIssueStatus())
                     .addAllImpacts(issue.getImpactsList().stream().map(i -> Common.Impact.newBuilder()
                       .setSoftwareQuality(i.getSoftwareQuality())
                       .setSeverity(i.getSeverity())
@@ -1343,7 +1344,8 @@ public class ServerFixture {
                 .addIssues(
                   Issues.Issue.newBuilder()
                     .setKey(issue.getKey()).setRule(issue.getRule()).setCreationDate(issue.getCreationDate()).setMessage(issue.getMessage())
-                    .setTextRange(issue.getTextRange()).setComponent(issue.getComponent()).setType(issue.getType()).build())
+                    .setTextRange(issue.getTextRange()).setComponent(issue.getComponent()).setType(issue.getType())
+                    .setIssueStatus(issue.getIssueStatus()).build())
                 .addAllComponents(
                   issuesPerFilePath.keySet().stream().map(issues -> Issues.Component.newBuilder().setPath(issues).setKey(projectKey + ":" + issues).build()).toList())
                 .setRules(Issues.SearchWsResponse.newBuilder().getRulesBuilder().addRules(Common.Rule.newBuilder().setKey(issue.getRule()).build()))
