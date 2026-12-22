@@ -109,7 +109,7 @@ class ConnectionSyncMediumTests {
     var server = harness.newFakeSonarQubeServer()
       .withProject("projectKey",
         project -> project.withBranch("main",
-          branch -> branch.withTaintIssue("issueKey", "rule:key", "message", "author", "file/path", "OPEN", null, introductionDate, new TextRange(1, 2, 3, 4),
+          branch -> branch.withTaintIssue("issueKey", "rule:key", "message", "author", "file/path", "OPEN", introductionDate, new TextRange(1, 2, 3, 4),
             RuleType.VULNERABILITY)))
       .start();
 

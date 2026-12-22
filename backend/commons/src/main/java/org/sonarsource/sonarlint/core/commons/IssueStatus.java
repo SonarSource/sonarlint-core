@@ -33,8 +33,23 @@ public enum IssueStatus {
   public static IssueStatus parse(String stringRepresentation) {
     return switch (stringRepresentation) {
       // ACCEPTED transition leads to WONTFIX status on server so we are not making difference between them.
-      case "WONTFIX", "ACCEPT" -> IssueStatus.ACCEPT;
+      case "WONTFIX" -> IssueStatus.ACCEPT;
       case "FALSE-POSITIVE" -> IssueStatus.FALSE_POSITIVE;
+      default -> null;
+    };
+  }
+
+  /**
+   * Parses the {@code issueStatus} field of api/issues/search (SonarQube Server 10.4+, SonarQube Cloud).
+   * Possible values, as serialized by the server from {@code org.sonar.api.issue.IssueStatus}:
+   * OPEN, CONFIRMED, FALSE_POSITIVE, ACCEPTED, FIXED on SonarQube Server 2025.1, plus IN_SANDBOX and DEFERRED on SonarQube Cloud.
+   * Only FALSE_POSITIVE and ACCEPTED are resolutions that SonarLint tracks, any other value returns null.
+   */
+  @CheckForNull
+  public static IssueStatus parseIssueStatus(String issueStatus) {
+    return switch (issueStatus) {
+      case "ACCEPTED" -> IssueStatus.ACCEPT;
+      case "FALSE_POSITIVE" -> IssueStatus.FALSE_POSITIVE;
       default -> null;
     };
   }

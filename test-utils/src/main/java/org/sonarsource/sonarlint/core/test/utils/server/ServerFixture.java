@@ -59,6 +59,7 @@ import javax.annotation.Nullable;
 import org.apache.commons.lang3.StringUtils;
 import org.sonarsource.sonarlint.core.commons.HotspotReviewStatus;
 import org.sonarsource.sonarlint.core.commons.ImpactSeverity;
+import org.sonarsource.sonarlint.core.commons.IssueStatus;
 import org.sonarsource.sonarlint.core.commons.RuleKey;
 import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.SoftwareQuality;
@@ -558,9 +559,14 @@ public class ServerFixture {
           return this;
         }
 
+        /**
+         * @param issueStatus value of the {@code issueStatus} field of api/issues/search: OPEN, CONFIRMED, FALSE_POSITIVE, ACCEPTED, FIXED, ...
+         */
         public ServerProjectBranchBuilder withTaintIssue(String issueKey, String ruleKey, String message, String author, String filePath,
-          String status, String resolution, Instant introductionDate, TextRange textRange, RuleType ruleType) {
-          this.taintIssues.add(new ServerIssue(issueKey, ruleKey, message, author, filePath, status, resolution, introductionDate, textRange, ruleType));
+          String issueStatus, Instant introductionDate, TextRange textRange, RuleType ruleType) {
+          var taintIssue = new ServerIssue(issueKey, ruleKey, message, author, filePath, null, null, introductionDate, textRange, ruleType);
+          taintIssue.issueStatus = issueStatus;
+          this.taintIssues.add(taintIssue);
           return this;
         }
 
@@ -608,6 +614,8 @@ public class ServerFixture {
           private final String filePath;
           private final String status;
           private final String resolution;
+          // only used by api/issues/search, which replaced status and resolution with issueStatus
+          private String issueStatus;
           private final Instant introductionDate;
           private final TextRange textRange;
           private final RuleType ruleType;
@@ -631,7 +639,7 @@ public class ServerFixture {
             this.manualSeverity = true;
           }
 
-          private ServerIssue(String issueKey, String ruleKey, String message, String author, String filePath, String status,
+          private ServerIssue(String issueKey, String ruleKey, String message, String author, String filePath, @Nullable String status,
             @Nullable String resolution, Instant introductionDate, TextRange textRange, RuleType ruleType) {
             this.issueKey = issueKey;
             this.ruleKey = ruleKey;
@@ -653,7 +661,7 @@ public class ServerFixture {
           }
 
           public boolean isResolved() {
-            return StringUtils.isNotEmpty(resolution);
+            return issueStatus != null ? IssueStatus.parseIssueStatus(issueStatus) != null : StringUtils.isNotEmpty(resolution);
           }
         }
       }
@@ -1344,7 +1352,8 @@ public class ServerFixture {
       AbstractServerBuilder.ServerProjectBuilder.ServerProjectBranchBuilder pullRequestOrBranch) {
       return Stream.concat(pullRequestOrBranch.issues.stream(), pullRequestOrBranch.taintIssues.stream())
         .collect(groupingBy(AbstractServerBuilder.ServerProjectBuilder.ServerProjectBranchBuilder.ServerIssue::getFilePath,
-          mapping(issue -> Issues.Issue.newBuilder()
+          mapping(issue -> {
+            var builder = Issues.Issue.newBuilder()
             .setKey(issue.issueKey)
             .setComponent(projectKey + ":" + issue.filePath)
             .setRule(issue.ruleKey)
@@ -1356,14 +1365,17 @@ public class ServerFixture {
               .setEndOffset(issue.textRange.getEndLineOffset())
               .build())
             .setCreationDate(DATETIME_FORMATTER.format(issue.introductionDate))
-            .setStatus(issue.status)
             .setAssignee(issue.author)
             .setType(Common.RuleType.valueOf(issue.ruleType.name()))
             .addAllImpacts(issue.impacts.entrySet().stream().map(i -> Common.Impact.newBuilder()
               .setSoftwareQuality(Common.SoftwareQuality.valueOf(i.getKey().name()))
               .setSeverity(Common.ImpactSeverity.valueOf(i.getValue().name()))
-              .build()).toList())
-            .build(), toList())));
+              .build()).toList());
+            if (issue.issueStatus != null) {
+              builder.setIssueStatus(issue.issueStatus);
+            }
+            return builder.build();
+          }, toList())));
     }
 
     private void registerApiHotspotsPullResponses() {
