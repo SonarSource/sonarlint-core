@@ -104,7 +104,7 @@ class HotspotApiNotFoundSynchronizationMediumTests {
 
   private static ServerProjectBranchBuilder withIssueAndTaint(ServerProjectBranchBuilder branch, String issueKey, String taintKey) {
     return branch
-      .withIssue(issueKey, "java:S2094", "msg", "author", "file/path", "OPEN", null, Instant.now(), new TextRange(1, 0, 3, 4))
+      .withIssue(issueKey, "java:S2094", "msg", "author", "file/path", "OPEN", Instant.now(), new TextRange(1, 0, 3, 4))
       .withTaintIssue(taintKey, "rule:key", "message", "author", "file/path", "OPEN", Instant.now(), new TextRange(1, 2, 3, 4), RuleType.VULNERABILITY);
   }
 

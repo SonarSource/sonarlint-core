@@ -67,6 +67,7 @@ import org.sonarqube.ws.client.WsClient;
 import org.sonarqube.ws.client.WsClientFactories;
 import org.sonarqube.ws.client.WsRequest;
 import org.sonarqube.ws.client.WsResponse;
+import org.sonarqube.ws.client.issues.DoTransitionRequest;
 import org.sonarqube.ws.client.issues.SearchRequest;
 import org.sonarqube.ws.client.settings.ResetRequest;
 import org.sonarqube.ws.client.settings.SetRequest;
@@ -97,8 +98,10 @@ import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.Initialize
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.LanguageSpecificRequirements;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.SonarCloudAlternativeEnvironmentDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.SonarQubeCloudRegionDto;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.issue.ResolutionStatus;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.GetEffectiveRuleDetailsParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.tracking.ListAllParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.tracking.TaintVulnerabilityDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.issue.RaisedIssueDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.log.LogParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.CleanCodeAttribute;
@@ -650,6 +653,30 @@ class SonarCloudTests extends AbstractConnectedTests {
       assertThat(flow.getLocations().getFirst().getTextRange().getHash()).isEqualTo(hash("statement.executeQuery(query)"));
       assertThat(flow.getLocations().getLast().getTextRange().getHash()).isIn(hash("request.getParameter(\"user\")"),
         hash("request.getParameter(\"pass\")"));
+    }
+
+    @Test
+    void taint_vulnerability_marked_as_false_positive_on_server_is_resolved() {
+      var configScopeId = "taint_vulnerability_marked_as_false_positive_on_server_is_resolved";
+      var taints = await().atMost(2, TimeUnit.MINUTES).until(
+        () -> adminWsClient.issues().search(new SearchRequest().setTypes(List.of("VULNERABILITY")).setComponentKeys(List.of(projectKey(PROJECT_KEY_JAVA_TAINT)))).getIssuesList(),
+        issues -> issues.size() == 1);
+      var issueKey = taints.getFirst().getKey();
+
+      // The tests of this class share the same project, so the taint vulnerability is only resolved for the duration of this test
+      adminWsClient.issues().doTransition(new DoTransitionRequest().setIssue(issueKey).setTransition("falsepositive"));
+      try {
+        openBoundConfigurationScope(configScopeId, PROJECT_KEY_JAVA_TAINT);
+        waitForAnalysisToBeReady(configScopeId);
+
+        // the taint search request of SonarQube Cloud returns the resolution in the issueStatus field
+        await().atMost(1, TimeUnit.MINUTES).untilAsserted(() -> assertThat(
+          backend.getTaintVulnerabilityTrackingService().listAll(new ListAllParams(configScopeId, true)).get().getTaintVulnerabilities())
+          .extracting(TaintVulnerabilityDto::getSonarServerKey, TaintVulnerabilityDto::isResolved, TaintVulnerabilityDto::getResolutionStatus)
+          .containsExactly(tuple(issueKey, true, ResolutionStatus.FALSE_POSITIVE)));
+      } finally {
+        adminWsClient.issues().doTransition(new DoTransitionRequest().setIssue(issueKey).setTransition("reopen"));
+      }
     }
   }
 

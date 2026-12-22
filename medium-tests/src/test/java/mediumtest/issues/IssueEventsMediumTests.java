@@ -303,7 +303,7 @@ class IssueEventsMediumTests {
             .withBranch(branchName,
               branch -> branch.withIssue(serverIssueKey, "java:S2094", "Remove this empty class, write its code or make it an \"interface\".",
                 "author", baseDir.relativize(filePath).toString(), "1356c67d7ad1638d816bfb822dd2c25d", Batch.Severity.MAJOR, RuleType.CODE_SMELL,
-                "OPEN", null, introductionDate, new TextRange(1, 13, 1, 16))))
+                "OPEN", introductionDate, new TextRange(1, 13, 1, 16))))
         .start();
       var backend = harness.newBackend()
         .withEnabledLanguageInStandaloneMode(JS)
@@ -366,7 +366,7 @@ class IssueEventsMediumTests {
             .withBranch(branchName,
               branch -> branch.withIssue(serverIssueKey, "java:S2094", "Remove this empty class, write its code or make it an \"interface\".",
                 "author", baseDir.relativize(filePath).toString(), "1356c67d7ad1638d816bfb822dd2c25d", Batch.Severity.MAJOR, RuleType.CODE_SMELL,
-                "OPEN", null, introductionDate, new TextRange(1, 13, 1, 16))))
+                "OPEN", introductionDate, new TextRange(1, 13, 1, 16))))
         .start();
       var backend = harness.newBackend()
         .withEnabledLanguageInStandaloneMode(JS)
@@ -425,7 +425,7 @@ class IssueEventsMediumTests {
             .withBranch(branchName,
               branch -> branch.withIssue(serverIssueKey, "java:S2094", "Remove this empty class, write its code or make it an \"interface\".",
                 "author", baseDir.relativize(filePath).toString(), "1356c67d7ad1638d816bfb822dd2c25d", Batch.Severity.MAJOR, RuleType.CODE_SMELL,
-                "OPEN", null, introductionDate, new TextRange(1, 13, 1, 16), Map.of(SoftwareQuality.MAINTAINABILITY, ImpactSeverity.LOW))))
+                "OPEN", introductionDate, new TextRange(1, 13, 1, 16), Map.of(SoftwareQuality.MAINTAINABILITY, ImpactSeverity.LOW))))
         .start();
       var backend = harness.newBackend()
         .withEnabledLanguageInStandaloneMode(JS)
@@ -490,7 +490,7 @@ class IssueEventsMediumTests {
             .withBranch(branchName,
               branch -> branch.withIssue(serverIssueKey, "java:S2094", "Remove this empty class, write its code or make it an \"interface\".",
                 "author", baseDir.relativize(filePath).toString(), "1356c67d7ad1638d816bfb822dd2c25d", Batch.Severity.MAJOR, RuleType.CODE_SMELL,
-                "OPEN", null, introductionDate, new TextRange(1, 13, 1, 16))))
+                "OPEN", introductionDate, new TextRange(1, 13, 1, 16))))
         .start();
       var backend = harness.newBackend()
         .withEnabledLanguageInStandaloneMode(JS)

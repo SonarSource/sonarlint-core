@@ -159,7 +159,7 @@ class IssueTrackingMediumTests {
       .withProject("projectKey", project -> project.withBranch("main", branch -> branch
         .withIssue("uuid", "java:S1134", message, "author", ideFilePath, "395d7a96efa8afd1b66ab6b680d0e637", Batch.Severity.BLOCKER,
           org.sonarsource.sonarlint.core.commons.RuleType.BUG,
-          "OPEN", null, Instant.ofEpochMilli(123456789L), new TextRange(2, 0, 2, 16))))
+          "OPEN", Instant.ofEpochMilli(123456789L), new TextRange(2, 0, 2, 16))))
       .withQualityProfile("qp", qualityProfile -> qualityProfile.withLanguage("java")
         .withActiveRule(ruleKey, activeRule -> activeRule.withSeverity(IssueSeverity.MAJOR)))
       .start();
@@ -214,10 +214,10 @@ class IssueTrackingMediumTests {
       .withProject("projectKey", project -> project.withBranch("main", branch -> branch
         .withIssue("uuid1", "java:S1134", message, "author", ideFilePath, "395d7a96efa8afd1b66ab6b680d0e637", Batch.Severity.BLOCKER,
           org.sonarsource.sonarlint.core.commons.RuleType.BUG,
-          "OPEN", null, Instant.now().minus(1, ChronoUnit.DAYS), new TextRange(1, 0, 1, 16))
+          "OPEN", Instant.now().minus(1, ChronoUnit.DAYS), new TextRange(1, 0, 1, 16))
         .withIssue("uuid2", "java:S1134", message, "author", ideFilePath, "395d7a96efa8afd1b66ab6b680d0e637", Batch.Severity.BLOCKER,
           org.sonarsource.sonarlint.core.commons.RuleType.BUG,
-          "OPEN", null, Instant.now().plus(1, ChronoUnit.DAYS), new TextRange(2, 0, 2, 16))))
+          "OPEN", Instant.now().plus(1, ChronoUnit.DAYS), new TextRange(2, 0, 2, 16))))
       .withQualityProfile("qp", qualityProfile -> qualityProfile.withLanguage("java")
         .withActiveRule(ruleKey, activeRule -> activeRule.withSeverity(IssueSeverity.MAJOR)))
       .start();
@@ -346,7 +346,7 @@ class IssueTrackingMediumTests {
       .withProject("projectKey", project -> project.withBranch("main", branch -> branch
         .withIssue("uuid", "java:S1192", message, "author", ideFilePath, "395d7a96efa8afd1b66ab6b680d0e637", Batch.Severity.BLOCKER,
           org.sonarsource.sonarlint.core.commons.RuleType.BUG,
-          "OPEN", null, Instant.ofEpochMilli(123456789L), new TextRange(5, 12, 5, 21))))
+          "OPEN", Instant.ofEpochMilli(123456789L), new TextRange(5, 12, 5, 21))))
       .withQualityProfile("qp", qualityProfile -> qualityProfile.withLanguage("java")
         .withActiveRule(ruleKey, activeRule -> activeRule.withSeverity(IssueSeverity.MAJOR)))
       .start();
@@ -420,7 +420,7 @@ class IssueTrackingMediumTests {
       .withProject("projectKey", project -> project.withBranch("main", branch -> branch
         .withIssue("uuid", "java:S1134", message, "author", ideFilePath, "395d7a96efa8afd1b66ab6b680d0e637", Batch.Severity.BLOCKER,
           org.sonarsource.sonarlint.core.commons.RuleType.BUG,
-          "OPEN", null, Instant.ofEpochMilli(123456789L), new TextRange(1, 0, 1, 16))))
+          "OPEN", Instant.ofEpochMilli(123456789L), new TextRange(1, 0, 1, 16))))
       .withQualityProfile("qp", qualityProfile -> qualityProfile.withLanguage("java")
         .withActiveRule(ruleKey, activeRule -> activeRule.withSeverity(IssueSeverity.MAJOR)))
       .start();
@@ -468,7 +468,7 @@ class IssueTrackingMediumTests {
       .withProject("projectKey", project -> project.withBranch("main", branch -> branch
         .withIssue("uuid", "java:S1134", message, "author", ideFilePath, "395d7a96efa8afd1b66ab6b680d0e637", Batch.Severity.BLOCKER,
           org.sonarsource.sonarlint.core.commons.RuleType.BUG,
-          "OPEN", null, Instant.ofEpochMilli(123456789L), new TextRange(2, 0, 2, 16))))
+          "OPEN", Instant.ofEpochMilli(123456789L), new TextRange(2, 0, 2, 16))))
       .withQualityProfile("qp", qualityProfile -> qualityProfile.withLanguage("java")
         .withActiveRule(ruleKey, activeRule -> activeRule.withSeverity(IssueSeverity.MAJOR)))
       .start();
