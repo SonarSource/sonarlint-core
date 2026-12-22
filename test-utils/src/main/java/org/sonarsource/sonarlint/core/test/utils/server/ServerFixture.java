@@ -661,7 +661,10 @@ public class ServerFixture {
           }
 
           public boolean isResolved() {
-            return issueStatus != null ? IssueStatus.parseIssueStatus(issueStatus) != null : StringUtils.isNotEmpty(resolution);
+            if (issueStatus != null) {
+              return IssueStatus.parseIssueStatus(issueStatus) != null;
+            }
+            return StringUtils.isNotEmpty(resolution);
           }
         }
       }
