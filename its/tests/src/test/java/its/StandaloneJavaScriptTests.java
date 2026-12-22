@@ -41,8 +41,8 @@ import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.HttpConfig
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.issue.RaisedIssueDto;
 
-import static its.StandaloneTests.IT_CLIENT_INFO;
-import static its.StandaloneTests.IT_TELEMETRY_ATTRIBUTES;
+import static its.AbstractConnectedTests.IT_CLIENT_INFO;
+import static its.AbstractConnectedTests.IT_TELEMETRY_ATTRIBUTES;
 import static its.utils.AnalysisUtils.analyzeUntilIssuesAreRaised;
 import static its.utils.AnalysisUtils.registerFiles;
 import static org.assertj.core.api.Assertions.assertThat;

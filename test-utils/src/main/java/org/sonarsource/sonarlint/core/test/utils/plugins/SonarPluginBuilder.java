@@ -21,14 +21,23 @@ package org.sonarsource.sonarlint.core.test.utils.plugins;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.jar.Attributes;
 import java.util.jar.Manifest;
 import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.description.type.TypeDescription;
+import net.bytebuddy.implementation.Implementation;
+import net.bytebuddy.implementation.bytecode.collection.ArrayFactory;
+import net.bytebuddy.implementation.bytecode.constant.ClassConstant;
+import net.bytebuddy.implementation.bytecode.member.MethodReturn;
 import org.sonar.api.batch.sensor.Sensor;
 import org.sonar.api.server.rule.RulesDefinition;
 import org.sonarsource.sonarlint.core.test.utils.plugins.src.DefaultPlugin;
 import org.sonarsource.sonarlint.core.test.utils.plugins.src.DefaultRulesDefinition;
 import org.sonarsource.sonarlint.core.test.utils.plugins.src.DefaultSensor;
+
+import static net.bytebuddy.matcher.ElementMatchers.named;
 
 public class SonarPluginBuilder {
 
@@ -42,6 +51,7 @@ public class SonarPluginBuilder {
   private Class<? extends Sensor> sensorClass = DefaultSensor.class;
 
   private Class<? extends RulesDefinition> rulesDefinitionClass = DefaultRulesDefinition.class;
+  private final List<Class<?>> extensionClasses = new ArrayList<>();
   private final String pluginKey;
 
   private SonarPluginBuilder(String pluginKey) {
@@ -58,10 +68,21 @@ public class SonarPluginBuilder {
     return this;
   }
 
+  /**
+   * Registers any other extension, e.g. a component annotated with {@code @SonarLintSide}. Unlike the sensor and the rules definition,
+   * the class keeps its name, so that other classes of the plugin can depend on it.
+   */
+  public SonarPluginBuilder withExtension(Class<?> extensionClass) {
+    this.extensionClasses.add(extensionClass);
+    return this;
+  }
+
   public Path generate(Path folder) {
     var pluginPath = folder.resolve("my.jar");
     try (var pluginClass = new ByteBuddy()
       .redefine(DefaultPlugin.class)
+      .method(named("additionalExtensions"))
+      .intercept(returnClasses(extensionClasses))
       .make();
       var sensorType = new ByteBuddy()
         .redefine(sensorClass)
@@ -74,11 +95,25 @@ public class SonarPluginBuilder {
       pluginClass.toJar(pluginPath.toFile(), generateManifest());
       sensorType.inject(pluginPath.toFile());
       rulesDefinitionType.inject(pluginPath.toFile());
+      for (var extensionClass : extensionClasses) {
+        try (var extensionType = new ByteBuddy().redefine(extensionClass).make()) {
+          extensionType.inject(pluginPath.toFile());
+        }
+      }
     } catch (IOException exception) {
       throw new IllegalStateException("Error when generating the plugin", exception);
     }
 
     return pluginPath;
+  }
+
+  private static Implementation returnClasses(List<Class<?>> classes) {
+    var classConstants = classes.stream()
+      .map(c -> ClassConstant.of(TypeDescription.ForLoadedType.of(c)))
+      .toList();
+    var array = ArrayFactory.forType(TypeDescription.ForLoadedType.of(Object.class).asGenericType())
+      .withValues(classConstants);
+    return new Implementation.Simple(array, MethodReturn.REFERENCE);
   }
 
   private Manifest generateManifest() {
