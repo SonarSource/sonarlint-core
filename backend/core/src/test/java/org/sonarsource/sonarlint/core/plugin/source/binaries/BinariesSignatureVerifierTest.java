@@ -20,6 +20,7 @@
 package org.sonarsource.sonarlint.core.plugin.source.binaries;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.jar.Attributes;
@@ -27,12 +28,12 @@ import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -86,18 +87,19 @@ class BinariesSignatureVerifierTest {
   }
 
   /**
-   * The file is not the published one, so it is always rejected. It must be rejected for that reason only: a signed artifact
-   * whose bundled signature or public key is missing logs another error, as happens after a bump to a version signed with a
-   * key that is not bundled. A ZIP plugin is checked against its bundled hash, and reports the mismatch.
+   * Checks what is bundled for the pinned versions against the published files: fails for instance after a bump to a version
+   * signed with a key that is not bundled. It downloads hundreds of megabytes, so it only runs on CI.
    */
   @ParameterizedTest
   @EnumSource(BinariesArtifact.class)
-  void should_have_everything_bundled_to_check_the_integrity_of_every_artifact(BinariesArtifact artifact) throws IOException {
-    var file = Files.writeString(tempDir.resolve("plugin.jar"), "not the published file");
+  @EnabledIfEnvironmentVariable(named = "CI", matches = "true")
+  void should_accept_the_published_file_of_every_pinned_artifact(BinariesArtifact artifact) throws IOException {
+    var file = tempDir.resolve("plugin.jar");
+    try (var published = URI.create(artifact.downloadUrl()).toURL().openStream()) {
+      Files.copy(published, file);
+    }
 
-    assertThat(underTest.verify(file, artifact)).isFalse();
-
-    assertThat(logTester.logs(LogOutput.Level.ERROR)).allMatch(log -> log.startsWith("Integrity check failed"));
+    assertThat(underTest.verify(file, artifact)).isTrue();
   }
 
   private Path createMinimalPluginJar(String pluginKey, String pluginVersion) throws IOException {
