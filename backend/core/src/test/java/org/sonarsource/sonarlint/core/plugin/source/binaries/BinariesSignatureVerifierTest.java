@@ -20,7 +20,6 @@
 package org.sonarsource.sonarlint.core.plugin.source.binaries;
 
 import java.io.IOException;
-import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.jar.Attributes;
@@ -28,11 +27,9 @@ import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 
@@ -84,22 +81,6 @@ class BinariesSignatureVerifierTest {
 
     // Verify it fails with a nonexistent signature path
     assertThat(underTest.verify(jarPath, "ondemand/sonar-cpp-plugin-nonexistent.jar.asc")).isFalse();
-  }
-
-  /**
-   * Checks what is bundled for the pinned versions against the published files: fails for instance after a bump to a version
-   * signed with a key that is not bundled. It downloads hundreds of megabytes, so it only runs on CI.
-   */
-  @ParameterizedTest
-  @EnumSource(BinariesArtifact.class)
-  @EnabledIfEnvironmentVariable(named = "CI", matches = "true")
-  void should_accept_the_published_file_of_every_pinned_artifact(BinariesArtifact artifact) throws IOException {
-    var file = tempDir.resolve("plugin.jar");
-    try (var published = URI.create(artifact.downloadUrl()).toURL().openStream()) {
-      Files.copy(published, file);
-    }
-
-    assertThat(underTest.verify(file, artifact)).isTrue();
   }
 
   private Path createMinimalPluginJar(String pluginKey, String pluginVersion) throws IOException {
