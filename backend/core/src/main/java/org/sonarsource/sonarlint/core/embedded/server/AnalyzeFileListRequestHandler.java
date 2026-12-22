@@ -105,7 +105,7 @@ public class AnalyzeFileListRequestHandler implements HttpRequestHandler {
   private AnalyzeFileListResult analyze(AnalyzeFileListRequest request) {
     var cancelMonitor = new SonarLintCancelMonitor();
     var filePaths = request.fileAbsolutePaths.stream()
-      .map(path -> Paths.get(path).toUri().normalize())
+      .map(path -> Paths.get(path).toAbsolutePath().normalize())
       .collect(Collectors.toSet());
 
     LOG.debug("Analyzing list of {} files: {}", filePaths.size(), filePaths);

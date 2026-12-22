@@ -25,6 +25,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import javax.annotation.Nullable;
 import org.apache.commons.compress.utils.FileNameUtils;
@@ -105,6 +106,19 @@ public class ClientFile {
 
   public URI getUri() {
     return uri;
+  }
+
+  @Nullable
+  Path getLocalPath() {
+    if (!"file".equalsIgnoreCase(uri.getScheme()) || uri.isOpaque() || uri.getAuthority() != null
+      || uri.getQuery() != null || uri.getFragment() != null) {
+      return null;
+    }
+    try {
+      return fsPath != null ? fsPath : FileUtils.getFilePathFromUri(uri);
+    } catch (InvalidPathException e) {
+      return null;
+    }
   }
 
   public boolean isDirty() {

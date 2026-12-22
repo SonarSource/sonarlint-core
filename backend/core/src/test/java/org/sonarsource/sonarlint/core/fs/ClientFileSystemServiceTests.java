@@ -21,7 +21,6 @@ package org.sonarsource.sonarlint.core.fs;
 
 import java.net.URI;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -48,59 +47,57 @@ import static org.mockito.Mockito.when;
 
 class ClientFileSystemServiceTests {
 
-  private final List<ClientFileSystemService> services = new ArrayList<>();
+  private final SonarLintRpcClient client = mock(SonarLintRpcClient.class);
+  private final ClientFileSystemService service = new ClientFileSystemService(client, mock(ApplicationEventPublisher.class),
+    mock(OpenFilesRepository.class), mock(TelemetryService.class));
 
   @AfterEach
   void tearDown() {
-    services.forEach(ClientFileSystemService::shutdown);
+    service.shutdown();
   }
 
   @Test
   void should_prefer_an_exact_match_over_an_escaped_alias(@TempDir Path dir) {
-    var requested = dir.resolve("@slot").toUri();
-    var service = index(requested, URI.create(requested.toString().replace("@slot", "%40slot")));
+    var requested = dir.resolve("@slot");
+    index(requested.toUri(), URI.create(requested.toUri().toString().replace("@slot", "%40slot")));
 
-    assertThat(service.groupFilesByConfigScope(Set.of(requested))).isEqualTo(Map.of("scope", Set.of(requested)));
+    assertThat(service.groupFilesByConfigScope(Set.of(requested))).isEqualTo(Map.of("scope", Set.of(requested.toUri())));
   }
 
   @Test
   void should_keep_the_indexed_uri_and_ignore_unknown_files_in_a_batch(@TempDir Path dir) {
-    var requested = dir.resolve("(group)").toUri();
-    var escaped = URI.create(requested.toString().replace("(group)", "%28group%29"));
-    var service = index(escaped, dir.resolve("unrelated").toUri());
+    var requested = dir.resolve("(group)");
+    var escaped = URI.create(requested.toUri().toString().replace("(group)", "%28group%29"));
+    index(escaped, dir.resolve("unrelated").toUri());
 
-    assertThat(service.groupFilesByConfigScope(Set.of(requested, dir.resolve("unknown").toUri())))
+    assertThat(service.groupFilesByConfigScope(Set.of(requested, dir.resolve("unknown"))))
       .isEqualTo(Map.of("scope", Set.of(escaped)));
   }
 
   @ParameterizedTest
   @ValueSource(strings = {"untitled:/C:/probe", "file:probe", "file:///C:/bad%00path", "file://host/C:/probe", "file:///C:/probe?q", "file:///C:/probe#fragment"})
   void should_ignore_uris_that_do_not_identify_a_local_path(String value) {
-    var other = URI.create(value);
-    var local = URI.create("file:///C:/probe");
+    index(URI.create(value));
 
-    assertThat(index(other).groupFilesByConfigScope(Set.of(local))).isEmpty();
-    assertThat(index(local).groupFilesByConfigScope(Set.of(other))).isEmpty();
+    var local = Path.of(URI.create("file:///C:/probe"));
+    assertThat(service.groupFilesByConfigScope(Set.of(local))).isEmpty();
   }
 
   @Test
   @EnabledOnOs(OS.WINDOWS)
   void should_match_a_lowercase_drive_letter_in_an_escaped_client_uri() {
     var escaped = URI.create("file:///c:/%40slot/probe.ts");
+    index(escaped);
 
-    assertThat(index(escaped).groupFilesByConfigScope(Set.of(URI.create("file:///C:/@slot/probe.ts"))))
+    assertThat(service.groupFilesByConfigScope(Set.of(Path.of("C:/@slot/probe.ts"))))
       .isEqualTo(Map.of("scope", Set.of(escaped)));
   }
 
-  private ClientFileSystemService index(URI... uris) {
-    var client = mock(SonarLintRpcClient.class);
+  private void index(URI... uris) {
     when(client.listFiles(any())).thenReturn(CompletableFuture.completedFuture(new ListFilesResponse(List.of())));
-    var service = new ClientFileSystemService(client, mock(ApplicationEventPublisher.class), mock(OpenFilesRepository.class), mock(TelemetryService.class));
-    services.add(service);
     var files = Arrays.stream(uris)
       .map(uri -> new ClientFileDto(uri, Path.of("probe"), "scope", false, null, null, null, null, true))
       .toList();
     service.didUpdateFileSystem(new DidUpdateFileSystemParams(files, List.of(), List.of()));
-    return service;
   }
 }
