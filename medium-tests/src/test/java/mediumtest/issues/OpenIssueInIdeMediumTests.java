@@ -524,14 +524,14 @@ class OpenIssueInIdeMediumTests {
         project -> {
           project.withProjectName(SONAR_PROJECT_NAME).withPullRequest("1234",
             pullRequest -> (ServerFixture.AbstractServerBuilder.ServerProjectBuilder.ServerProjectPullRequestBuilder) pullRequest
-              .withIssue(PR_ISSUE_KEY, RULE_KEY, "msg", "author", "file/path", "OPEN", "", ISSUE_INTRODUCTION_DATE,
+              .withIssue(PR_ISSUE_KEY, RULE_KEY, "msg", "author", "file/path", "OPEN", ISSUE_INTRODUCTION_DATE,
                 new TextRange(1, 0, 3, 4))
               .withSourceFile("projectKey:file/path", sourceFile -> sourceFile.withCode("source\ncode\nfile\nfive\nlines")));
           return project.withBranch("branchName",
             branch -> {
-              branch.withIssue(ISSUE_KEY, RULE_KEY, "msg", "author", "file/path", "OPEN", "", ISSUE_INTRODUCTION_DATE,
+              branch.withIssue(ISSUE_KEY, RULE_KEY, "msg", "author", "file/path", "OPEN", ISSUE_INTRODUCTION_DATE,
                 new TextRange(1, 0, 3, 4));
-              branch.withIssue(FILE_LEVEL_ISSUE_KEY, RULE_KEY, "msg", "author", "file/path", "OPEN", "", ISSUE_INTRODUCTION_DATE,
+              branch.withIssue(FILE_LEVEL_ISSUE_KEY, RULE_KEY, "msg", "author", "file/path", "OPEN", ISSUE_INTRODUCTION_DATE,
                 new TextRange(0, 0, 0, 0));
               return branch.withSourceFile("projectKey:file/path", sourceFile -> sourceFile.withCode("source\ncode\nfile\nfive\nlines"));
             });

@@ -181,13 +181,13 @@ class TaintVulnerabilitiesMediumTests {
   @SonarLintTest
   void it_should_refresh_taint_vulnerabilities_when_requested(SonarLintTestHarness harness) {
     var serverWithATaint = harness.newFakeSonarQubeServer()
-      .withProject("projectKey", project -> project.withBranch("main", branch -> branch.withTaintIssue("oldIssueKey", "rule:key", "message", "author", "file/path", "OPEN", null,
+      .withProject("projectKey", project -> project.withBranch("main", branch -> branch.withTaintIssue("oldIssueKey", "rule:key", "message", "author", "file/path", "OPEN",
         Instant.now(), new TextRange(1, 2, 3, 4), RuleType.VULNERABILITY)))
       .start();
     var newestIntroductionDate = Instant.now().truncatedTo(ChronoUnit.MILLIS);
     var serverWithAnotherTaint = harness.newFakeSonarQubeServer()
       .withProject("projectKey",
-        project -> project.withBranch("main", branch -> branch.withTaintIssue("anotherIssueKey", "rule:key", "message", "author", "file/path", "OPEN", null,
+        project -> project.withBranch("main", branch -> branch.withTaintIssue("anotherIssueKey", "rule:key", "message", "author", "file/path", "OPEN",
           newestIntroductionDate, new TextRange(1, 2, 3, 4), RuleType.VULNERABILITY)))
       .start();
     var backend = harness.newBackend()

@@ -132,12 +132,11 @@ public class TaintIssueDownloader {
     var impacts = taintVulnerabilityFromWs.getImpactsList().stream()
       .map(i -> Map.entry(parseProtoSoftwareQuality(i), parseProtoImpactSeverity(i)))
       .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-    var resolution = taintVulnerabilityFromWs.getResolution();
-    var resolutionStatus = IssueStatus.parse(resolution);
+    var resolutionStatus = IssueStatus.parseIssueStatus(taintVulnerabilityFromWs.getIssueStatus());
     return new ServerTaintIssue(
       UUID.randomUUID(),
       taintVulnerabilityFromWs.getKey(),
-      !resolution.isEmpty(),
+      resolutionStatus != null,
       resolutionStatus,
       ruleKey.toString(),
       primaryLocation.message(),

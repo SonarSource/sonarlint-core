@@ -45,8 +45,8 @@ message Issue {
   optional string hash = 31;
   optional sonarqube.ws.commons.TextRange textRange = 9;
   repeated sonarqube.ws.commons.Flow flows = 10;
-  optional string resolution = 11;
-  optional string status = 12;
+  // fields 11 (resolution) and 12 (status) are deprecated on the server, replaced by issueStatus (43)
+  reserved 11, 12;
   optional string message = 13;
   optional string assignee = 15;
   // the transitions allowed for the requesting user.
@@ -58,7 +58,8 @@ message Issue {
   optional sonarqube.ws.commons.CleanCodeAttribute cleanCodeAttribute = 40;
   // skipping unused field cleanCodeAttributeCategory = 41;
   repeated sonarqube.ws.commons.Impact impacts = 42;
-
+  // replaces the deprecated resolution and status fields (SonarQube Server 10.4+)
+  optional string issueStatus = 43;
 }
 
 message Transitions {

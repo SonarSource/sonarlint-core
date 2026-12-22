@@ -56,7 +56,6 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
-import org.apache.commons.lang3.StringUtils;
 import org.sonarsource.sonarlint.core.commons.HotspotReviewStatus;
 import org.sonarsource.sonarlint.core.commons.ImpactSeverity;
 import org.sonarsource.sonarlint.core.commons.RuleKey;
@@ -529,26 +528,30 @@ public class ServerFixture {
         }
 
         public ServerProjectBranchBuilder withIssue(String issueKey) {
-          return withIssue(issueKey, "ruleKey", "message", "author", "filePath", "OPEN", null, Instant.now(),
-            new TextRange(1, 2, 3, 4));
+          return withIssue(issueKey, "ruleKey", "message", "author", "filePath", "OPEN", Instant.now(), new TextRange(1, 2, 3, 4));
         }
 
+        /**
+         * @param issueStatus value of the {@code issueStatus} field of the server: OPEN, CONFIRMED, FALSE_POSITIVE, ACCEPTED or FIXED
+         */
         public ServerProjectBranchBuilder withIssue(String issueKey, String ruleKey, String message, String author, String filePath,
-          String status, @Nullable String resolution, Instant creationDate, TextRange textRange) {
-          this.issues.add(new ServerIssue(issueKey, ruleKey, message, author, filePath, status, resolution, creationDate, textRange, RuleType.BUG));
+          String issueStatus, Instant creationDate, TextRange textRange) {
+          this.issues.add(new ServerIssue(issueKey, ruleKey, filePath, issueStatus, creationDate, textRange, RuleType.BUG).withMessage(message).withAuthor(author));
           return this;
         }
 
         public ServerProjectBranchBuilder withIssue(String issueKey, String ruleKey, String message, String author, String filePath,
-          String hash, Batch.Severity severity, RuleType ruleType, String status, String resolution, Instant creationDate, TextRange textRange) {
-          this.issues.add(new ServerIssue(issueKey, ruleKey, message, author, filePath, status, resolution, creationDate, textRange, ruleType, hash, severity));
+          String hash, Batch.Severity severity, RuleType ruleType, String issueStatus, Instant creationDate, TextRange textRange) {
+          this.issues.add(new ServerIssue(issueKey, ruleKey, filePath, issueStatus, creationDate, textRange, ruleType).withMessage(message).withAuthor(author)
+            .withManualSeverity(hash, severity));
           return this;
         }
 
         public ServerProjectBranchBuilder withIssue(String issueKey, String ruleKey, String message, String author, String filePath,
-          String hash, Batch.Severity severity, RuleType ruleType, String status, String resolution, Instant creationDate, TextRange textRange,
+          String hash, Batch.Severity severity, RuleType ruleType, String issueStatus, Instant creationDate, TextRange textRange,
           Map<SoftwareQuality, ImpactSeverity> impacts) {
-          this.issues.add(new ServerIssue(issueKey, ruleKey, message, author, filePath, status, resolution, creationDate, textRange, ruleType, hash, severity, impacts));
+          this.issues.add(new ServerIssue(issueKey, ruleKey, filePath, issueStatus, creationDate, textRange, ruleType).withMessage(message).withAuthor(author)
+            .withManualSeverity(hash, severity).withImpacts(impacts));
           return this;
         }
 
@@ -558,9 +561,12 @@ public class ServerFixture {
           return this;
         }
 
+        /**
+         * @param issueStatus value of the {@code issueStatus} field of the server: OPEN, CONFIRMED, FALSE_POSITIVE, ACCEPTED or FIXED
+         */
         public ServerProjectBranchBuilder withTaintIssue(String issueKey, String ruleKey, String message, String author, String filePath,
-          String status, String resolution, Instant introductionDate, TextRange textRange, RuleType ruleType) {
-          this.taintIssues.add(new ServerIssue(issueKey, ruleKey, message, author, filePath, status, resolution, introductionDate, textRange, ruleType));
+          String issueStatus, Instant introductionDate, TextRange textRange, RuleType ruleType) {
+          this.taintIssues.add(new ServerIssue(issueKey, ruleKey, filePath, issueStatus, introductionDate, textRange, ruleType).withMessage(message).withAuthor(author));
           return this;
         }
 
@@ -601,51 +607,69 @@ public class ServerFixture {
         }
 
         protected static class ServerIssue {
+          // Legacy 'status' and 'resolution' values of an issue, indexed by the 'issueStatus' that replaced them
+          private static final Map<String, LegacyStatus> LEGACY_STATUS_BY_ISSUE_STATUS = Map.of(
+            "OPEN", new LegacyStatus("OPEN", null),
+            "CONFIRMED", new LegacyStatus("CONFIRMED", null),
+            "FALSE_POSITIVE", new LegacyStatus("RESOLVED", "FALSE-POSITIVE"),
+            "ACCEPTED", new LegacyStatus("RESOLVED", "WONTFIX"),
+            "FIXED", new LegacyStatus("CLOSED", "FIXED"));
+          private static final Set<String> RESOLVED_ISSUE_STATUSES = Set.of("FALSE_POSITIVE", "ACCEPTED");
+
           private final String issueKey;
           private final String ruleKey;
-          private final String message;
-          private final String author;
           private final String filePath;
-          private final String status;
-          private final String resolution;
+          private final String issueStatus;
           private final Instant introductionDate;
           private final TextRange textRange;
           private final RuleType ruleType;
-          private String hash;
-          private Batch.Severity severity;
+          private String message = "message";
+          private String author = "author";
+          private String hash = "hash";
+          private Batch.Severity severity = Batch.Severity.BLOCKER;
           private boolean manualSeverity = false;
-          private Map<SoftwareQuality, ImpactSeverity> impacts;
+          private Map<SoftwareQuality, ImpactSeverity> impacts = Collections.emptyMap();
 
-          private ServerIssue(String issueKey, String ruleKey, String message, String author, String filePath, String status,
-            String resolution, Instant introductionDate, TextRange textRange, RuleType ruleType, String hash, Batch.Severity severity,
-            Map<SoftwareQuality, ImpactSeverity> impacts) {
-            this(issueKey, ruleKey, message, author, filePath, status, resolution, introductionDate, textRange, ruleType, hash, severity);
-            this.impacts = impacts;
-          }
-
-          private ServerIssue(String issueKey, String ruleKey, String message, String author, String filePath, String status,
-            @Nullable String resolution, Instant introductionDate, TextRange textRange, RuleType ruleType, String hash, Batch.Severity severity) {
-            this(issueKey, ruleKey, message, author, filePath, status, resolution, introductionDate, textRange, ruleType);
-            this.hash = hash;
-            this.severity = severity;
-            this.manualSeverity = true;
-          }
-
-          private ServerIssue(String issueKey, String ruleKey, String message, String author, String filePath, String status,
-            @Nullable String resolution, Instant introductionDate, TextRange textRange, RuleType ruleType) {
+          private ServerIssue(String issueKey, String ruleKey, String filePath, String issueStatus, Instant introductionDate, TextRange textRange, RuleType ruleType) {
+            if (!LEGACY_STATUS_BY_ISSUE_STATUS.containsKey(issueStatus)) {
+              throw new IllegalArgumentException("Unsupported issue status '" + issueStatus + "', expected one of " + LEGACY_STATUS_BY_ISSUE_STATUS.keySet());
+            }
             this.issueKey = issueKey;
             this.ruleKey = ruleKey;
-            this.message = message;
-            this.author = author;
             this.filePath = filePath;
-            this.status = status;
-            this.resolution = resolution;
+            this.issueStatus = issueStatus;
             this.introductionDate = introductionDate;
             this.textRange = textRange;
             this.ruleType = ruleType;
-            this.hash = "hash";
-            this.severity = Batch.Severity.BLOCKER;
-            this.impacts = Collections.emptyMap();
+          }
+
+          private ServerIssue withMessage(String message) {
+            this.message = message;
+            return this;
+          }
+
+          private ServerIssue withAuthor(String author) {
+            this.author = author;
+            return this;
+          }
+
+          private ServerIssue withManualSeverity(String hash, Batch.Severity severity) {
+            this.hash = hash;
+            this.severity = severity;
+            this.manualSeverity = true;
+            return this;
+          }
+
+          private ServerIssue withImpacts(Map<SoftwareQuality, ImpactSeverity> impacts) {
+            this.impacts = impacts;
+            return this;
+          }
+
+          /**
+           * The batch/issues API still exposes the deprecated 'status' and 'resolution' instead of 'issueStatus'.
+           */
+          private LegacyStatus legacyStatus() {
+            return LEGACY_STATUS_BY_ISSUE_STATUS.get(issueStatus);
           }
 
           public String getFilePath() {
@@ -653,7 +677,10 @@ public class ServerFixture {
           }
 
           public boolean isResolved() {
-            return StringUtils.isNotEmpty(resolution);
+            return RESOLVED_ISSUE_STATUSES.contains(issueStatus);
+          }
+
+          private record LegacyStatus(String status, @Nullable String resolution) {
           }
         }
       }
@@ -1289,6 +1316,7 @@ public class ServerFixture {
                   Issues.Issue.newBuilder()
                     .setKey(issue.getKey()).setRule(issue.getRule()).setCreationDate(issue.getCreationDate()).setMessage(issue.getMessage())
                     .setTextRange(issue.getTextRange()).setComponent(issue.getComponent())
+                    .setIssueStatus(issue.getIssueStatus())
                     .addAllImpacts(issue.getImpactsList().stream().map(i -> Common.Impact.newBuilder()
                       .setSoftwareQuality(i.getSoftwareQuality())
                       .setSeverity(i.getSeverity())
@@ -1316,7 +1344,8 @@ public class ServerFixture {
                 .addIssues(
                   Issues.Issue.newBuilder()
                     .setKey(issue.getKey()).setRule(issue.getRule()).setCreationDate(issue.getCreationDate()).setMessage(issue.getMessage())
-                    .setTextRange(issue.getTextRange()).setComponent(issue.getComponent()).setType(issue.getType()).build())
+                    .setTextRange(issue.getTextRange()).setComponent(issue.getComponent()).setType(issue.getType())
+                    .setIssueStatus(issue.getIssueStatus()).build())
                 .addAllComponents(
                   issuesPerFilePath.keySet().stream().map(issues -> Issues.Component.newBuilder().setPath(issues).setKey(projectKey + ":" + issues).build()).toList())
                 .setRules(Issues.SearchWsResponse.newBuilder().getRulesBuilder().addRules(Common.Rule.newBuilder().setKey(issue.getRule()).build()))
@@ -1331,7 +1360,8 @@ public class ServerFixture {
               .addAllIssues(
                 vulnerabilities.stream().map(vulnerability -> Issues.Issue.newBuilder()
                   .setKey(vulnerability.getKey()).setRule(vulnerability.getRule()).setCreationDate(vulnerability.getCreationDate()).setMessage(vulnerability.getMessage())
-                  .setTextRange(vulnerability.getTextRange()).setComponent(vulnerability.getComponent()).setType(vulnerability.getType()).build()).toList())
+                  .setTextRange(vulnerability.getTextRange()).setComponent(vulnerability.getComponent()).setType(vulnerability.getType())
+                  .setIssueStatus(vulnerability.getIssueStatus()).build()).toList())
               .addAllComponents(
                 issuesPerFilePath.keySet().stream().map(issues -> Issues.Component.newBuilder().setPath(issues).setKey(projectKey + ":" + issues).build()).toList())
               .setPaging(Common.Paging.newBuilder().setTotal(vulnerabilities.size()).build())
@@ -1356,8 +1386,8 @@ public class ServerFixture {
               .setEndOffset(issue.textRange.getEndLineOffset())
               .build())
             .setCreationDate(DATETIME_FORMATTER.format(issue.introductionDate))
-            .setStatus(issue.status)
             .setAssignee(issue.author)
+            .setIssueStatus(issue.issueStatus)
             .setType(Common.RuleType.valueOf(issue.ruleType.name()))
             .addAllImpacts(issue.impacts.entrySet().stream().map(i -> Common.Impact.newBuilder()
               .setSoftwareQuality(Common.SoftwareQuality.valueOf(i.getKey().name()))
@@ -1460,9 +1490,11 @@ public class ServerFixture {
               .setType(issue.ruleType.name())
               .setManualSeverity(issue.manualSeverity)
               .setSeverity(issue.severity)
-              .build();
-            allBranchIssues.add(serverIssue);
-            return serverIssue;
+              .setStatus(issue.legacyStatus().status());
+            Optional.ofNullable(issue.legacyStatus().resolution()).ifPresent(serverIssue::setResolution);
+            var builtIssue = serverIssue.build();
+            allBranchIssues.add(builtIssue);
+            return builtIssue;
           }).toArray(Message[]::new);
           var branchParameter = branchName == null ? "" : (BRANCH_PARAM + urlEncode(branchName));
           mockServer.stubFor(get("/batch/issues?key=" + urlEncode(projectKey + ':' + filePath) + branchParameter)
