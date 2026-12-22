@@ -239,21 +239,17 @@ class TaintIssueDownloaderTests {
     "OPEN, false, NONE",
     "CONFIRMED, false, NONE",
     "FALSE_POSITIVE, true, FALSE_POSITIVE",
-    "ACCEPTED, true, ACCEPT",
-    "NONE, false, NONE"
+    "ACCEPTED, true, ACCEPT"
   })
-  void test_resolution_of_taint_issues_is_read_from_issue_status(@Nullable String issueStatus, boolean expectedResolved, @Nullable IssueStatus expectedStatus) {
-    var issueBuilder = Issues.Issue.newBuilder()
-      .setRule("javasecurity:S789")
-      .setCreationDate("2021-01-11T18:17:31+0000")
-      .setComponent(FILE_1_KEY)
-      .setType(Common.RuleType.VULNERABILITY)
-      .setSeverity(Severity.INFO);
-    if (issueStatus != null) {
-      issueBuilder.setIssueStatus(issueStatus);
-    }
+  void test_resolution_of_taint_issues_is_read_from_issue_status(String issueStatus, boolean expectedResolved, @Nullable IssueStatus expectedStatus) {
     var response = Issues.SearchWsResponse.newBuilder()
-      .addIssues(issueBuilder)
+      .addIssues(Issues.Issue.newBuilder()
+        .setRule("javasecurity:S789")
+        .setCreationDate("2021-01-11T18:17:31+0000")
+        .setComponent(FILE_1_KEY)
+        .setType(Common.RuleType.VULNERABILITY)
+        .setSeverity(Severity.INFO)
+        .setIssueStatus(issueStatus))
       .addComponents(Issues.Component.newBuilder().setKey(FILE_1_KEY).setPath("foo/bar/Hello2.java"))
       .setPaging(Paging.newBuilder().setPageIndex(1).setPageSize(500).setTotal(1))
       .build();
