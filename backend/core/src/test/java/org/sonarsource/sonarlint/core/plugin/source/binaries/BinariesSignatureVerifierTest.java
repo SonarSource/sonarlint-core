@@ -32,6 +32,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -85,12 +86,18 @@ class BinariesSignatureVerifierTest {
   }
 
   /**
-   * Fails when an analyzer is bumped to a version signed with a key that is not bundled: its download would be rejected.
+   * The file is not the published one, so it is always rejected. It must be rejected for that reason only: a signed artifact
+   * whose bundled signature or public key is missing logs another error, as happens after a bump to a version signed with a
+   * key that is not bundled. A ZIP plugin is checked against its bundled hash, and reports the mismatch.
    */
   @ParameterizedTest
-  @EnumSource(value = BinariesArtifact.class, mode = EnumSource.Mode.EXCLUDE, names = {"JS", "OMNISHARP"})
-  void should_bundle_the_public_key_of_every_bundled_signature(BinariesArtifact artifact) {
-    assertThat(underTest.hasPublicKeyFor(artifact.signatureResourcePath())).isTrue();
+  @EnumSource(BinariesArtifact.class)
+  void should_have_everything_bundled_to_check_the_integrity_of_every_artifact(BinariesArtifact artifact) throws IOException {
+    var file = Files.writeString(tempDir.resolve("plugin.jar"), "not the published file");
+
+    assertThat(underTest.verify(file, artifact)).isFalse();
+
+    assertThat(logTester.logs(LogOutput.Level.ERROR)).allMatch(log -> log.startsWith("Integrity check failed"));
   }
 
   private Path createMinimalPluginJar(String pluginKey, String pluginVersion) throws IOException {
