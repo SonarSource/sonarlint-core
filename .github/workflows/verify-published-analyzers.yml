@@ -22,6 +22,8 @@ concurrency:
 
 env:
   CACHE_BACKEND: s3
+  # This job publishes nothing. Setting a build number stops config-maven from claiming one, which needs write access.
+  BUILD_NUMBER: 0
 
 jobs:
   verify-published-analyzers:
@@ -30,7 +32,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       id-token: write
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: SonarSource/mise-action-wrapper@65aa289d3f408f4999d13a52a14cde4f54b48442 # 2.0.0
