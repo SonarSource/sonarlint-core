@@ -86,8 +86,8 @@ only loaded once that C# plugin is available, so an analyzer bump does not requi
   against the PGP signature bundled in SonarLint Core. A plugin published as an exploded ZIP (JavaScript, OmniSharp) is checked against the
   SHA-256 and size listed in its `ondemand/<pluginKey>.resources.json`, see below.
 - Concurrent duplicate downloads for the same artifact are deduplicated (`UniqueTaskExecutor`).
-- `scripts/verify-analyzer-signatures.sh` checks the published JAR of every pinned analyzer against its PGP signature and the
-  bundled keys. CI runs it when the pinned versions or the keys change.
+- `PublishedArtifactsTest` downloads the pinned version of every artifact and verifies it like SLCORE does. It is skipped by
+  default: the `Verify published analyzers` workflow runs it when the pinned versions or the verification change.
 
 #### `ServerPluginSource`
 
