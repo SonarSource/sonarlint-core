@@ -30,15 +30,14 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.invocation.InvocationOnMock;
 import org.mockito.stubbing.Answer;
-import org.sonarsource.sonarlint.core.commons.log.LogOutput;
-import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
+import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.storage.local.FileStorageManager;
 import org.sonarsource.sonarlint.core.promotion.campaign.CampaignConstants;
 import org.sonarsource.sonarlint.core.promotion.campaign.storage.CampaignsLocalStorage;
@@ -77,6 +76,10 @@ class CampaignMediumTests {
 
   @SystemStub
   SystemProperties propertiesStubs;
+
+  // the test thread also reads and writes storage files, which may log
+  @RegisterExtension
+  private static final SonarLintLogTester logTester = new SonarLintLogTester();
 
   private Path userHome;
 
@@ -441,51 +444,23 @@ class CampaignMediumTests {
 
   private void saveFeedbackCampaign(LocalDate lastShown, String lastResponse) {
     var campaignsStorage = new FileStorageManager<>(getCampaignsPath(CampaignMediumTests.DEFAULT_KEY), CampaignsLocalStorage::new, CampaignsLocalStorage.class);
-    withLogTarget(() -> campaignsStorage.tryUpdateAtomically(data -> data.campaigns()
+    campaignsStorage.tryUpdateAtomically(data -> data.campaigns()
       .put(CampaignConstants.FEEDBACK_2026_01_CAMPAIGN,
         new CampaignsLocalStorage.Campaign(
           CampaignConstants.FEEDBACK_2026_01_CAMPAIGN,
           lastShown,
-          lastResponse))));
+          lastResponse)));
   }
 
   private static Map<String, CampaignsLocalStorage.Campaign> getCampaigns(Path campaignsFile) {
     var campaignsStorage = new FileStorageManager<>(campaignsFile, CampaignsLocalStorage::new, CampaignsLocalStorage.class);
-    return withLogTarget(() -> campaignsStorage.getStorage().campaigns());
-  }
-
-  /**
-   * The test thread has no log target, unlike the backend threads. FileStorageManager logs a warning when it cannot read the file,
-   * which happens on Windows while the backend holds the file lock, and the logger throws if there is no target.
-   * The failed read returns an empty storage, so awaitility simply retries.
-   */
-  private static <T> T withLogTarget(Supplier<T> action) {
-    var logger = SonarLintLogger.get();
-    var previous = logger.getTargetForCopy();
-    logger.setTarget(new LogOutput() {
-      @Override
-      public void log(String formattedMessage, Level level, String stacktrace) {
-        // ignore
-      }
-    });
-    try {
-      return action.get();
-    } finally {
-      logger.setTarget(previous);
-    }
-  }
-
-  private static void withLogTarget(Runnable action) {
-    withLogTarget(() -> {
-      action.run();
-      return null;
-    });
+    return campaignsStorage.getStorage().campaigns();
   }
 
   private void saveTelemetryInstallTime(String productKey, int daysAgo) {
     var telemetryPath = getTelemetryPath(productKey);
     TelemetryLocalStorageManager telemetryStorageManager = new TelemetryLocalStorageManager(telemetryPath, mock(InitializeParams.class));
-    withLogTarget(() -> telemetryStorageManager.tryUpdateAtomically(data -> data.setInstallTime(OffsetDateTime.now(ZoneId.systemDefault()).minusDays(daysAgo))));
+    telemetryStorageManager.tryUpdateAtomically(data -> data.setInstallTime(OffsetDateTime.now(ZoneId.systemDefault()).minusDays(daysAgo)));
   }
 
   private Path getCampaignsPath(String productKey) {
