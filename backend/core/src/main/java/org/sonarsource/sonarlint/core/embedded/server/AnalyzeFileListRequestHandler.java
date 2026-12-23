@@ -22,8 +22,10 @@ package org.sonarsource.sonarlint.core.embedded.server;
 import com.google.gson.Gson;
 import java.io.IOException;
 import java.net.URI;
-import java.nio.file.Paths;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -104,9 +106,17 @@ public class AnalyzeFileListRequestHandler implements HttpRequestHandler {
 
   private AnalyzeFileListResult analyze(AnalyzeFileListRequest request) {
     var cancelMonitor = new SonarLintCancelMonitor();
-    var filePaths = request.fileAbsolutePaths.stream()
-      .map(path -> Paths.get(path).toAbsolutePath().normalize())
-      .collect(Collectors.toSet());
+    var filePaths = new HashSet<Path>();
+    for (var path : request.fileAbsolutePaths) {
+      if (path == null || path.isBlank()) {
+        continue;
+      }
+      try {
+        filePaths.add(Path.of(path).toAbsolutePath().normalize());
+      } catch (InvalidPathException e) {
+        LOG.debug("Skipping invalid path in file analysis request");
+      }
+    }
 
     LOG.debug("Analyzing list of {} files: {}", filePaths.size(), filePaths);
 

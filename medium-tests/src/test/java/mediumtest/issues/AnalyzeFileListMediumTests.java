@@ -27,6 +27,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -166,9 +167,7 @@ class AnalyzeFileListMediumTests {
     fakeClient.waitForSynchronization();
 
     var requestBody = gson.toJson(new AnalyzeFileListRequestHandler.AnalyzeFileListRequest(
-      List.of(inputFile1.toAbsolutePath().normalize().toString(),
-        inputFile2.toAbsolutePath().normalize().toString()
-      )));
+      Arrays.asList(inputFile1.toString(), "bad\0path", null, " ", inputFile2.toString())));
 
     var response = executeAnalyzeRequest(backend, server.baseUrl(), requestBody);
     assertThat(response.statusCode()).isEqualTo(200);

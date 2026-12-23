@@ -115,7 +115,8 @@ public class ClientFile {
       return null;
     }
     try {
-      return fsPath != null ? fsPath : FileUtils.getFilePathFromUri(uri);
+      var path = fsPath != null && fsPath.isAbsolute() ? fsPath : FileUtils.getFilePathFromUri(uri);
+      return path.normalize();
     } catch (InvalidPathException e) {
       return null;
     }

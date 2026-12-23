@@ -22,12 +22,25 @@ package org.sonarsource.sonarlint.core.fs;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ClientFileTests {
+
+  @Test
+  void should_normalize_the_stored_path_and_resolve_relative_paths_from_the_uri(@TempDir Path dir) {
+    var relative = Path.of("@slot", "probe.ts");
+    var absolute = dir.resolve(relative);
+    var uri = URI.create(absolute.toUri().toString().replace("@slot", "%40slot"));
+    var unnormalized = dir.resolve("src").resolve("..").resolve(relative);
+
+    assertThat(new ClientFile(uri, "scope", relative, null, null, unnormalized, null, true).getLocalPath()).isEqualTo(absolute);
+    assertThat(new ClientFile(uri, "scope", relative, null, null, relative, null, true).getLocalPath()).isEqualTo(absolute);
+  }
 
   @Test
   void dirty_file_larger_than_threshold_returns_true() throws Exception {
