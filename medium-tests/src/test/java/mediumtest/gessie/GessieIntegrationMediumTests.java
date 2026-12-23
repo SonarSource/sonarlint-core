@@ -189,12 +189,12 @@ class GessieIntegrationMediumTests {
     var file = createFile(baseDir, "file.py", "# TODO first\n");
     var workspace = startPython(harness, baseDir, file);
     var backend = workspace.backend();
-    // The test shuts this backend down itself: the harness must not do it a second time.
-    harness.getBackends().remove(backend);
 
     workspace.analyzeSingleIssue(file.toUri());
     // On a loaded machine a retry may be sent before the shutdown, so do not expect exactly one request.
     await().untilAsserted(() -> gessieEndpointMock.verify(moreThanOrExactly(1), batch));
+    // The test shuts this backend down itself: the harness must not do it a second time.
+    harness.getBackends().remove(backend);
     try {
       assertThat(backend.requestShutdown()).succeedsWithin(Duration.ofSeconds(20));
       var shutdownReturnedAt = Instant.now();
