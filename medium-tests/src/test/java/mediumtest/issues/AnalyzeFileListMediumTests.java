@@ -28,10 +28,8 @@ import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
-import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.commons.api.TextRangeWithHash;
-import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.api.TextRange;
 import org.sonarsource.sonarlint.core.embedded.server.AnalyzeFileListRequestHandler;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.ClientFileDto;
@@ -51,9 +49,6 @@ import static org.sonarsource.sonarlint.core.test.utils.storage.ServerTaintIssue
 import static utils.AnalysisUtils.createFile;
 
 class AnalyzeFileListMediumTests {
-
-  @RegisterExtension
-  SonarLintLogTester logTester = new SonarLintLogTester(true);
 
   private static final String FILE1_PATH = "Foo.java";
   private static final String FILE2_PATH = "Bar.java";
