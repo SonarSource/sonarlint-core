@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -35,16 +36,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
-import org.sonarsource.sonarlint.core.telemetry.gessie.GessieService;
+import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.telemetry.gessie.GessieSpringConfig;
-import org.sonarsource.sonarlint.core.telemetry.gessie.IssueStatusChange;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
+import utils.TestPlugin;
+import utils.TrackedAnalysisWorkspace;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
-import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.moreThanOrExactly;
@@ -52,9 +53,11 @@ import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+import static mediumtest.gessie.GessieFixtures.CONFIG_SCOPE_ID;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.awaitility.Awaitility.await;
+import static utils.AnalysisUtils.createFile;
+import static utils.TrackedAnalysisWorkspace.clientFileDtos;
 
 @ExtendWith(SystemStubsExtension.class)
 class GessieIntegrationMediumTests {
@@ -142,76 +145,89 @@ class GessieIntegrationMediumTests {
   }
 
   @SonarLintTest
-  void should_retry_the_same_issue_batch_before_sending_the_next(SonarLintTestHarness harness) {
-    var service = issueEventService(harness);
-    var first = issueChange();
-    var next = issueChange();
-    gessieEndpointMock.stubFor(post(IDE_ENDPOINT).withRequestBody(containing(first.issueKeyFromIde().toString()))
+  void should_retry_the_same_issue_batch_before_sending_the_next(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var batch = postRequestedFor(urlEqualTo(IDE_ENDPOINT)).withRequestBody(matchingJsonPath("$.events"));
+    gessieEndpointMock.stubFor(post(IDE_ENDPOINT).withRequestBody(matchingJsonPath("$.events"))
       .inScenario("Issue batch retry").whenScenarioStateIs(Scenario.STARTED).willSetStateTo(FAILED_ONCE)
       .willReturn(aResponse().withStatus(503).withHeader("Retry-After", "1")));
+    var first = createFile(baseDir, "first.py", "# TODO first\n");
+    var next = createFile(baseDir, "next.py", "# TODO next\n");
+    var workspace = startPython(harness, baseDir, first, next);
 
-    service.issueStatusChanged(List.of(first, issueChange()), () -> {});
-    await().untilAsserted(() -> gessieEndpointMock.verify(postRequestedFor(urlEqualTo(IDE_ENDPOINT))
-      .withRequestBody(containing(first.issueKeyFromIde().toString()))));
-    service.issueStatusChanged(List.of(next), () -> {});
+    var firstIssue = workspace.analyzeSingleIssue(first.toUri());
+    await().untilAsserted(() -> gessieEndpointMock.verify(batch));
+    var nextIssue = workspace.analyzeSingleIssue(next.toUri());
 
-    verifyBatchAttempts(first, 2, next);
+    verifyBatchAttempts(firstIssue.getId(), 2, nextIssue.getId());
   }
 
   @SonarLintTest
-  void should_send_the_next_issue_batch_after_exhausting_retries(SonarLintTestHarness harness) {
-    var service = issueEventService(harness);
-    var first = issueChange();
-    var next = issueChange();
-    gessieEndpointMock.stubFor(post(IDE_ENDPOINT).withRequestBody(containing(first.issueKeyFromIde().toString()))
-      .willReturn(aResponse().withStatus(503)));
+  void should_send_the_next_issue_batch_after_exhausting_retries(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var batch = postRequestedFor(urlEqualTo(IDE_ENDPOINT)).withRequestBody(matchingJsonPath("$.events"));
+    var states = List.of(Scenario.STARTED, FAILED_ONCE, "Failed twice", "Failed three times");
+    for (var attempt = 0; attempt < 3; attempt++) {
+      gessieEndpointMock.stubFor(post(IDE_ENDPOINT).withRequestBody(matchingJsonPath("$.events"))
+        .inScenario("Exhausted retries").whenScenarioStateIs(states.get(attempt)).willSetStateTo(states.get(attempt + 1))
+        .willReturn(aResponse().withStatus(503)));
+    }
+    var first = createFile(baseDir, "first.py", "# TODO first\n");
+    var next = createFile(baseDir, "next.py", "# TODO next\n");
+    var workspace = startPython(harness, baseDir, first, next);
 
-    service.issueStatusChanged(List.of(first), () -> {});
-    service.issueStatusChanged(List.of(next), () -> {});
+    var firstIssue = workspace.analyzeSingleIssue(first.toUri());
+    await().untilAsserted(() -> gessieEndpointMock.verify(moreThanOrExactly(1), batch));
+    var nextIssue = workspace.analyzeSingleIssue(next.toUri());
 
-    verifyBatchAttempts(first, 3, next);
+    verifyBatchAttempts(firstIssue.getId(), 3, nextIssue.getId());
   }
 
   @SonarLintTest
-  void should_cancel_the_issue_retry_during_shutdown(SonarLintTestHarness harness) {
-    var service = issueEventService(harness);
-    var batch = matchingJsonPath("$.events");
-    gessieEndpointMock.stubFor(post(IDE_ENDPOINT).withRequestBody(batch)
+  void should_not_retry_the_issue_batch_after_shutdown(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var batch = postRequestedFor(urlEqualTo(IDE_ENDPOINT)).withRequestBody(matchingJsonPath("$.events"));
+    gessieEndpointMock.stubFor(post(IDE_ENDPOINT).withRequestBody(matchingJsonPath("$.events"))
       .willReturn(aResponse().withStatus(503).withHeader("Retry-After", "2")));
+    var file = createFile(baseDir, "file.py", "# TODO first\n");
+    var workspace = startPython(harness, baseDir, file);
+    var backend = workspace.backend();
+    // The test shuts this backend down itself: the harness must not do it a second time.
+    harness.getBackends().remove(backend);
 
-    service.issueStatusChanged(List.of(issueChange()), () -> {});
-    var request = postRequestedFor(urlEqualTo(IDE_ENDPOINT)).withRequestBody(batch);
-    // On a loaded machine the retry may legitimately be sent before the shutdown starts, so do not expect exactly one request.
-    await().untilAsserted(() -> gessieEndpointMock.verify(moreThanOrExactly(1), request));
-    // Attempts allowed: the first one plus 2 retries. If all were already sent, no retry is pending and the test would check nothing.
-    var attemptsSentBeforeShutdown = gessieEndpointMock.findAll(request).size();
-    assumeTrue(attemptsSentBeforeShutdown < 3, "all attempts were sent before the shutdown started, there is no retry left to cancel");
-    service.shutdown();
-    var shutdownReturnedAt = Instant.now();
+    workspace.analyzeSingleIssue(file.toUri());
+    // On a loaded machine a retry may be sent before the shutdown, so do not expect exactly one request.
+    await().untilAsserted(() -> gessieEndpointMock.verify(moreThanOrExactly(1), batch));
+    try {
+      assertThat(backend.requestShutdown()).succeedsWithin(Duration.ofSeconds(20));
+      var shutdownReturnedAt = Instant.now();
 
-    // Keep the HTTP client open past Retry-After to catch any surviving scheduled POST: nothing may be sent once shutdown returned.
-    await().during(3, TimeUnit.SECONDS).untilAsserted(() -> assertThat(gessieEndpointMock.findAll(request))
-      .noneMatch(sent -> sent.getLoggedDate().toInstant().isAfter(shutdownReturnedAt)));
+      // Wait past Retry-After to catch any surviving scheduled POST.
+      await().during(3, TimeUnit.SECONDS).untilAsserted(() -> assertThat(gessieEndpointMock.findAll(batch))
+        .noneMatch(sent -> sent.getLoggedDate().toInstant().isAfter(shutdownReturnedAt)));
+    } finally {
+      backend.closeTransport();
+    }
   }
 
-  private static GessieService issueEventService(SonarLintTestHarness harness) {
-    return harness.newBackend().withGessieTelemetryEnabled(gessieEndpointMock.baseUrl()).start()
-      .getApplicationContext().getBean(GessieService.class);
+  private static TrackedAnalysisWorkspace startPython(SonarLintTestHarness harness, Path baseDir, Path... files) {
+    var client = harness.newFakeClient()
+      .withInitialFs(CONFIG_SCOPE_ID, baseDir, clientFileDtos(CONFIG_SCOPE_ID, baseDir, files))
+      .build();
+    var backend = harness.newBackend()
+      .withGessieTelemetryEnabled(gessieEndpointMock.baseUrl())
+      .withUnboundConfigScope(CONFIG_SCOPE_ID)
+      .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.PYTHON)
+      .start(client);
+    return new TrackedAnalysisWorkspace(CONFIG_SCOPE_ID, client, backend);
   }
 
-  private static IssueStatusChange issueChange() {
-    return new IssueStatusChange(UUID.randomUUID(), null, "java:S1234", IssueStatusChange.Resolution.RAISED);
-  }
-
-  private static void verifyBatchAttempts(IssueStatusChange first, int attempts, IssueStatusChange next) {
+  private static void verifyBatchAttempts(UUID firstIssueId, int attempts, UUID nextIssueId) {
     var issueBatches = postRequestedFor(urlEqualTo(IDE_ENDPOINT)).withRequestBody(matchingJsonPath("$.events"));
     await().untilAsserted(() -> {
       var requests = gessieEndpointMock.findAll(issueBatches);
       assertThat(requests).hasSize(attempts + 1);
-      assertThat(requests.getFirst().getBodyAsString()).contains(first.issueKeyFromIde().toString());
+      assertThat(requests.getFirst().getBodyAsString()).contains(firstIssueId.toString());
       assertThat(requests.subList(1, attempts)).allSatisfy(retry ->
         assertThat(retry.getBody()).isEqualTo(requests.getFirst().getBody()));
-      assertThat(requests.getLast().getBodyAsString()).contains(next.issueKeyFromIde().toString());
+      assertThat(requests.getLast().getBodyAsString()).contains(nextIssueId.toString());
     });
   }
 
