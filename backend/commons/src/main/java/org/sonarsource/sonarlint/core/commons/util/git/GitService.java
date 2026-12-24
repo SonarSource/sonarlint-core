@@ -320,7 +320,7 @@ public class GitService {
         .setMultithreading(true)
         .setFilePaths(gitRepoRelativeFilePaths);
       ofNullable(fileContentProvider)
-        .ifPresent(provider -> blameCommand.setFileContentProvider(adaptToPlatformBasedPath(provider)));
+        .ifPresent(provider -> blameCommand.setFileContentProvider(adaptToProjectBasedPath(provider, gitRepoRelativeProjectBaseDir)));
 
       try {
         var blameResult = blameCommand.call();
@@ -418,11 +418,12 @@ public class GitService {
     }
   }
 
-  private static UnaryOperator<String> adaptToPlatformBasedPath(UnaryOperator<String> provider) {
-    return unixPath -> {
-      var platformBasedPath = Path.of(unixPath).toString();
-      return provider.apply(platformBasedPath);
-    };
+  /**
+   * The blame command asks for files with paths relative to the repository, while the provider expects platform-based paths
+   * relative to the project.
+   */
+  private static UnaryOperator<String> adaptToProjectBasedPath(UnaryOperator<String> provider, Path gitRepoRelativeProjectBaseDir) {
+    return unixPath -> provider.apply(gitRepoRelativeProjectBaseDir.relativize(Path.of(unixPath)).toString());
   }
 
   @CheckForNull
