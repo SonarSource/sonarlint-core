@@ -33,6 +33,9 @@ import java.util.concurrent.ExecutionException;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.transport.URIish;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
@@ -336,8 +339,10 @@ class BindingSuggestionsMediumTests {
       .containsExactly(tuple(MYSONAR, SLCORE_PROJECT_KEY, SLCORE_PROJECT_NAME, true, BindingSuggestionOrigin.SHARED_CONFIGURATION));
   }
 
-  @SonarLintTest
-  void should_suggest_binding_by_remote_url_when_no_other_suggestions_found(SonarLintTestHarness harness, @TempDir Path tmp) throws IOException {
+  @ParameterizedTest
+  @ExtendWith(SonarLintTestHarness.class)
+  @ValueSource(strings = {"", "sub folder"})
+  void should_suggest_binding_by_remote_url_when_no_other_suggestions_found(String projectFolder, SonarLintTestHarness harness, @TempDir Path tmp) throws IOException {
     var gitRepo = tmp.resolve("git-repo");
     Files.createDirectory(gitRepo);
 
@@ -351,7 +356,7 @@ class BindingSuggestionsMediumTests {
     }
 
     var fakeClient = harness.newFakeClient()
-      .withInitialFs(CONFIG_SCOPE_ID, gitRepo, List.of())
+      .withInitialFs(CONFIG_SCOPE_ID, Files.createDirectories(gitRepo.resolve(projectFolder)), List.of())
       .build();
 
     var scServer = harness.newFakeSonarCloudServer()
