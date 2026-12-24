@@ -22,8 +22,10 @@ package org.sonarsource.sonarlint.core.commons;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 import javax.annotation.Nullable;
 import org.apache.commons.io.FilenameUtils;
 import org.sonarsource.sonarlint.core.commons.util.git.BlameResult;
@@ -44,6 +46,16 @@ public class MultiFileBlameResult {
     return new MultiFileBlameResult(Map.of(), gitRepoRelativeProjectBaseDir);
   }
 
+  public MultiFileBlameResult withFileResult(Path projectDirRelativeFilePath, UnaryOperator<BlameResult> update) {
+    var results = new HashMap<>(blameResultPerFile);
+    results.computeIfPresent(toKey(projectDirRelativeFilePath), (path, result) -> update.apply(result));
+    return new MultiFileBlameResult(results, gitRepoRelativeProjectBaseDir);
+  }
+
+  private String toKey(Path projectDirRelativeFilePath) {
+    return FilenameUtils.separatorsToUnix(gitRepoRelativeProjectBaseDir.resolve(projectDirRelativeFilePath.toString()).toString());
+  }
+
   /**
    * @param projectDirRelativeFilePath A path relative to the Git repository root
    * @param lineNumbers Line numbers for which to check the latest change date. Numbering starts from `1`!
@@ -52,10 +64,7 @@ public class MultiFileBlameResult {
   public Optional<Instant> getLatestChangeDateForLinesInFile(Path projectDirRelativeFilePath, Collection<Integer> lineNumbers) {
     validateLineNumbersArgument(lineNumbers);
 
-    return Optional.of(projectDirRelativeFilePath.toString())
-      .map(gitRepoRelativeProjectBaseDir::resolve)
-      .map(Path::toString)
-      .map(FilenameUtils::separatorsToUnix)
+    return Optional.of(toKey(projectDirRelativeFilePath))
       .map(blameResultPerFile::get)
       .map(fileBlame -> getTheLatestChange(fileBlame, lineNumbers));
   }

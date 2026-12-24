@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -66,6 +67,7 @@ import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.util.git.exceptions.GitException;
 import org.sonarsource.sonarlint.core.commons.util.git.exceptions.GitRepoNotFoundException;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Optional.ofNullable;
 import static org.eclipse.jgit.lib.Constants.GITIGNORE_FILENAME;
 
@@ -91,17 +93,44 @@ public class GitService {
 
     var nativeGitExecutable = nativeGitLocator.getNativeGitExecutable();
     if (nativeGitExecutable.isEmpty() || fileUris.size() >= FILES_GIT_BLAME_TRIGGER_THRESHOLD) {
-      return blameWithGitFilesBlameLibrary(projectBaseDir, projectBaseRelativeFilePaths, toTextProvider(editorContentProvider));
+      return blameEditorContentWithGitFilesBlameLibrary(projectBaseDir, projectBaseRelativeFilePaths, editorContentProvider);
     }
     return nativeGitExecutable.get().blame(projectBaseDir, fileUris, editorContentProvider, thresholdDate);
   }
 
-  @CheckForNull
-  private static UnaryOperator<String> toTextProvider(@Nullable Function<String, EditorContent> editorContentProvider) {
-    if (editorContentProvider == null) {
-      return null;
+  /**
+   * The blame library only takes text, which it encodes in UTF-8. Content which cannot be given that way, because of the
+   * encoding of its file, is compared afterwards with what was blamed on disk.
+   */
+  private static MultiFileBlameResult blameEditorContentWithGitFilesBlameLibrary(Path projectBaseDir, Set<Path> projectBaseRelativeFilePaths,
+    @Nullable Function<String, EditorContent> editorContentProvider) {
+    var utf8Contents = new HashMap<String, String>();
+    var otherContents = new HashMap<Path, byte[]>();
+    if (editorContentProvider != null) {
+      for (var relativePath : projectBaseRelativeFilePaths) {
+        var content = editorContentProvider.apply(relativePath.toString());
+        if (content == null) {
+          continue;
+        }
+        var bytes = content.toBytesMatching(projectBaseDir.resolve(relativePath));
+        var utf8Text = new String(bytes, UTF_8);
+        if (Arrays.equals(bytes, utf8Text.getBytes(UTF_8))) {
+          utf8Contents.put(relativePath.toString(), utf8Text);
+        } else {
+          otherContents.put(relativePath, bytes);
+        }
+      }
     }
-    return path -> ofNullable(editorContentProvider.apply(path)).map(EditorContent::text).orElse(null);
+    var blameResult = blameWithGitFilesBlameLibrary(projectBaseDir, projectBaseRelativeFilePaths, utf8Contents::get);
+    for (var entry : otherContents.entrySet()) {
+      try {
+        var contentOnDisk = Files.readAllBytes(projectBaseDir.resolve(entry.getKey()));
+        blameResult = blameResult.withFileResult(entry.getKey(), result -> result.mappedTo(contentOnDisk, entry.getValue()));
+      } catch (IOException e) {
+        LOG.debug("Unable to read {}", entry.getKey(), e);
+      }
+    }
+    return blameResult;
   }
 
   /**

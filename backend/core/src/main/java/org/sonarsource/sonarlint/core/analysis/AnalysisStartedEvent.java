@@ -69,10 +69,11 @@ public class AnalysisStartedEvent {
   }
 
   public Function<String, EditorContent> getEditorContentProvider() {
-    return path -> files.stream()
+    // indexed once, as the content of each file of the analysis is looked up
+    var dirtyFiles = files.stream()
       .filter(ClientInputFile::isDirty)
-      .filter(clientInputFile -> clientInputFile.relativePath().equals(path))
-      .findFirst()
+      .collect(toMap(ClientInputFile::relativePath, Function.identity(), (first, ignored) -> first));
+    return path -> ofNullable(dirtyFiles.get(path))
       .map(file -> new EditorContent(getClientInputFileContent(file), ofNullable(file.getCharset()).orElseGet(Charset::defaultCharset)))
       .orElse(null);
   }

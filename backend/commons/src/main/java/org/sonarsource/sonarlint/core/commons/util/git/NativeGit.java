@@ -19,12 +19,7 @@
  */
 package org.sonarsource.sonarlint.core.commons.util.git;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
 import java.net.URI;
-import java.nio.charset.Charset;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.Period;
@@ -43,15 +38,12 @@ import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.util.FileUtils;
 
 import static java.lang.String.format;
-import static java.nio.charset.StandardCharsets.ISO_8859_1;
-import static java.nio.charset.StandardCharsets.UTF_8;
 
 public class NativeGit {
   private static final SonarLintLogger LOG = SonarLintLogger.get();
   private static final Version MINIMUM_REQUIRED_GIT_VERSION = Version.create("2.24");
   private static final String GIT_VERSION_OUTPUT_PREFIX = "git version";
   private static final Period BLAME_HISTORY_WINDOW = Period.ofDays(365);
-  private static final String BYTE_ORDER_MARK = "\uFEFF";
   private final String executable;
 
   public NativeGit(String executable) {
@@ -137,49 +129,7 @@ public class NativeGit {
     if (content == null) {
       return null;
     }
-    return matchFileFormat(content, file).getBytes(content.charset());
-  }
-
-  private static String readFirstLine(Path file, Charset charset) throws IOException {
-    // unlike Files.newBufferedReader, does not fail on bytes which are invalid in the charset
-    try (var reader = new BufferedReader(new InputStreamReader(Files.newInputStream(file), charset))) {
-      var line = new StringBuilder();
-      int character;
-      while ((character = reader.read()) != -1) {
-        line.append((char) character);
-        if (character == '\n') {
-          break;
-        }
-      }
-      return line.toString();
-    }
-  }
-
-  /**
-   * Editors do not always keep the line endings and the byte order mark of a file in the content, while they are part of
-   * the committed lines.
-   */
-  private static String matchFileFormat(EditorContent content, Path file) {
-    var text = content.text();
-    String firstLine;
-    try {
-      // the charset of the file does not matter here, only ASCII line endings and the leading bytes are looked at
-      firstLine = readFirstLine(file, ISO_8859_1);
-    } catch (IOException e) {
-      LOG.debug("Unable to read {}", file, e);
-      return text;
-    }
-    var firstLineFeed = firstLine.indexOf('\n');
-    if (firstLineFeed >= 0) {
-      var unixText = text.replace("\r\n", "\n");
-      var hasWindowsLineEndings = firstLineFeed > 0 && firstLine.charAt(firstLineFeed - 1) == '\r';
-      text = hasWindowsLineEndings ? unixText.replace("\n", "\r\n") : unixText;
-    }
-    var fileByteOrderMark = new String(BYTE_ORDER_MARK.getBytes(UTF_8), ISO_8859_1);
-    if (UTF_8.equals(content.charset()) && !text.startsWith(BYTE_ORDER_MARK) && firstLine.startsWith(fileByteOrderMark)) {
-      text = BYTE_ORDER_MARK + text;
-    }
-    return text;
+    return content.toBytesMatching(file);
   }
 
   private static boolean executeGitCommand(@Nullable Path workingDir, Consumer<String> lineConsumer, String... command) {
