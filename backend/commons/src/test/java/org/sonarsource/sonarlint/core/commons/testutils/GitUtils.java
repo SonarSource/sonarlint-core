@@ -20,7 +20,6 @@
 package org.sonarsource.sonarlint.core.commons.testutils;
 
 import java.io.File;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -56,15 +55,6 @@ public class GitUtils {
       git.add().addFilepattern(Constants.GITIGNORE_FILENAME);
       git.commit().setMessage("Add empty .gitignore").call();
     }
-  }
-
-  public static void addFileToGitIgnoreAndCommit(Git git, String filePath) throws IOException, GitAPIException {
-    var gitIgnoreFile = getGitIgnoreFile(git);
-    // Append the file path to the .gitignore file
-    try (var writer = new FileWriter(gitIgnoreFile, true)) {
-      writer.write("\n" + filePath + "\n");
-    }
-    commit(git, gitIgnoreFile.getPath());
   }
 
   private static File getGitIgnoreFile(Git git) {

@@ -384,6 +384,53 @@ class BindingSuggestionsMediumTests {
   }
 
   @SonarLintTest
+  void should_suggest_binding_by_remote_url_when_the_project_is_a_sub_folder_of_the_repository(SonarLintTestHarness harness, @TempDir Path tmp) throws IOException {
+    var gitRepo = tmp.resolve("git-repo");
+    Files.createDirectory(gitRepo);
+
+    try (var git = GitUtils.createRepository(gitRepo)) {
+      git.remoteAdd()
+        .setName("origin")
+        .setUri(new URIish(REMOTE_URL))
+        .call();
+    } catch (Exception e) {
+      throw new RuntimeException("Failed to setup Git repository", e);
+    }
+
+    var fakeClient = harness.newFakeClient()
+      .withInitialFs(CONFIG_SCOPE_ID, Files.createDirectory(gitRepo.resolve("sub folder")), List.of())
+      .build();
+
+    var scServer = harness.newFakeSonarCloudServer()
+      .withOrganization("orgKey", organization ->
+        organization.withProject(SLCORE_PROJECT_KEY, project -> project
+          .withBranch("main")
+          .withName(SLCORE_PROJECT_NAME)
+          .withId(UUID.fromString(PROJECT_ID))
+          .withBinding(REMOTE_URL)))
+      .start();
+
+    var backend = harness.newBackend()
+      .withSonarQubeCloudEuRegionUri(scServer.baseUrl())
+      .withSonarQubeCloudEuRegionApiUri(scServer.baseUrl())
+      .withSonarCloudConnection(MYSONAR, "orgKey")
+      .withUnboundConfigScope(CONFIG_SCOPE_ID, "unmatched-project-name")
+      .withTelemetryEnabled()
+      .start(fakeClient);
+
+    ArgumentCaptor<Map<String, List<BindingSuggestionDto>>> suggestionCaptor = ArgumentCaptor.forClass(Map.class);
+    verify(fakeClient, timeout(5000)).suggestBinding(suggestionCaptor.capture());
+
+    var bindingSuggestions = suggestionCaptor.getValue();
+    assertThat(backend.telemetryFileContent().getSuggestedRemoteBindingsCount()).isEqualTo(1);
+    assertThat(bindingSuggestions).containsOnlyKeys(CONFIG_SCOPE_ID);
+    assertThat(bindingSuggestions.get(CONFIG_SCOPE_ID))
+      .extracting(BindingSuggestionDto::getConnectionId, BindingSuggestionDto::getSonarProjectKey,
+        BindingSuggestionDto::getSonarProjectName, BindingSuggestionDto::getOrigin)
+      .containsExactly(tuple(MYSONAR, SLCORE_PROJECT_KEY, SLCORE_PROJECT_NAME, BindingSuggestionOrigin.REMOTE_URL));
+  }
+
+  @SonarLintTest
   void should_suggest_binding_by_remote_url_when_no_other_suggestions_found_for_sonarqube_server(SonarLintTestHarness harness, @TempDir Path tmp) throws IOException {
     var gitRepo = tmp.resolve("git-repo");
     Files.createDirectory(gitRepo);
