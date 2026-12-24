@@ -1,0 +1,115 @@
+/*
+ * SonarLint Core - Medium Tests
+ * Copyright (C) SonarSource Sàrl
+ * mailto:info AT sonarsource DOT com
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ */
+package mediumtest.file;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import org.eclipse.jgit.api.errors.GitAPIException;
+import org.junit.jupiter.api.io.TempDir;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.file.GetFilesStatusParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.common.ClientFileDto;
+import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
+import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.sonarsource.sonarlint.core.commons.testutils.GitUtils.createRepository;
+import static utils.AnalysisUtils.createFile;
+
+class GitIgnoreMediumTests {
+
+  private static final String CONFIG_SCOPE_ID = "CONFIG_SCOPE_ID";
+
+  @SonarLintTest
+  void it_should_apply_nested_gitignore_files(SonarLintTestHarness harness, @TempDir Path baseDir) throws IOException, GitAPIException {
+    createRepository(baseDir).close();
+    Files.createDirectory(baseDir.resolve("folder"));
+    createFile(baseDir, "folder/.gitignore", "ignored.py\n");
+
+    var excluded = excludedFiles(harness, baseDir, "folder/kept.py", "folder/ignored.py");
+
+    assertThat(excluded).containsExactly("folder/ignored.py");
+  }
+
+  @SonarLintTest
+  void it_should_apply_rules_relative_to_the_repository_root_in_a_project_sub_folder(SonarLintTestHarness harness, @TempDir Path repoDir)
+    throws IOException, GitAPIException {
+    createRepository(repoDir).close();
+    createFile(repoDir, ".gitignore", "project/generated/\n");
+    var baseDir = Files.createDirectory(repoDir.resolve("project"));
+
+    var excluded = excludedFiles(harness, baseDir, "main.py", "generated/code.py");
+
+    assertThat(excluded).containsExactly("generated/code.py");
+  }
+
+  @SonarLintTest
+  void it_should_give_priority_to_the_closest_gitignore_file(SonarLintTestHarness harness, @TempDir Path baseDir) throws IOException, GitAPIException {
+    createRepository(baseDir).close();
+    createFile(baseDir, ".gitignore", "*.log\nbuild/\n");
+    Files.createDirectory(baseDir.resolve("folder"));
+    createFile(baseDir, "folder/.gitignore", "!kept.log\n");
+    Files.createDirectory(baseDir.resolve("build"));
+    createFile(baseDir, "build/.gitignore", "!kept.py\n");
+
+    var excluded = excludedFiles(harness, baseDir, "trace.log", "folder/kept.log", "folder/other.log", "build/kept.py");
+
+    // nothing can be included again below an ignored directory
+    assertThat(excluded).containsExactlyInAnyOrder("trace.log", "folder/other.log", "build/kept.py");
+  }
+
+  @SonarLintTest
+  void it_should_analyze_the_files_of_a_project_located_in_an_ignored_folder(SonarLintTestHarness harness, @TempDir Path repoDir)
+    throws IOException, GitAPIException {
+    createRepository(repoDir).close();
+    createFile(repoDir, ".gitignore", "projects/\n*.log\n");
+    var baseDir = Files.createDirectories(repoDir.resolve("projects/my-project"));
+
+    var excluded = excludedFiles(harness, baseDir, "main.py", "folder/other.py", "trace.log");
+
+    assertThat(excluded).containsExactly("trace.log");
+  }
+
+  private static List<String> excludedFiles(SonarLintTestHarness harness, Path baseDir, String... relativePaths) {
+    var files = Arrays.stream(relativePaths)
+      .map(relativePath -> {
+        var path = baseDir.resolve(relativePath);
+        return new ClientFileDto(path.toUri(), Path.of(relativePath), CONFIG_SCOPE_ID, false, null, path, "", null, true);
+      })
+      .toList();
+    var client = harness.newFakeClient().withInitialFs(CONFIG_SCOPE_ID, baseDir, files).build();
+    var backend = harness.newBackend()
+      .withUnboundConfigScope(CONFIG_SCOPE_ID)
+      .start(client);
+    List<URI> uris = files.stream().map(ClientFileDto::getUri).toList();
+
+    var statuses = backend.getFileService().getFilesStatus(new GetFilesStatusParams(Map.of(CONFIG_SCOPE_ID, uris))).join().getFileStatuses();
+
+    return files.stream()
+      .filter(file -> statuses.get(file.getUri()).isExcluded())
+      .map(file -> file.getIdeRelativePath().toString().replace('\\', '/'))
+      .toList();
+  }
+
+}

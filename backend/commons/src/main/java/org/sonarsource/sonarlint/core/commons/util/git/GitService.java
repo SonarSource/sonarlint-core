@@ -371,12 +371,9 @@ public class GitService {
       return new SonarLintGitIgnore(new IgnoreNode());
     }
     try (var gitRepo = buildGitRepository(baseDir)) {
-      var ignoreNode = buildIgnoreNode(gitRepo);
-      return new SonarLintGitIgnore(ignoreNode);
+      return buildGitIgnore(gitRepo, baseDir);
     } catch (GitRepoNotFoundException e) {
       LOG.info("Git Repository not found for {}. The path {} is not in a Git repository", baseDir, e.getPath());
-    } catch (FileNotFoundException e) {
-      LOG.info(".gitignore file was not found for {}", baseDir);
     } catch (Exception e) {
       LOG.warn("Error occurred while reading .gitignore file: ", e);
       LOG.warn("Building empty ignore node with no rules. Files checked against this node will be considered as not ignored.");
@@ -384,14 +381,24 @@ public class GitService {
     return new SonarLintGitIgnore(new IgnoreNode());
   }
 
-  private static IgnoreNode buildIgnoreNode(Repository repository) throws IOException {
-    var ignoreNode = new IgnoreNode();
+  private static SonarLintGitIgnore buildGitIgnore(Repository repository, Path baseDir) throws IOException {
+    var rootIgnoreNode = new IgnoreNode();
     if (repository.isBare()) {
-      readGitIgnoreFileFromBareRepo(repository, ignoreNode);
-    } else {
-      readIgnoreFileFromNonBareRepo(repository, ignoreNode);
+      readGitIgnoreFileFromBareRepo(repository, rootIgnoreNode);
+      return new SonarLintGitIgnore(rootIgnoreNode);
     }
-    return ignoreNode;
+    var workTree = repository.getWorkTree().toPath().toRealPath();
+    try {
+      readIgnoreFileFromNonBareRepo(repository, rootIgnoreNode);
+    } catch (FileNotFoundException e) {
+      LOG.info(".gitignore file was not found for {}", baseDir);
+    }
+    var realBaseDir = baseDir.toRealPath();
+    if (!realBaseDir.startsWith(workTree) || realBaseDir.equals(workTree)) {
+      return new SonarLintGitIgnore(rootIgnoreNode, workTree, "");
+    }
+    var baseDirPrefix = FilenameUtils.separatorsToUnix(workTree.relativize(realBaseDir).toString()) + "/";
+    return new SonarLintGitIgnore(rootIgnoreNode, workTree, baseDirPrefix);
   }
 
   private static void readGitIgnoreFileFromBareRepo(Repository repository, IgnoreNode ignoreNode) throws IOException {
