@@ -29,11 +29,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.stubbing.Answer;
-import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.file.FilePathTranslation;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.binding.BindingConfigurationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.binding.DidUpdateBindingParams;
@@ -71,9 +69,6 @@ import static utils.AnalysisUtils.createFile;
 class OpenFixSuggestionInIdeMediumTests {
 
   public static final String PROJECT_KEY = "projectKey";
-  @RegisterExtension
-  SonarLintLogTester logTester = new SonarLintLogTester(true);
-
   private static final String ISSUE_KEY = "myIssueKey";
   private static final String CONNECTION_ID = "connectionId";
   private static final String CONFIG_SCOPE_ID = "configScopeId";

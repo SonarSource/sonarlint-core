@@ -30,12 +30,10 @@ import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.ArgumentCaptor;
 import org.mockito.stubbing.Answer;
 import org.sonarsource.sonarlint.core.SonarCloudRegion;
 import org.sonarsource.sonarlint.core.commons.api.TextRange;
-import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.binding.BindingConfigurationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.binding.DidUpdateBindingParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.DidUpdateConnectionsParams;
@@ -67,9 +65,6 @@ class OpenIssueInIdeMediumTests {
 
   public static final String PROJECT_KEY = "projectKey";
   public static final String SONAR_PROJECT_NAME = "SonarLint IntelliJ";
-  @RegisterExtension
-  SonarLintLogTester logTester = new SonarLintLogTester(true);
-
   private static final String ISSUE_KEY = "myIssueKey";
   private static final String PR_ISSUE_KEY = "PRIssueKey";
   private static final String FILE_LEVEL_ISSUE_KEY = "fileLevelIssueKey";

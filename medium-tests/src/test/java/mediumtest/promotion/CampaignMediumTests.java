@@ -32,10 +32,12 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.invocation.InvocationOnMock;
 import org.mockito.stubbing.Answer;
+import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.storage.local.FileStorageManager;
 import org.sonarsource.sonarlint.core.promotion.campaign.CampaignConstants;
 import org.sonarsource.sonarlint.core.promotion.campaign.storage.CampaignsLocalStorage;
@@ -74,6 +76,10 @@ class CampaignMediumTests {
 
   @SystemStub
   SystemProperties propertiesStubs;
+
+  // the test thread also reads and writes storage files, which may log
+  @RegisterExtension
+  private static final SonarLintLogTester logTester = new SonarLintLogTester();
 
   private Path userHome;
 
@@ -410,9 +416,9 @@ class CampaignMediumTests {
     awaitUntilFeedbackNotificationShown(client);
 
     var campaignsFile = getCampaignsPath(DEFAULT_KEY);
-    assertThat(getCampaigns(campaignsFile))
+    await().untilAsserted(() -> assertThat(getCampaigns(campaignsFile))
       .hasSize(1)
-      .containsKey(CampaignConstants.FEEDBACK_2026_01_CAMPAIGN);
+      .containsKey(CampaignConstants.FEEDBACK_2026_01_CAMPAIGN));
   }
 
   private void verifyOpenUrlOnResponse(SonarLintTestHarness harness, String response, String productKey, String expectedUrl) throws MalformedURLException {
