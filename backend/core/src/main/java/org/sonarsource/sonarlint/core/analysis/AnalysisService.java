@@ -64,6 +64,7 @@ import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
 import org.sonarsource.sonarlint.core.commons.progress.TaskManager;
 import org.sonarsource.sonarlint.core.commons.tracing.Trace;
+import org.sonarsource.sonarlint.core.commons.util.FileUtils;
 import org.sonarsource.sonarlint.core.commons.util.git.GitService;
 import org.sonarsource.sonarlint.core.event.BindingConfigChangedEvent;
 import org.sonarsource.sonarlint.core.event.ConfigurationScopeRemovedEvent;
@@ -544,8 +545,27 @@ public class AnalysisService {
   }
 
   public UUID analyzeVCSChangedFiles(String configScopeId) {
-    var changedFiles = getVCSChangedFiles(clientFileSystemService.getBaseDir(configScopeId));
+    var changedPaths = getVCSChangedFiles(clientFileSystemService.getBaseDir(configScopeId)).stream()
+      .map(FileUtils::getFilePathFromUri)
+      .collect(toSet());
+    // compare paths, as the client can encode the URI of a file in another way than we do
+    var changedFiles = clientFileSystemService.getFiles(configScopeId).stream()
+      .map(ClientFile::getUri)
+      .filter(uri -> isLocalFileIn(uri, changedPaths))
+      .collect(toSet());
     return scheduleForcedAnalysis(configScopeId, changedFiles, false);
+  }
+
+  private static boolean isLocalFileIn(URI uri, Set<Path> paths) {
+    if (!"file".equalsIgnoreCase(uri.getScheme())) {
+      return false;
+    }
+    try {
+      return paths.contains(FileUtils.getFilePathFromUri(uri));
+    } catch (IllegalArgumentException e) {
+      LOG.debug("Unable to resolve local path for {}", uri, e);
+      return false;
+    }
   }
 
   private void triggerAnalysisForOpenFiles() {
