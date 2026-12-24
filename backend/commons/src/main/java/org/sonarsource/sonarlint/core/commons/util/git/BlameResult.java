@@ -20,7 +20,39 @@
 package org.sonarsource.sonarlint.core.commons.util.git;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import org.eclipse.jgit.diff.HistogramDiff;
+import org.eclipse.jgit.diff.RawText;
+import org.eclipse.jgit.diff.RawTextComparator;
 
 public record BlameResult(List<Instant> lineCommitDates) {
+
+  /**
+   * Gives the dates of the lines of a modified version of the blamed content. Added and changed lines have no date.
+   */
+  BlameResult mappedTo(byte[] blamedContent, byte[] modifiedContent) {
+    var blamedText = new RawText(blamedContent);
+    var modifiedText = new RawText(modifiedContent);
+    var dates = new ArrayList<>(Collections.<Instant>nCopies(modifiedText.size(), null));
+    var blamedLine = 0;
+    var modifiedLine = 0;
+    for (var edit : new HistogramDiff().diff(RawTextComparator.WS_IGNORE_ALL, blamedText, modifiedText)) {
+      while (blamedLine < edit.getBeginA() && blamedLine < lineCommitDates.size() && modifiedLine < dates.size()) {
+        dates.set(modifiedLine, lineCommitDates.get(blamedLine));
+        modifiedLine++;
+        blamedLine++;
+      }
+      blamedLine = edit.getEndA();
+      modifiedLine = edit.getEndB();
+    }
+    while (blamedLine < lineCommitDates.size() && modifiedLine < dates.size()) {
+      dates.set(modifiedLine, lineCommitDates.get(blamedLine));
+      modifiedLine++;
+      blamedLine++;
+    }
+    return new BlameResult(dates);
+  }
+
 }
