@@ -87,7 +87,7 @@ class NativeGitTest {
     commitAtDate(git, oneYearAndFourMonthsAgo, fileAStr);
     var fileA = Path.of(fileAStr);
 
-    var blameResult = underTest.blame(projectDirPath, Set.of(projectDirPath.resolve(fileA).toUri()), Instant.now());
+    var blameResult = underTest.blame(projectDirPath, Set.of(projectDirPath.resolve(fileA).toUri()), null, Instant.now());
 
     var line1Date = blameResult.getLatestChangeDateForLinesInFile(fileA, List.of(1)).get();
     var line2Date = blameResult.getLatestChangeDateForLinesInFile(fileA, List.of(2)).get();
@@ -128,7 +128,7 @@ class NativeGitTest {
     commitAtDate(git, fourMonthsAgo, fileAStr);
     var fileA = Path.of(fileAStr);
 
-    var blameResult = underTest.blame(projectDirPath, Set.of(projectDirPath.resolve(fileA).toUri()), Instant.now().minus(Period.ofDays(180)));
+    var blameResult = underTest.blame(projectDirPath, Set.of(projectDirPath.resolve(fileA).toUri()), null, Instant.now().minus(Period.ofDays(180)));
 
     var line1Date = blameResult.getLatestChangeDateForLinesInFile(fileA, List.of(1)).get();
     var line2Date = blameResult.getLatestChangeDateForLinesInFile(fileA, List.of(2)).get();
@@ -150,7 +150,7 @@ class NativeGitTest {
     var fileAStr = "fileA";
     var fileA = projectDirPath.resolve(fileAStr);
 
-    underTest.blame(projectDirPath, Set.of(fileA.toUri()), Instant.now());
+    underTest.blame(projectDirPath, Set.of(fileA.toUri()), null, Instant.now());
 
     assertThat(logTester.logs()).contains("fatal: no such path 'fileA' in HEAD", "Command failed with code: 128");
   }

@@ -30,7 +30,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
-import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import javax.annotation.CheckForNull;
 import org.sonarsource.sonarlint.core.analysis.AnalysisFailedEvent;
@@ -46,6 +45,7 @@ import org.sonarsource.sonarlint.core.commons.NewCodeDefinition;
 import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.util.FileUtils;
+import org.sonarsource.sonarlint.core.commons.util.git.EditorContent;
 import org.sonarsource.sonarlint.core.commons.util.git.GitService;
 import org.sonarsource.sonarlint.core.commons.util.git.exceptions.GitException;
 import org.sonarsource.sonarlint.core.event.MatchingSessionEndedEvent;
@@ -120,7 +120,7 @@ public class TrackingService {
     var configurationScopeId = event.getConfigurationScopeId();
     var fileUris = event.getFileUris();
     var fileUrisByPath = event.getFileUrisByRelativePath();
-    var matchingSession = startMatchingSession(configurationScopeId, fileUrisByPath.keySet(), fileUris, event.getFileContentProvider(), event.getActiveRuleKeys());
+    var matchingSession = startMatchingSession(configurationScopeId, fileUrisByPath.keySet(), fileUris, event.getEditorContentProvider(), event.getActiveRuleKeys());
     matchingSessionByAnalysisId.put(event.getAnalysisId(), new AnalysisMatchingSession(matchingSession, fileUrisByPath));
     reportingService.resetFindingsForFiles(configurationScopeId, fileUris);
     reportingService.initFilesToAnalyze(event.getAnalysisId(), fileUris);
@@ -325,25 +325,25 @@ public class TrackingService {
   }
 
   private MatchingSession startMatchingSession(String configurationScopeId, Set<Path> fileRelativePaths, Set<URI> fileUris,
-    UnaryOperator<String> fileContentProvider, Set<String> activeRuleKeys) {
+    Function<String, EditorContent> editorContentProvider, Set<String> activeRuleKeys) {
     var fixedSince = Instant.now().minus(KnownFindingsRepository.FIXED_ISSUE_RETENTION);
     var issuesByRelativePath = fileRelativePaths.stream()
       .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadIssuesForFile(configurationScopeId, relativePath, fixedSince)));
     var hotspotsByRelativePath = fileRelativePaths.stream()
       .collect(toMap(Function.identity(), relativePath -> knownFindingsRepository.loadSecurityHotspotsForFile(configurationScopeId, relativePath)));
-    var introductionDateProvider = getIntroductionDateProvider(configurationScopeId, fileRelativePaths, fileUris, fileContentProvider);
+    var introductionDateProvider = getIntroductionDateProvider(configurationScopeId, fileRelativePaths, fileUris, editorContentProvider);
     var previousFindings = new KnownFindings(issuesByRelativePath, hotspotsByRelativePath);
     return new MatchingSession(previousFindings, introductionDateProvider, activeRuleKeys);
   }
 
   private IntroductionDateProvider getIntroductionDateProvider(String configurationScopeId, Set<Path> fileRelativePaths, Set<URI> fileUris,
-    UnaryOperator<String> fileContentProvider) {
+    Function<String, EditorContent> editorContentProvider) {
     var baseDir = getBaseDir(configurationScopeId);
     if (baseDir != null) {
       try {
         var newCodeDefinition = newCodeService.getFullNewCodeDefinition(configurationScopeId);
         var thresholdDate = newCodeDefinition.map(NewCodeDefinition::getThresholdDate).orElse(NewCodeDefinition.withAlwaysNew().getThresholdDate());
-        var blameResult = gitService.getBlameResult(baseDir, fileRelativePaths, fileUris, fileContentProvider, thresholdDate);
+        var blameResult = gitService.getBlameResult(baseDir, fileRelativePaths, fileUris, editorContentProvider, thresholdDate);
         return (filePath, lineNumbers) -> determineIntroductionDate(filePath, lineNumbers, blameResult);
       } catch (GitException e) {
         LOG.info("Could not get git blame data for file {} in {}. ", e.getPath(), configurationScopeId);

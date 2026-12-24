@@ -40,18 +40,24 @@ public class ProcessWrapperFactory {
   }
 
   public ProcessWrapper create(@Nullable Path baseDir, Consumer<String> lineConsumer, String... command) {
-    return new ProcessWrapper(baseDir, lineConsumer, command);
+    return new ProcessWrapper(baseDir, lineConsumer, null, command);
+  }
+
+  public ProcessWrapper create(@Nullable Path baseDir, Consumer<String> lineConsumer, @Nullable byte[] input, String[] command) {
+    return new ProcessWrapper(baseDir, lineConsumer, input, command);
   }
 
   public static class ProcessWrapper {
 
     private final Path baseDir;
     private final Consumer<String> lineConsumer;
+    private final byte[] input;
     private final String[] command;
 
-    ProcessWrapper(@Nullable Path baseDir, Consumer<String> lineConsumer, String... command) {
+    ProcessWrapper(@Nullable Path baseDir, Consumer<String> lineConsumer, @Nullable byte[] input, String... command) {
       this.baseDir = baseDir;
       this.lineConsumer = lineConsumer;
+      this.input = input;
       this.command = command;
     }
 
@@ -85,6 +91,15 @@ public class ProcessWrapperFactory {
       return new ProcessExecutionResult(-1);
     }
 
+    private static void writeInput(Process p, byte[] input) {
+      try (var standardInput = p.getOutputStream()) {
+        standardInput.write(input);
+      } catch (IOException e) {
+        // the process can exit before having read everything, its error output and exit code will tell why
+        LOG.debug("Unable to write the whole standard input", e);
+      }
+    }
+
     Process createProcess() throws IOException {
       return new ProcessBuilder()
         .command(command)
@@ -93,6 +108,9 @@ public class ProcessWrapperFactory {
     }
 
     ProcessExecutionResult runProcessAndGetOutput(Process p) throws InterruptedException, IOException {
+      if (input != null) {
+        writeInput(p, input);
+      }
       processInputStream(p.getInputStream(), lineConsumer);
       processInputStream(p.getErrorStream(), line -> {
         if (!line.isBlank()) {
