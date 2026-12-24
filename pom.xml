@@ -46,7 +46,7 @@
 
     <sonar-plugin-api.version>14.6.0.5728</sonar-plugin-api.version>
     <sonar-markdown.version>26.12.0.136340</sonar-markdown.version>
-    <protobuf.version>4.36.2</protobuf.version>
+    <protobuf.version>4.37.1</protobuf.version>
     <gitRepositoryName>sonarlint-core</gitRepositoryName>
     <okhttp.version>5.5.1</okhttp.version>
     <junit.jupiter.version>6.1.3</junit.jupiter.version>
