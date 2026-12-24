@@ -88,7 +88,7 @@ class GitNewCodeMediumTests {
    */
   @ParameterizedTest
   @ExtendWith(SonarLintTestHarness.class)
-  @EnumSource(value = BlameEngine.class, names = "NATIVE_GIT")
+  @EnumSource(BlameEngine.class)
   void it_should_blame_the_unsaved_content_of_a_file_with_a_byte_order_mark(BlameEngine engine, SonarLintTestHarness harness, @TempDir Path repoDir)
     throws IOException, GitAPIException {
     var testStart = Instant.now();
@@ -101,12 +101,18 @@ class GitNewCodeMediumTests {
 
   @ParameterizedTest
   @ExtendWith(SonarLintTestHarness.class)
-  @EnumSource(value = BlameEngine.class, names = "NATIVE_GIT")
+  @EnumSource(BlameEngine.class)
   void it_should_blame_the_unsaved_content_of_a_file_not_encoded_in_utf8(BlameEngine engine, SonarLintTestHarness harness, @TempDir Path repoDir)
     throws IOException, GitAPIException {
-    var issues = analyzeUnsavedContent(engine, harness, repoDir, StandardCharsets.ISO_8859_1, "# TODO déjà vu\n", "# TODO unsaved\n# TODO déjà vu\n");
+    var testStart = Instant.now();
 
+    var issues = analyzeUnsavedContent(engine, harness, repoDir, StandardCharsets.ISO_8859_1, "# TODO déjà vu\n# TODO été\n",
+      "# TODO unsaved\n# TODO déjà vu\n# TODO hiver\n# TODO été\n");
+
+    assertThat(issueAtLine(issues, 1).getIntroductionDate()).isAfter(testStart);
     assertThat(issueAtLine(issues, 2).getIntroductionDate()).isEqualTo(OLD_COMMIT_DATE);
+    assertThat(issueAtLine(issues, 3).getIntroductionDate()).isAfter(testStart);
+    assertThat(issueAtLine(issues, 4).getIntroductionDate()).isEqualTo(OLD_COMMIT_DATE);
   }
 
   /**
@@ -173,6 +179,19 @@ class GitNewCodeMediumTests {
     }
   }
 
+  @ParameterizedTest
+  @ExtendWith(SonarLintTestHarness.class)
+  @EnumSource(BlameEngine.class)
+  void it_should_blame_the_unsaved_content_of_a_utf16_file_with_windows_line_endings(BlameEngine engine, SonarLintTestHarness harness, @TempDir Path repoDir)
+    throws IOException, GitAPIException {
+    var testStart = Instant.now();
+
+    var issues = analyzeUnsavedContent(engine, harness, repoDir, StandardCharsets.UTF_16LE, "\uFEFF# TODO old\r\n", "# TODO old\r\n# TODO unsaved\r\n");
+
+    assertThat(issueAtLine(issues, 1).getIntroductionDate()).isEqualTo(OLD_COMMIT_DATE);
+    assertThat(issueAtLine(issues, 2).getIntroductionDate()).isAfter(testStart);
+  }
+
   /**
    * Commits files in a sub folder, then analyzes them while the first one has unsaved changes.
    *
@@ -193,7 +212,8 @@ class GitNewCodeMediumTests {
       var client = harness.newFakeClient().withInitialFs(CONFIG_SCOPE_ID, repoDir, dtos).build();
       var workspace = start(harness, client);
 
-      var issues = analyze(workspace, files).get(file.toUri());
+      // the other files are only there to select the blame implementation, the analyzer fails on the ones in UTF-16
+      var issues = workspace.analyzeFiles(files.stream().map(Path::toUri).toList()).raisedIssuesByFile().get(file.toUri());
 
       assertThat(client.getLogMessages()).contains(engine.expectedLog);
       return issues;
