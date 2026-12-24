@@ -19,31 +19,91 @@
  */
 package org.sonarsource.sonarlint.core.commons;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import javax.annotation.Nullable;
 import org.eclipse.jgit.ignore.IgnoreNode;
+import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 
+import static org.eclipse.jgit.lib.Constants.GITIGNORE_FILENAME;
+
+/**
+ * The ignore rules applying to the files of a directory, which can be a sub folder of a Git repository. Not thread safe.
+ */
 public class SonarLintGitIgnore {
-  private final IgnoreNode ignoreNode;
+  private static final SonarLintLogger LOG = SonarLintLogger.get();
 
-  public SonarLintGitIgnore(IgnoreNode ignoreNode) {
-    this.ignoreNode = ignoreNode;
+  private final IgnoreNode rootIgnoreNode;
+  @Nullable
+  private final Path workTree;
+  private final String baseDirPrefix;
+  private final Map<String, IgnoreNode> nestedIgnoreNodes = new HashMap<>();
+
+  public SonarLintGitIgnore(IgnoreNode rootIgnoreNode) {
+    this(rootIgnoreNode, null, "");
+  }
+
+  /**
+   * @param rootIgnoreNode the rules of the root of the repository
+   * @param workTree where to look for the nested ignore files, or {@code null} if there is none to read
+   * @param baseDirPrefix the path of the directory relative to the root of the repository, with '/' separators and a
+   * trailing one, or an empty string if it is the root
+   */
+  public SonarLintGitIgnore(IgnoreNode rootIgnoreNode, @Nullable Path workTree, String baseDirPrefix) {
+    this.rootIgnoreNode = rootIgnoreNode;
+    this.workTree = workTree;
+    this.baseDirPrefix = baseDirPrefix;
   }
 
   public boolean isIgnored(Path clientRelativeFilePath) {
-    var normalizedUnixPath = clientRelativeFilePath.toString().replace("\\", "/");
-    var rules = ignoreNode.getRules();
-    // Parse rules in the reverse order that they were read because later rules have higher priority
-    for (var i = rules.size() - 1; i > -1; i--) {
-      var rule = rules.get(i);
-      if (rule.isMatch(normalizedUnixPath, false)) {
-        return rule.getResult();
+    var path = baseDirPrefix + clientRelativeFilePath.toString().replace("\\", "/");
+    // As in Git, nothing can be included again below an ignored directory. The base directory and its parents are not
+    // checked: when a user opens a folder, its files are expected to be analyzed even if the folder itself is ignored.
+    for (var separator = path.indexOf('/', baseDirPrefix.length()); separator >= 0; separator = path.indexOf('/', separator + 1)) {
+      if (matches(path.substring(0, separator), true)) {
+        return true;
       }
     }
-    return false;
+    return matches(path, false);
   }
 
   public boolean isFileIgnored(Path clientFileRelativePath) {
     return isIgnored(clientFileRelativePath);
+  }
+
+  /**
+   * The closest ignore file having a matching rule wins.
+   */
+  private boolean matches(String path, boolean isDirectory) {
+    var separator = path.lastIndexOf('/');
+    while (separator >= 0) {
+      var directory = path.substring(0, separator);
+      var result = nestedIgnoreNodes.computeIfAbsent(directory, this::readIgnoreNode).checkIgnored(path.substring(separator + 1), isDirectory);
+      if (result != null) {
+        return result;
+      }
+      separator = path.lastIndexOf('/', separator - 1);
+    }
+    return Optional.ofNullable(rootIgnoreNode.checkIgnored(path, isDirectory)).orElse(false);
+  }
+
+  private IgnoreNode readIgnoreNode(String directory) {
+    var ignoreNode = new IgnoreNode();
+    if (workTree != null) {
+      var ignoreFile = workTree.resolve(directory).resolve(GITIGNORE_FILENAME);
+      if (Files.isRegularFile(ignoreFile)) {
+        try (var inputStream = Files.newInputStream(ignoreFile)) {
+          ignoreNode.parse(inputStream);
+        } catch (IOException e) {
+          LOG.warn("Unable to read {}", ignoreFile, e);
+        }
+      }
+    }
+    return ignoreNode;
   }
 
 }
