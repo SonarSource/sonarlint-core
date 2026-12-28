@@ -30,8 +30,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Logger;
@@ -43,6 +46,8 @@ import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationInfo;
+import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.h2.api.ErrorCode;
 import org.h2.jdbcx.JdbcConnectionPool;
 import org.h2.mvstore.DataUtils;
@@ -67,6 +72,10 @@ public final class SonarLintDatabase {
   // Reasons given by H2 when several processes run its lock file protocol at the same time. They are not translated.
   private static final List<String> LOCK_RACE_REASONS = List.of("Lock file recently modified", "Another process was faster", "Concurrent update");
   private static final Pattern MVSTORE_ERROR_CODE_PATTERN = Pattern.compile("\\[\\d++\\.\\d++\\.\\d++/(\\d++)]");
+  private static final List<String> LIFECYCLE_COLUMNS = List.of(
+    "ALTER TABLE KNOWN_FINDINGS ADD COLUMN IF NOT EXISTS fixed_at TIMESTAMP",
+    "ALTER TABLE KNOWN_FINDINGS ADD COLUMN IF NOT EXISTS last_seen_blob_id VARCHAR",
+    "ALTER TABLE KNOWN_FINDINGS ADD COLUMN IF NOT EXISTS raised_event_sent BOOLEAN DEFAULT FALSE NOT NULL");
 
   private final Path dbFile;
   private final JdbcConnectionPool dataSource;
@@ -97,17 +106,7 @@ public final class SonarLintDatabase {
 
     try {
       // Retry here because Flyway's connection retries discard interruption.
-      connectInTurn(ds, baseDir);
-      var flyway = Flyway.configure()
-        .dataSource(reconnectingDataSource)
-        .locations("classpath:db/migration")
-        .defaultSchema("PUBLIC")
-        .schemas("PUBLIC")
-        .createSchemas(true)
-        .baselineOnMigrate(true)
-        .failOnMissingLocations(false)
-        .load();
-      flyway.migrate();
+      openAndMigrate(ds, baseDir, reconnectingDataSource);
 
       System.setProperty("org.jooq.no-tips", "true");
       System.setProperty("org.jooq.no-logo", "true");
@@ -147,17 +146,168 @@ public final class SonarLintDatabase {
 
   /**
    * H2 decides which process owns the database through a protocol on its lock file, and connects the other processes through the owner. When three or more processes
-   * run that protocol at the same time, e.g. when several IDE windows are restored together, they disturb each other and some fail. Opening the database one process at
-   * a time avoids it. If taking turns is not possible, e.g. on a file system without locks, the database is opened anyway.
+   * run that protocol at the same time, e.g. when several IDE windows are restored together, they disturb each other and some fail. Opening and migrating one process
+   * at a time avoids it. The migration stays inside the turn: H2 commits each DDL statement immediately, which releases Flyway's schema history lock before the
+   * migration is recorded, so another process would apply the same script. If taking turns is not possible, e.g. on a file system without locks, the database is
+   * opened anyway.
    */
-  private static void connectInTurn(JdbcConnectionPool pool, Path baseDir) throws SQLException, InterruptedException {
-    // Release the logical connection back to the pool, keeping the physical connection open.
-    // Always release it on cancellation; do not retry acquisition if close() fails.
-    // A new pool has no connection to discard, so a lost connection is not retried
-    try (var connection = connectionInTurn(pool, baseDir, 0)) {
+  private static void openAndMigrate(JdbcConnectionPool pool, Path baseDir, DataSource dataSource) throws SQLException, InterruptedException {
+    TURN_IN_THIS_PROCESS.lockInterruptibly();
+    try (var turn = Turn.take(baseDir)) {
+      // Release the logical connection back to the pool, keeping the physical connection open.
+      // Always release it on cancellation; do not retry acquisition if close() fails.
+      // A new pool has no connection to discard, so a lost connection is not retried
+      try (var connection = connection(pool, 0)) {
+        checkNotInterrupted();
+      }
       checkNotInterrupted();
+      migrate(flyway(dataSource), dataSource);
+    } finally {
+      TURN_IN_THIS_PROCESS.unlock();
     }
-    checkNotInterrupted();
+  }
+
+  private static Flyway flyway(DataSource dataSource) {
+    return Flyway.configure()
+      .dataSource(dataSource)
+      .locations("classpath:db/migration")
+      .defaultSchema("PUBLIC")
+      .schemas("PUBLIC")
+      .createSchemas(true)
+      .baselineOnMigrate(true)
+      .failOnMissingLocations(false)
+      .load();
+  }
+
+  /**
+   * A failed migration is recorded permanently, and every later startup stops there. H2 cannot roll DDL back, so the columns of a migration that lost a race may
+   * already be present. V7 has shipped, so its script cannot be edited to tolerate that; finish the missing columns and mark the attempt successful. Earlier
+   * migrations are safe to run again, unless a later one is already applied, in which case they are marked successful too.
+   */
+  private static void migrate(Flyway flyway, DataSource dataSource) {
+    try {
+      flyway.migrate();
+    } catch (FlywayValidateException failure) {
+      if (!isFailedMigration(failure)) {
+        throw failure;
+      }
+      try {
+        if (!recoverFailedMigrations(flyway, dataSource)) {
+          throw failure;
+        }
+      } catch (SQLException recoveryFailure) {
+        failure.addSuppressed(recoveryFailure);
+        throw failure;
+      }
+      flyway.migrate();
+    }
+  }
+
+  private static boolean isFailedMigration(FlywayValidateException failure) {
+    return StringUtils.contains(failure.getMessage(), "Detected failed migration");
+  }
+
+  private static boolean recoverFailedMigrations(Flyway flyway, DataSource dataSource) throws SQLException {
+    var failed = Arrays.stream(flyway.info().applied())
+      .filter(migration -> migration.getVersion() != null && migration.getState().isFailed())
+      .toList();
+    if (failed.isEmpty()) {
+      return false;
+    }
+    try (var connection = dataSource.getConnection()) {
+      for (var migration : failed) {
+        recover(connection, migration);
+      }
+    }
+    return true;
+  }
+
+  private static void recover(Connection connection, MigrationInfo migration) throws SQLException {
+    var version = migration.getVersion().getVersion();
+    LOG.info("Recovering a failed database migration to version {}", version);
+    if (successfulAttemptExists(connection, version)) {
+      deleteFailedAttempts(connection, version);
+    } else if ("7".equals(version)) {
+      ensureLifecycleColumns(connection);
+      markFailedAttemptSuccessful(connection, version);
+    } else if (laterMigrationSucceeded(connection, version)) {
+      markFailedAttemptSuccessful(connection, version);
+    } else {
+      deleteFailedAttempts(connection, version);
+    }
+  }
+
+  private static void ensureLifecycleColumns(Connection connection) throws SQLException {
+    try (var statement = connection.createStatement()) {
+      for (var column : LIFECYCLE_COLUMNS) {
+        statement.execute(column);
+      }
+    }
+  }
+
+  private static boolean successfulAttemptExists(Connection connection, String version) throws SQLException {
+    try (var query = historyQuery(connection, "SELECT COUNT(*) FROM \"PUBLIC\".\"flyway_schema_history\" WHERE \"version\" = ? AND \"success\" = TRUE", version);
+         var results = query.executeQuery()) {
+      return results.next() && results.getInt(1) > 0;
+    }
+  }
+
+  private static boolean laterMigrationSucceeded(Connection connection, String version) throws SQLException {
+    var target = Integer.parseInt(version);
+    try (var statement = connection.createStatement();
+         var results = statement.executeQuery(
+           "SELECT \"version\" FROM \"PUBLIC\".\"flyway_schema_history\" WHERE \"success\" = TRUE AND \"version\" IS NOT NULL")) {
+      while (results.next()) {
+        var applied = versionNumber(results.getString(1));
+        if (applied != null && applied > target) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  @CheckForNull
+  private static Integer versionNumber(String version) {
+    try {
+      return Integer.valueOf(version);
+    } catch (NumberFormatException e) {
+      return null;
+    }
+  }
+
+  private static void markFailedAttemptSuccessful(Connection connection, String version) throws SQLException {
+    Integer rankToKeep;
+    try (var query = historyQuery(connection,
+      "SELECT MAX(\"installed_rank\") FROM \"PUBLIC\".\"flyway_schema_history\" WHERE \"version\" = ? AND \"success\" = FALSE", version);
+         var results = query.executeQuery()) {
+      if (!results.next() || results.getObject(1) == null) {
+        return;
+      }
+      rankToKeep = results.getInt(1);
+    }
+    try (var update = connection.prepareStatement("UPDATE \"PUBLIC\".\"flyway_schema_history\" SET \"success\" = TRUE WHERE \"installed_rank\" = ?")) {
+      update.setInt(1, rankToKeep);
+      update.executeUpdate();
+    }
+    deleteFailedAttempts(connection, version);
+  }
+
+  private static void deleteFailedAttempts(Connection connection, String version) throws SQLException {
+    try (var delete = historyQuery(connection, "DELETE FROM \"PUBLIC\".\"flyway_schema_history\" WHERE \"version\" = ? AND \"success\" = FALSE", version)) {
+      delete.executeUpdate();
+    }
+  }
+
+  private static PreparedStatement historyQuery(Connection connection, String sql, String version) throws SQLException {
+    var query = connection.prepareStatement(sql);
+    try {
+      query.setString(1, version);
+      return query;
+    } catch (SQLException e) {
+      query.close();
+      throw e;
+    }
   }
 
   private static Connection connectionInTurn(JdbcConnectionPool pool, Path baseDir, int lostConnectionRetries) throws SQLException, InterruptedException {

@@ -24,6 +24,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.DriverManager;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -95,6 +96,34 @@ class StorageConcurrentStartupIntegrationTests {
     Files.createFile(stopFile);
 
     assertThat(results).containsOnly(OpenStorageProcess.OPENED + expectedServerFindings());
+  }
+
+  @Test
+  void should_migrate_when_several_ide_windows_start_on_the_previous_schema(@TempDir Path tempDir) throws Exception {
+    var storageRoot = copyOfLatestSnapshot(tempDir);
+    rollBackLifecycleMigration(storageRoot);
+    var startFile = tempDir.resolve("start");
+    var stopFile = tempDir.resolve("stop");
+    var readiness = new ArrayList<CompletableFuture<Void>>();
+    var outcomes = new ArrayList<CompletableFuture<String>>();
+    for (var i = 0; i < PROCESSES; i++) {
+      var process = new ProcessBuilder(javaExecutable(), "-cp", System.getProperty("java.class.path"), OpenStorageProcess.class.getName(),
+        storageRoot.toString(), startFile.toString(), stopFile.toString())
+        .redirectErrorStream(true)
+        .start();
+      processes.add(process);
+      var ready = new CompletableFuture<Void>();
+      readiness.add(ready);
+      outcomes.add(CompletableFuture.supplyAsync(() -> outcome(process, ready), outputReaders));
+    }
+
+    CompletableFuture.allOf(readiness.toArray(CompletableFuture[]::new)).orTimeout(2, TimeUnit.MINUTES).join();
+    Files.createFile(startFile);
+    var results = outcomes.stream().map(outcome -> outcome.orTimeout(2, TimeUnit.MINUTES).join()).toList();
+
+    assertThat(results).containsOnly(OpenStorageProcess.OPENED + expectedServerFindings());
+    assertThat(successfulMigration(storageRoot, "7")).containsExactly(true);
+    Files.createFile(stopFile);
   }
 
   @Test
@@ -211,5 +240,37 @@ class StorageConcurrentStartupIntegrationTests {
 
   static String javaExecutable() {
     return Path.of(System.getProperty("java.home"), "bin", "java").toString();
+  }
+
+  /**
+   * The released snapshot already has V7 applied. Put it back to the schema those IDE windows are migrating from.
+   */
+  private static void rollBackLifecycleMigration(Path storageRoot) throws Exception {
+    var db = storageRoot.resolve("h2").resolve(SonarLintDatabase.SQ_IDE_DB_FILENAME).toAbsolutePath();
+    try (var connection = DriverManager.getConnection("jdbc:h2:" + db, "sa", "");
+         var statement = connection.createStatement()) {
+      statement.execute("DELETE FROM \"PUBLIC\".\"flyway_schema_history\" WHERE \"version\" = '7'");
+      statement.execute("ALTER TABLE KNOWN_FINDINGS DROP COLUMN fixed_at");
+      statement.execute("ALTER TABLE KNOWN_FINDINGS DROP COLUMN last_seen_blob_id");
+      statement.execute("ALTER TABLE KNOWN_FINDINGS DROP COLUMN raised_event_sent");
+    }
+  }
+
+  private static List<Boolean> successfulMigration(Path storageRoot, String version) throws Exception {
+    if (System.getProperty("h2.bindAddress") == null) {
+      System.setProperty("h2.bindAddress", "127.0.0.1");
+    }
+    var db = storageRoot.resolve("h2").toRealPath().resolve(SonarLintDatabase.SQ_IDE_DB_FILENAME);
+    try (var connection = DriverManager.getConnection("jdbc:h2:" + db + ";AUTO_SERVER=TRUE", "sa", "");
+         var query = connection.prepareStatement("SELECT \"success\" FROM \"PUBLIC\".\"flyway_schema_history\" WHERE \"version\" = ?")) {
+      query.setString(1, version);
+      try (var results = query.executeQuery()) {
+        var success = new ArrayList<Boolean>();
+        while (results.next()) {
+          success.add(results.getBoolean(1));
+        }
+        return success;
+      }
+    }
   }
 }
