@@ -20,13 +20,15 @@
 package mediumtest.hotspots;
 
 import com.github.tomakehurst.wiremock.client.WireMock;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
-import org.junit.jupiter.api.Disabled;
+import org.sonarsource.sonarlint.core.commons.HotspotReviewStatus;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.hotspot.ChangeHotspotStatusParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.hotspot.HotspotStatus;
+import org.sonarsource.sonarlint.core.serverapi.hotspot.ServerHotspot;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
@@ -37,6 +39,7 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.waitAtMost;
 import static org.sonarsource.sonarlint.core.test.utils.server.ServerFixture.ServerStatus.DOWN;
+import static org.sonarsource.sonarlint.core.test.utils.storage.ServerSecurityHotspotFixture.aServerHotspot;
 
 class HotspotStatusChangeMediumTests {
 
@@ -114,21 +117,21 @@ class HotspotStatusChangeMediumTests {
   }
 
   @SonarLintTest
-  @Disabled("TODO")
   void it_should_update_the_hotspot_status_in_the_storage(SonarLintTestHarness harness) {
     var server = harness.newFakeSonarQubeServer().start();
     var backend = harness.newBackend()
-      .withSonarQubeConnection("connectionId", server)
+      .withSonarQubeConnection("connectionId", server, storage -> storage.withProject("projectKey",
+        project -> project.withMainBranch("main", branch -> branch.withHotspot(aServerHotspot("hotspotKey").withStatus(HotspotReviewStatus.TO_REVIEW)))))
       .withBoundConfigScope("configScopeId", "connectionId", "projectKey")
       .start();
 
     var response = setStatusToSafe(backend, "configScopeId", "hotspotKey");
 
     assertThat(response).succeedsWithin(Duration.ofSeconds(2));
-    server.getMockServer()
-      .verify(WireMock.postRequestedFor(urlEqualTo("/api/hotspots/change_status"))
-        .withHeader("Content-Type", equalTo("application/x-www-form-urlencoded"))
-        .withRequestBody(equalTo("hotspot=hotspotKey&status=REVIEWED&resolution=SAFE")));
+    var findings = backend.getIssueStorageService().connection("connectionId").project("projectKey").findings();
+    assertThat(findings.loadHotspots("main", Path.of("file/path")))
+      .extracting(ServerHotspot::getStatus)
+      .containsExactly(HotspotReviewStatus.SAFE);
   }
 
   @SonarLintTest
