@@ -24,6 +24,10 @@
 1. From the root folder of the repository, first build sonarlint-core with `mvn clean install`
 2. Run `mvn verify -f its/pom.xml -Dsonar.runtimeVersion=<SQ server version>`
 
+# SonarQube Server versions in QA
+
+Connected-mode QA covers three SonarQube Server axes: the grace-period LTA, the latest LTA, and the latest release. Job names do not include a version number. The versions those axes track, and which versions SonarQube for IDE supports, are documented in [SonarQube Server support and testing](../docs/sonarqube-server-support.md).
+
 # Nightly integration tests
 
 The [Nightly integration tests](../.github/workflows/nightly-integration-tests.yml) workflow runs daily at 03:00 UTC against SonarQube Cloud staging (EU, US and AU) and the latest released SonarQube Server started locally by Orchestrator. Scheduled runs use the default branch; manual runs use the selected branch.
