@@ -332,40 +332,56 @@ public class SynchronizationService {
     var aiCodeFixSynchronizer = new AiCodeFixSettingsSynchronizer(storage, new OrganizationSynchronizer(storage), aiCodeFixRepository);
     var userSynchronizer = new UserSynchronizer(storage);
     try {
-      LOG.debug("Synchronizing storage of connection '{}'", connectionId);
-      userSynchronizer.synchronize(serverApi, cancelMonitor);
-      // Store the server version before resolving plugins so same-key enterprise plugins (Go, IaC) are taken from the server.
-      var summary = storageSynchronizer.synchronizeServerInfosAndPlugins(serverApi, cancelMonitor);
+      LocalStorageSynchronizer.Summary summary;
+      try {
+        LOG.debug("Synchronizing storage of connection '{}'", connectionId);
+        userSynchronizer.synchronize(serverApi, cancelMonitor);
+        // Store the server version before resolving plugins so same-key enterprise plugins (Go, IaC) are taken from the server.
+        summary = storageSynchronizer.synchronizeServerInfosAndPlugins(serverApi, cancelMonitor);
+      } catch (Exception e) {
+        reportSynchronizationError(e);
+        return;
+      }
+      // A plugin download failure must reach the caller. Project synchronization errors stay logged below.
       synchronizePlugins(connectionId);
-      scopesToSync = scopesToSync.stream()
-        .filter(boundScope -> shouldSynchronizeBinding(new Binding(connectionId, boundScope.getSonarProjectKey()))).toList();
-      var scopesPerProjectKey = scopesToSync.stream()
-        .collect(groupingBy(BoundScope::getSonarProjectKey, mapping(BoundScope::getConfigScopeId, toSet())));
-      aiCodeFixSynchronizer.synchronize(serverApi, summary.version(), scopesPerProjectKey.keySet(), cancelMonitor);
-      scopesPerProjectKey.forEach((projectKey, configScopeIds) -> {
-        var binding = new Binding(connectionId, projectKey);
-        bindingSynchronizationTimestampRepository.setLastSynchronizationTimestampToNow(binding);
-        LOG.debug("Synchronizing storage of Sonar project '{}' for connection '{}'", projectKey, connectionId);
-        var analyzerConfigUpdateSummary = storageSynchronizer.synchronizeAnalyzerConfig(serverApi, projectKey, cancelMonitor);
-        // XXX we might want to group those 2 events under one
-        if (!analyzerConfigUpdateSummary.getUpdatedSettingsValueByKey().isEmpty()) {
-          applicationEventPublisher.publishEvent(
-            new SonarServerSettingsChangedEvent(connectionId, configScopeIds, analyzerConfigUpdateSummary.getUpdatedSettingsValueByKey()));
-        }
-        applicationEventPublisher.publishEvent(new AnalyzerConfigurationSynchronized(binding, configScopeIds));
-        sonarProjectBranchesSynchronizationService.sync(connectionId, projectKey, cancelMonitor);
-      });
-      synchronizeProjectsSync(
-        Map.of(connectionId, scopesToSync.stream().map(scope -> new BoundScope(scope.getConfigScopeId(), connectionId, scope.getSonarProjectKey()))
-          .collect(groupingBy(BoundScope::getSonarProjectKey, toCollection(ArrayList::new)))),
-        cancelMonitor);
-    } catch (Exception e) {
-      LOG.error("Error during synchronization", e);
-      if (e instanceof UnauthorizedException || e instanceof ForbiddenException) {
-        throw e;
+      try {
+        scopesToSync = scopesToSync.stream()
+          .filter(boundScope -> shouldSynchronizeBinding(new Binding(connectionId, boundScope.getSonarProjectKey()))).toList();
+        var scopesPerProjectKey = scopesToSync.stream()
+          .collect(groupingBy(BoundScope::getSonarProjectKey, mapping(BoundScope::getConfigScopeId, toSet())));
+        aiCodeFixSynchronizer.synchronize(serverApi, summary.version(), scopesPerProjectKey.keySet(), cancelMonitor);
+        scopesPerProjectKey.forEach((projectKey, configScopeIds) -> {
+          var binding = new Binding(connectionId, projectKey);
+          bindingSynchronizationTimestampRepository.setLastSynchronizationTimestampToNow(binding);
+          LOG.debug("Synchronizing storage of Sonar project '{}' for connection '{}'", projectKey, connectionId);
+          var analyzerConfigUpdateSummary = storageSynchronizer.synchronizeAnalyzerConfig(serverApi, projectKey, cancelMonitor);
+          // XXX we might want to group those 2 events under one
+          if (!analyzerConfigUpdateSummary.getUpdatedSettingsValueByKey().isEmpty()) {
+            applicationEventPublisher.publishEvent(
+              new SonarServerSettingsChangedEvent(connectionId, configScopeIds, analyzerConfigUpdateSummary.getUpdatedSettingsValueByKey()));
+          }
+          applicationEventPublisher.publishEvent(new AnalyzerConfigurationSynchronized(binding, configScopeIds));
+          sonarProjectBranchesSynchronizationService.sync(connectionId, projectKey, cancelMonitor);
+        });
+        synchronizeProjectsSync(
+          Map.of(connectionId, scopesToSync.stream().map(scope -> new BoundScope(scope.getConfigScopeId(), connectionId, scope.getSonarProjectKey()))
+            .collect(groupingBy(BoundScope::getSonarProjectKey, toCollection(ArrayList::new)))),
+          cancelMonitor);
+      } catch (Exception e) {
+        reportSynchronizationError(e);
       }
     } finally {
       ignoreBranchEventForScopes.removeAll(scopesToSync.stream().map(BoundScope::getConfigScopeId).collect(toSet()));
+    }
+  }
+
+  private static void reportSynchronizationError(Exception error) {
+    LOG.error("Error during synchronization", error);
+    if (error instanceof UnauthorizedException unauthorized) {
+      throw unauthorized;
+    }
+    if (error instanceof ForbiddenException forbidden) {
+      throw forbidden;
     }
   }
 
