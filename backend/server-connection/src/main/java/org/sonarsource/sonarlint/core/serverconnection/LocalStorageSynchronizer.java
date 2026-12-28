@@ -39,18 +39,10 @@ public class LocalStorageSynchronizer {
 
   private final Set<String> enabledLanguageKeys;
   private final ConnectionStorage storage;
-  private final ServerInfoSynchronizer serverInfoSynchronizer;
 
-  public LocalStorageSynchronizer(Set<SonarLanguage> enabledLanguages, ServerInfoSynchronizer serverInfoSynchronizer, ConnectionStorage storage) {
+  public LocalStorageSynchronizer(Set<SonarLanguage> enabledLanguages, ConnectionStorage storage) {
     this.enabledLanguageKeys = enabledLanguages.stream().map(SonarLanguage::getSonarLanguageKey).collect(toSet());
     this.storage = storage;
-    this.serverInfoSynchronizer = serverInfoSynchronizer;
-  }
-
-  public Summary synchronizeServerInfosAndPlugins(ServerApi serverApi, SonarLintCancelMonitor cancelMonitor) {
-    serverInfoSynchronizer.synchronize(serverApi, cancelMonitor);
-    var version = storage.serverInfo().read().orElseThrow().version();
-    return new Summary(version);
   }
 
   private static AnalyzerSettingsUpdateSummary diffAnalyzerConfiguration(AnalyzerConfiguration original, AnalyzerConfiguration updated) {

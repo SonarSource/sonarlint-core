@@ -205,30 +205,6 @@ class ConnectedArtifactsLoadingStrategyTest {
     assertThat(result.resolvedArtifactsByKey()).containsKey(SonarPlugin.SONARLINT_OMNISHARP.getKey());
   }
 
-  @Test
-  void resolvedEmbeddedInsteadOfEnterprise_when_the_server_offers_that_plugin() {
-    when(serverSource.listAvailableArtifacts(any())).thenReturn(List.of(new AvailableArtifact(SonarPlugin.GO.getKey(), null, true, Optional.empty())));
-    var resolved = Map.of(SonarPlugin.GO.getKey(), new ResolvedArtifact(ArtifactState.ACTIVE, Path.of("go.jar"), ArtifactOrigin.EMBEDDED, null));
-
-    assertThat(createStrategy().resolvedEmbeddedInsteadOfEnterprise(resolved)).isTrue();
-  }
-
-  @Test
-  void resolvedEmbeddedInsteadOfEnterprise_when_the_server_does_not_offer_that_plugin() {
-    when(serverSource.listAvailableArtifacts(any())).thenReturn(List.of());
-    var resolved = Map.of(SonarPlugin.GO.getKey(), new ResolvedArtifact(ArtifactState.ACTIVE, Path.of("go.jar"), ArtifactOrigin.EMBEDDED, null));
-
-    assertThat(createStrategy().resolvedEmbeddedInsteadOfEnterprise(resolved)).isFalse();
-  }
-
-  @Test
-  void resolvedEmbeddedInsteadOfEnterprise_when_the_server_copy_is_not_the_enterprise_edition() {
-    when(serverSource.listAvailableArtifacts(any())).thenReturn(List.of(new AvailableArtifact(SonarPlugin.GO.getKey(), null, false, Optional.empty())));
-    var resolved = Map.of(SonarPlugin.GO.getKey(), new ResolvedArtifact(ArtifactState.ACTIVE, Path.of("go.jar"), ArtifactOrigin.EMBEDDED, null));
-
-    assertThat(createStrategy().resolvedEmbeddedInsteadOfEnterprise(resolved)).isFalse();
-  }
-
   private ConnectedArtifactsLoadingStrategy createStrategy() {
     return new ConnectedArtifactsLoadingStrategy(params, binariesSource, serverSource, languageSupportRepository);
   }

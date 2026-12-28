@@ -34,10 +34,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import org.sonarsource.sonarlint.core.SonarQubeClientManager;
 import org.sonarsource.sonarlint.core.branch.MatchedSonarProjectBranchChangedEvent;
@@ -57,8 +55,6 @@ import org.sonarsource.sonarlint.core.event.ConfigurationScopeRemovedEvent;
 import org.sonarsource.sonarlint.core.event.ConfigurationScopesAddedWithBindingEvent;
 import org.sonarsource.sonarlint.core.event.ConnectionCredentialsChangedEvent;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
-import org.sonarsource.sonarlint.core.plugin.PluginLifecycleService;
-import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
@@ -68,7 +64,6 @@ import org.sonarsource.sonarlint.core.serverapi.exception.ForbiddenException;
 import org.sonarsource.sonarlint.core.serverapi.exception.UnauthorizedException;
 import org.sonarsource.sonarlint.core.serverconnection.LocalStorageSynchronizer;
 import org.sonarsource.sonarlint.core.serverconnection.OrganizationSynchronizer;
-import org.sonarsource.sonarlint.core.serverconnection.ServerInfoSynchronizer;
 import org.sonarsource.sonarlint.core.serverconnection.SonarServerSettingsChangedEvent;
 import org.sonarsource.sonarlint.core.serverconnection.UserSynchronizer;
 import org.sonarsource.sonarlint.core.serverconnection.aicodefix.AiCodeFixRepository;
@@ -112,15 +107,14 @@ public class SynchronizationService {
   private final Set<String> ignoreBranchEventForScopes = ConcurrentHashMap.newKeySet();
   private final boolean shouldSynchronizeHotspots;
   private final AiCodeFixRepository aiCodeFixRepository;
-  private final PluginsService pluginsService;
-  private final PluginLifecycleService pluginLifecycleService;
+  private final ServerInfoSynchronization serverInfoSynchronization;
 
   public SynchronizationService(SonarLintRpcClient client, ConfigurationRepository configurationRepository, LanguageSupportRepository languageSupportRepository,
     SonarQubeClientManager sonarQubeClientManager, TaskManager taskManager, StorageService storageService, InitializeParams params,
     TaintSynchronizationService taintSynchronizationService, ScaSynchronizationService scaSynchronizationService, IssueSynchronizationService issueSynchronizationService,
     HotspotSynchronizationService hotspotSynchronizationService, SonarProjectBranchesSynchronizationService sonarProjectBranchesSynchronizationService,
     SonarProjectBranchTrackingService sonarProjectBranchTrackingService, ApplicationEventPublisher applicationEventPublisher, AiCodeFixRepository aiCodeFixRepository,
-    PluginsService pluginsService, PluginLifecycleService pluginLifecycleService) {
+    ServerInfoSynchronization serverInfoSynchronization) {
     this.client = client;
     this.configurationRepository = configurationRepository;
     this.languageSupportRepository = languageSupportRepository;
@@ -138,8 +132,7 @@ public class SynchronizationService {
     this.sonarProjectBranchTrackingService = sonarProjectBranchTrackingService;
     this.applicationEventPublisher = applicationEventPublisher;
     this.aiCodeFixRepository = aiCodeFixRepository;
-    this.pluginsService = pluginsService;
-    this.pluginLifecycleService = pluginLifecycleService;
+    this.serverInfoSynchronization = serverInfoSynchronization;
   }
 
   @PostConstruct
@@ -229,8 +222,7 @@ public class SynchronizationService {
   }
 
   public Version readOrSynchronizeServerVersion(String connectionId, ServerApi serverApi, SonarLintCancelMonitor cancelMonitor) {
-    var serverInfoSynchronizer = new ServerInfoSynchronizer(storageService.connection(connectionId));
-    return serverInfoSynchronizer.readOrSynchronizeServerInfo(serverApi, cancelMonitor).version();
+    return serverInfoSynchronization.readOrSynchronize(connectionId, serverApi, cancelMonitor).version();
   }
 
   @EventListener
@@ -327,8 +319,7 @@ public class SynchronizationService {
     var enabledLanguagesToSync = languageSupportRepository.getEnabledLanguagesInConnectedMode().stream()
       .filter(SonarLanguage::shouldSyncInConnectedMode).collect(Collectors.toCollection(LinkedHashSet::new));
     var storage = storageService.connection(connectionId);
-    var serverInfoSynchronizer = new ServerInfoSynchronizer(storage);
-    var storageSynchronizer = new LocalStorageSynchronizer(enabledLanguagesToSync, serverInfoSynchronizer, storage);
+    var storageSynchronizer = new LocalStorageSynchronizer(enabledLanguagesToSync, storage);
     var aiCodeFixSynchronizer = new AiCodeFixSettingsSynchronizer(storage, new OrganizationSynchronizer(storage), aiCodeFixRepository);
     var userSynchronizer = new UserSynchronizer(storage);
     try {
@@ -336,14 +327,12 @@ public class SynchronizationService {
       try {
         LOG.debug("Synchronizing storage of connection '{}'", connectionId);
         userSynchronizer.synchronize(serverApi, cancelMonitor);
-        // Store the server version before resolving plugins so same-key enterprise plugins (Go, IaC) are taken from the server.
-        summary = storageSynchronizer.synchronizeServerInfosAndPlugins(serverApi, cancelMonitor);
+        serverInfoSynchronization.refresh(connectionId, serverApi, cancelMonitor);
+        summary = new LocalStorageSynchronizer.Summary(storage.serverInfo().read().orElseThrow().version());
       } catch (Exception e) {
         reportSynchronizationError(e);
         return;
       }
-      // A plugin download failure must reach the caller. Project synchronization errors stay logged below.
-      synchronizePlugins(connectionId);
       try {
         scopesToSync = scopesToSync.stream()
           .filter(boundScope -> shouldSynchronizeBinding(new Binding(connectionId, boundScope.getSonarProjectKey()))).toList();
@@ -382,23 +371,6 @@ public class SynchronizationService {
     }
     if (error instanceof ForbiddenException forbidden) {
       throw forbidden;
-    }
-  }
-
-  private void synchronizePlugins(String connectionId) {
-    var plugins = pluginsService.getPlugins(connectionId);
-    // Hotspots availability can resolve plugins before the server version is stored. Load them again so the enterprise analyzer is used.
-    if (pluginsService.hasEmbeddedPluginSupersededByEnterprise(connectionId)) {
-      plugins = pluginLifecycleService.reloadPluginsAndEvictCaches(connectionId);
-    }
-    // synchronization is synchronous, wait for downloads to happen
-    try {
-      plugins.downloads().completion().get(5, TimeUnit.MINUTES);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new RuntimeException(e);
-    } catch (ExecutionException | TimeoutException e) {
-      throw new RuntimeException(e);
     }
   }
 

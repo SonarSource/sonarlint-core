@@ -214,31 +214,25 @@ class PluginSourcePriorityIntegrationTests {
     assertStatus(backend.getPluginService(), language, "configScopeId", PluginStateDto.SYNCED, ArtifactSourceDto.SONARQUBE_SERVER);
   }
 
-  @ParameterizedTest(name = "{0} plugin should be taken from the server on the first synchronization")
+  @ParameterizedTest(name = "{0} plugin should be preferred from the server when the version is not stored yet")
   @CsvSource({
     "go, GO",
     "iac, DOCKER"
   })
   @ExtendWith(SonarLintTestHarness.class)
-  void should_prefer_enterprise_server_plugin_over_embedded_when_storage_is_empty(String pluginKey, Language language, @TempDir Path tempDir,
+  void should_prefer_enterprise_server_plugin_over_embedded_when_server_version_is_not_stored_yet(String pluginKey, Language language, @TempDir Path tempDir,
     SonarLintTestHarness harness) throws IOException {
     var plugin = generatedPlugin(tempDir, pluginKey, language);
-    var server = harness.newFakeSonarQubeServer("2025.2")
+    var server = harness.newFakeSonarQubeServer("2026.6")
       .withPlugin(plugin)
-      .withProject("projectKey", project -> project.withBranch("main"))
       .start();
 
-    var client = harness.newFakeClient().build();
     var backend = harness.newBackend()
       .withConnectedEmbeddedPluginAndEnabledLanguage(plugin)
       .withSonarQubeConnection("connectionId", server)
       .withBoundConfigScope("configScopeId", "connectionId", "projectKey")
-      // Hotspots availability resolves plugins as soon as the scope is added, before the server version is stored.
       .withBackendCapability(FULL_SYNCHRONIZATION, SECURITY_HOTSPOTS)
-      .start(client);
-
-    await().atMost(20, SECONDS).until(() -> client.getLogMessages().stream()
-      .anyMatch(message -> message.contains("[SYNC] Synchronizing analyzer configuration for project 'projectKey'")));
+      .start();
 
     assertStatusEventually(backend.getPluginService(), language, "configScopeId", PluginStateDto.SYNCED, ArtifactSourceDto.SONARQUBE_SERVER);
   }

@@ -108,7 +108,7 @@ class DownloadBatchTest {
     batch.start(() -> {});
     future.completeExceptionally(new RuntimeException("connection refused"));
 
-    // Must not throw — SynchronizationService calls future.get() and expects normal completion
+    // A failed download still completes the batch, so a waiter is not failed
     allDownloads.get(1, TimeUnit.SECONDS);
     assertThat(allDownloads).isCompletedWithValue(null);
   }

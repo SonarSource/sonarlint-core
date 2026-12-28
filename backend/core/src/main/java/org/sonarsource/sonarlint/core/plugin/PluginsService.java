@@ -46,7 +46,6 @@ import org.sonarsource.sonarlint.core.plugin.commons.api.SkipReason;
 import org.sonarsource.sonarlint.core.plugin.commons.loading.PluginRequirementsCheckResult;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.ArtifactsLoadingResult;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.ArtifactsLoadingStrategy;
-import org.sonarsource.sonarlint.core.plugin.loading.strategy.ConnectedArtifactsLoadingStrategy;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.ConnectedArtifactsLoadingStrategyFactory;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.StandaloneArtifactsLoadingStrategy;
 import org.sonarsource.sonarlint.core.plugin.skipped.SkippedPlugin;
@@ -60,6 +59,7 @@ import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.Initialize
 import org.sonarsource.sonarlint.core.serverconnection.StoredPlugin;
 import org.sonarsource.sonarlint.core.storage.StorageService;
 import org.sonarsource.sonarlint.core.sync.PluginsSynchronizedEvent;
+import org.sonarsource.sonarlint.core.sync.ServerInfoSynchronization;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
@@ -84,6 +84,7 @@ public class PluginsService {
   private final BinariesArtifactSource binariesArtifactSource;
   private final LanguageSupportRepository languageSupportRepository;
   private final ExecutorService pluginDownloadExecutor;
+  private final ServerInfoSynchronization serverInfoSynchronization;
 
   public PluginsService(PluginsRepository pluginsRepository, SkippedPluginsRepository skippedPluginsRepository,
     StorageService storageService, InitializeParams params, ConnectionConfigurationRepository connectionConfigurationRepository,
@@ -91,7 +92,7 @@ public class PluginsService {
     StandaloneArtifactsLoadingStrategy standaloneArtifactsLoadingStrategy,
     ConnectedArtifactsLoadingStrategyFactory connectedArtifactsLoadingStrategyFactory,
     BinariesArtifactSource binariesArtifactSource, LanguageSupportRepository languageSupportRepository,
-    @Qualifier("pluginDownloadExecutor") ExecutorService pluginDownloadExecutor) {
+    @Qualifier("pluginDownloadExecutor") ExecutorService pluginDownloadExecutor, ServerInfoSynchronization serverInfoSynchronization) {
     this.pluginsRepository = pluginsRepository;
     this.skippedPluginsRepository = skippedPluginsRepository;
     this.storageService = storageService;
@@ -105,6 +106,7 @@ public class PluginsService {
     this.binariesArtifactSource = binariesArtifactSource;
     this.languageSupportRepository = languageSupportRepository;
     this.pluginDownloadExecutor = pluginDownloadExecutor;
+    this.serverInfoSynchronization = serverInfoSynchronization;
   }
 
   /**
@@ -356,19 +358,6 @@ public class PluginsService {
     return lookup.loaded() ? publishStatusesAndStart(connectionId, lookup.value()) : lookup.value();
   }
 
-  /**
-   * Plugins were resolved before the server version was known, so a same-key enterprise plugin (Go, IaC) is the embedded one.
-   */
-  public boolean hasEmbeddedPluginSupersededByEnterprise(String connectionId) {
-    var loaded = pluginsRepository.getPlugins(connectionId);
-    if (loaded == null) {
-      return false;
-    }
-    var strategy = getPluginLoadingStrategy(connectionId);
-    return strategy instanceof ConnectedArtifactsLoadingStrategy connected
-      && connected.resolvedEmbeddedInsteadOfEnterprise(loaded.artifactsResult().resolvedArtifactsByKey());
-  }
-
   private PluginsConfiguration publishStatusesAndStart(@Nullable String connectionId, PluginsConfiguration config) {
     // A publication failure must not skip the start-failure check, or a download that never started stays cached.
     RuntimeException publicationFailure = null;
@@ -418,6 +407,10 @@ public class PluginsService {
   }
 
   private PluginsConfiguration loadPlugins(@Nullable String connectionId) {
+    if (connectionId != null) {
+      // Same-key enterprise plugins are chosen from the stored server version.
+      serverInfoSynchronization.ensureStored(connectionId);
+    }
     var strategy = getPluginLoadingStrategy(connectionId);
     var plan = strategy.resolveArtifacts();
     var artifactsResult = plan.artifacts();
