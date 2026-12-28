@@ -30,9 +30,13 @@ import java.util.Properties;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -72,37 +76,23 @@ class JavaScriptNodeInfoOverlayTests {
     }
   }
 
-  @Test
-  void leaves_a_plugin_that_already_declares_node_version_min(@TempDir Path tmp) throws IOException {
-    var jar = pluginJar(tmp, "node.min.version=20.12.0\nnode.version.min=18.0.0\n");
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("pluginsThatDoNotNeedAnOverlay")
+  void leaves_plugins_that_do_not_need_an_overlay(String caseName, String pluginKey, String nodeInfo, @TempDir Path tmp) throws IOException {
+    var jar = pluginJar(tmp, nodeInfo);
 
-    var def = loader.defineClassloaders(Map.of("javascript", new PluginInfo("javascript").setJarFile(jar.toFile())))
+    var def = loader.defineClassloaders(Map.of(pluginKey, new PluginInfo(pluginKey).setJarFile(jar.toFile())))
       .iterator().next();
 
-    assertThat(def.getFiles()).containsExactly(jar.toFile());
-    assertThat(def.getResourceOverlay()).isNull();
+    assertThat(def.getFiles()).as(caseName).containsExactly(jar.toFile());
+    assertThat(def.getResourceOverlay()).as(caseName).isNull();
   }
 
-  @Test
-  void leaves_a_javascript_plugin_that_does_not_declare_node_min_version(@TempDir Path tmp) throws IOException {
-    var jar = pluginJar(tmp, "node.supported.versions=>=20\n");
-
-    var def = loader.defineClassloaders(Map.of("javascript", new PluginInfo("javascript").setJarFile(jar.toFile())))
-      .iterator().next();
-
-    assertThat(def.getFiles()).containsExactly(jar.toFile());
-    assertThat(def.getResourceOverlay()).isNull();
-  }
-
-  @Test
-  void leaves_plugins_other_than_javascript(@TempDir Path tmp) throws IOException {
-    var jar = pluginJar(tmp, "node.min.version=20.12.0\n");
-
-    var def = loader.defineClassloaders(Map.of("java", new PluginInfo("java").setJarFile(jar.toFile())))
-      .iterator().next();
-
-    assertThat(def.getFiles()).containsExactly(jar.toFile());
-    assertThat(def.getResourceOverlay()).isNull();
+  static Stream<Arguments> pluginsThatDoNotNeedAnOverlay() {
+    return Stream.of(
+      Arguments.of("javascript plugin that already declares node.version.min", "javascript", "node.min.version=20.12.0\nnode.version.min=18.0.0\n"),
+      Arguments.of("javascript plugin that does not declare node.min.version", "javascript", "node.supported.versions=>=20\n"),
+      Arguments.of("plugin other than javascript", "java", "node.min.version=20.12.0\n"));
   }
 
   private static Path pluginJar(Path directory, String nodeInfo) throws IOException {
