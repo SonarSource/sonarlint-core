@@ -244,6 +244,8 @@ jobs:
         if: ${{ matrix.sc != true && matrix.sq_version != 'DEV' }}
         id: month
         shell: bash
+        env:
+          JOB_NAME: ${{ matrix.name }}
         run: |
           THIS_MONTH="$(date +%Y-%m)"
           echo "month=${THIS_MONTH}" >> "$GITHUB_OUTPUT"
@@ -251,11 +253,13 @@ jobs:
           echo "ORCHESTRATOR_HOME=${ORCHESTRATOR_HOME}" >> "$GITHUB_ENV"
           echo "Create dir ${ORCHESTRATOR_HOME} if needed"
           mkdir -p "${ORCHESTRATOR_HOME}"
+          # Job names contain spaces. Actions expressions have no replace().
+          echo "name_key=${JOB_NAME// /-}" >> "$GITHUB_OUTPUT"
       - uses: SonarSource/ci-github-actions/cache@43609e4795f6400aa0b66dc1f5277f1fc3fb4768 # 2.6.0
         if: ${{ github.event_name != 'pull_request' && matrix.sc != true && matrix.sq_version != 'DEV' }}
         with:
           path: ${{ github.workspace }}/orchestrator/${{ steps.month.outputs.month }}
-          key: cache-production-${{ runner.os }}-${{ steps.month.outputs.month }}-${{ replace(matrix.name, ' ', '-') }} # Job names contain spaces
+          key: cache-production-${{ runner.os }}-${{ steps.month.outputs.month }}-${{ steps.month.outputs.name_key }}
       - name: Vault (SonarCloud IT token)
         if: ${{ matrix.sc == true }}
         id: secrets-sc
