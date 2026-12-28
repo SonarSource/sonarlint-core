@@ -45,6 +45,8 @@ To build sources locally follow these instructions.
 
 ### Build and Run Unit and Integration Tests
 
+See the [SLCORE testing guide](docs/testing.md) for test selection, focused commands and harness examples.
+
 #### Prerequisites
 
 Some integration tests load plugins relying on Node.js, so make sure the latest LTS version is installed and `node` is in the PATH.
