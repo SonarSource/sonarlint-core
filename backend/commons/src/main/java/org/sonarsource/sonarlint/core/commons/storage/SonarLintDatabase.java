@@ -32,7 +32,6 @@ import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -240,8 +239,9 @@ public final class SonarLintDatabase {
   private static void ensureLifecycleColumns(Connection connection) throws SQLException {
     try (var statement = connection.createStatement()) {
       for (var column : LIFECYCLE_COLUMNS) {
-        statement.execute(column);
+        statement.addBatch(column);
       }
+      statement.executeBatch();
     }
   }
 
@@ -256,7 +256,7 @@ public final class SonarLintDatabase {
     var target = Integer.parseInt(version);
     try (var statement = connection.createStatement();
          var results = statement.executeQuery(
-           "SELECT \"version\" FROM \"PUBLIC\".\"flyway_schema_history\" WHERE \"success\" = TRUE AND \"version\" IS NOT NULL")) {
+           "SELECT \"version\" FROM \"PUBLIC\".\"flyway_schema_history\" WHERE \"success\" = TRUE AND \"version\" IS NOT NULL ORDER BY \"version\" DESC")) {
       while (results.next()) {
         var applied = versionNumber(results.getString(1));
         if (applied != null && applied > target) {

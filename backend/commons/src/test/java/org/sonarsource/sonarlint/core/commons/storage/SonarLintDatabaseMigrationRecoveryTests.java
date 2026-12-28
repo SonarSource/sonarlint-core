@@ -24,6 +24,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SonarLintDatabaseMigrationRecoveryTests {
 
@@ -112,6 +114,74 @@ class SonarLintDatabaseMigrationRecoveryTests {
     assertThat(versionSuccess(database, "6")).containsExactly(true);
     assertThat(versionSuccess(database, "7")).containsExactly(true);
     assertThat(lifecycleColumns(database)).contains("FIXED_AT", "LAST_SEEN_BLOB_ID", "RAISED_EVENT_SENT");
+  }
+
+  @Test
+  void should_mark_an_earlier_failed_migration_successful_when_a_later_one_is_applied(@TempDir Path tempDir) throws Exception {
+    var storageRoot = migratedStorage(tempDir);
+    database.shutdown();
+    database = null;
+    execute(storageRoot, "UPDATE \"PUBLIC\".\"flyway_schema_history\" SET \"success\" = FALSE WHERE \"version\" = '6'");
+
+    database = new SonarLintDatabase(storageRoot);
+
+    assertThat(versionSuccess(database, "6")).containsExactly(true);
+    assertThat(versionSuccess(database, "7")).containsExactly(true);
+  }
+
+  @Test
+  void should_ignore_a_non_numeric_schema_version_while_repairing_an_earlier_failure(@TempDir Path tempDir) throws Exception {
+    var storageRoot = migratedStorage(tempDir);
+    database.shutdown();
+    database = null;
+    // SCHEMA is synthetic, so Flyway does not treat these rows as missing scripts.
+    // '8.1' is not an integer; a null version is not a versioned migration.
+    execute(storageRoot,
+      "UPDATE \"PUBLIC\".\"flyway_schema_history\" SET \"success\" = FALSE WHERE \"version\" = '6'",
+      """
+        INSERT INTO "PUBLIC"."flyway_schema_history"
+          ("installed_rank", "version", "description", "type", "script", "checksum", "installed_by", "installed_on", "execution_time", "success")
+        SELECT (SELECT MAX("installed_rank") + 1 FROM "PUBLIC"."flyway_schema_history"),
+          '8.1', 'schema', 'SCHEMA', 'schema', NULL, 'test', CURRENT_TIMESTAMP, 0, TRUE
+        """,
+      """
+        INSERT INTO "PUBLIC"."flyway_schema_history"
+          ("installed_rank", "version", "description", "type", "script", "checksum", "installed_by", "installed_on", "execution_time", "success")
+        SELECT (SELECT MAX("installed_rank") + 1 FROM "PUBLIC"."flyway_schema_history"),
+          NULL, 'schema', 'SCHEMA', 'schema', NULL, 'test', CURRENT_TIMESTAMP, 0, TRUE
+        """);
+
+    database = new SonarLintDatabase(storageRoot);
+
+    assertThat(versionSuccess(database, "6")).containsExactly(true);
+    assertThat(versionSuccess(database, "7")).containsExactly(true);
+  }
+
+  @Test
+  void should_reject_a_validation_error_that_is_not_a_failed_migration(@TempDir Path tempDir) throws Exception {
+    var storageRoot = migratedStorage(tempDir);
+    database.shutdown();
+    database = null;
+    execute(storageRoot, "UPDATE \"PUBLIC\".\"flyway_schema_history\" SET \"checksum\" = 0 WHERE \"version\" = '7'");
+
+    assertThatThrownBy(() -> new SonarLintDatabase(storageRoot))
+      .isInstanceOf(FlywayValidateException.class)
+      .hasMessageContaining("checksum");
+  }
+
+  @Test
+  void should_keep_the_original_failure_when_recovery_cannot_repair_the_schema(@TempDir Path tempDir) throws Exception {
+    var storageRoot = migratedStorage(tempDir);
+    database.shutdown();
+    database = null;
+    execute(storageRoot,
+      "UPDATE \"PUBLIC\".\"flyway_schema_history\" SET \"success\" = FALSE WHERE \"version\" = '7'",
+      "ALTER TABLE KNOWN_FINDINGS RENAME TO KNOWN_FINDINGS_BACKUP");
+
+    assertThatThrownBy(() -> new SonarLintDatabase(storageRoot))
+      .isInstanceOf(FlywayValidateException.class)
+      .hasMessageContaining("Detected failed migration")
+      .satisfies(failure -> assertThat(failure.getSuppressed()).anyMatch(SQLException.class::isInstance));
   }
 
   private Path migratedStorage(Path tempDir) {
