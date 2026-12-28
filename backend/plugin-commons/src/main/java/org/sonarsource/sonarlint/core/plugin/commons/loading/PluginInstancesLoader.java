@@ -127,7 +127,8 @@ public class PluginInstancesLoader implements Closeable {
     try {
       JavaScriptNodeInfoOverlay.create(info).ifPresent(def::setResourceOverlay);
     } catch (IOException e) {
-      throw new IllegalStateException("Unable to supply node.version.min for plugin '" + info.getKey() + "'", e);
+      // The overlay is a workaround. A failure to read the plugin must not stop other languages from loading.
+      LOG.warn("Unable to supply node.version.min for plugin '{}'", info.getKey(), e);
     }
   }
 
