@@ -146,6 +146,33 @@ class GitNewCodeMediumTests {
     }
   }
 
+  @ParameterizedTest
+  @ExtendWith(SonarLintTestHarness.class)
+  @EnumSource(BlameEngine.class)
+  void it_should_blame_the_unsaved_content_when_the_project_is_a_sub_folder_of_the_repository(BlameEngine engine, SonarLintTestHarness harness,
+    @TempDir Path repoDir) throws IOException, GitAPIException {
+    try (var git = createRepository(repoDir)) {
+      var baseDir = Files.createDirectories(repoDir.resolve("project"));
+      var files = new ArrayList<Path>();
+      for (var i = 0; i < engine.analyzedFilesCount; i++) {
+        files.add(Files.writeString(baseDir.resolve("file" + i + ".py"), "# TODO old\n"));
+      }
+      commit(git, OLD_COMMIT_DATE, ".");
+      var file = files.get(0);
+      var dtos = new ArrayList<>(TrackedAnalysisWorkspace.clientFileDtos(CONFIG_SCOPE_ID, baseDir, files.toArray(Path[]::new)));
+      dtos.set(0, new ClientFileDto(file.toUri(), baseDir.relativize(file), CONFIG_SCOPE_ID, false, null, file, "# TODO unsaved\n# TODO old\n", null, true));
+      var client = harness.newFakeClient().withInitialFs(CONFIG_SCOPE_ID, baseDir, dtos).build();
+      var workspace = start(harness, client);
+      var testStart = Instant.now();
+
+      var issues = analyze(workspace, files).get(file.toUri());
+
+      assertThat(issueAtLine(issues, 1).getIntroductionDate()).isAfter(testStart);
+      assertThat(issueAtLine(issues, 2).getIntroductionDate()).isEqualTo(OLD_COMMIT_DATE);
+      assertThat(client.getLogMessages()).contains(engine.expectedLog);
+    }
+  }
+
   /**
    * Commits files in a sub folder, then analyzes them while the first one has unsaved changes.
    *
