@@ -20,7 +20,6 @@
 package its;
 
 import its.utils.AnalysisUtils;
-import its.utils.PluginLocator;
 import java.io.File;
 import java.io.IOException;
 import java.io.PipedInputStream;
@@ -189,7 +188,7 @@ class SonarCloudTests extends AbstractConnectedTests {
         new SonarCloudAlternativeEnvironmentDto(SONARCLOUD_STAGING_URIS),
         Set.of(BackendCapability.FULL_SYNCHRONIZATION, BackendCapability.PROJECT_SYNCHRONIZATION, BackendCapability.SECURITY_HOTSPOTS, BackendCapability.SERVER_SENT_EVENTS),
         sonarUserHome.resolve("storage"),
-        sonarUserHome.resolve("work"), emptySet(), PluginLocator.getEmbeddedPluginsByKeyForTests(), languages, emptySet(), emptySet(), emptyList(),
+        sonarUserHome.resolve("work"), emptySet(), emptyMap(), languages, emptySet(), emptySet(), emptyList(),
         List.of(new SonarCloudConnectionConfigurationDto(CONNECTION_ID, SONARCLOUD_ORGANIZATION, SonarCloudRegion.valueOf(region.name()), true)), sonarUserHome.toString(),
         emptyMap(), false, new LanguageSpecificRequirements(null, CSharpRuntime.OMNISHARP), false, null));
     randomPositiveInt = new Random().nextInt() & Integer.MAX_VALUE;

@@ -24,7 +24,6 @@ import com.sonar.orchestrator.container.Edition;
 import com.sonar.orchestrator.junit5.OrchestratorExtension;
 import com.sonar.orchestrator.locator.FileLocation;
 import its.utils.OrchestratorUtils;
-import its.utils.PluginLocator;
 import java.io.IOException;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
@@ -160,7 +159,7 @@ abstract class AbstractSonarQubeDeveloperEditionTests extends AbstractConnectedT
             BackendCapability.DATAFLOW_BUG_DETECTION),
           sonarUserHome.resolve("storage"),
           sonarUserHome.resolve("work"),
-          emptySet(), PluginLocator.getEmbeddedPluginsByKeyForTests(),
+          emptySet(), Map.of(),
           languages, emptySet(), emptySet(),
           List.of(new SonarQubeConnectionConfigurationDto(CONNECTION_ID, orchestrator.getServer().getUrl(), false),
             new SonarQubeConnectionConfigurationDto(CONNECTION_ID_WRONG_CREDENTIALS, orchestrator.getServer().getUrl(), false)),
