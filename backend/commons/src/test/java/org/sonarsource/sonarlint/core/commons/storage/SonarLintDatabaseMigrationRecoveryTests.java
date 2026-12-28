@@ -130,34 +130,6 @@ class SonarLintDatabaseMigrationRecoveryTests {
   }
 
   @Test
-  void should_ignore_a_non_numeric_schema_version_while_repairing_an_earlier_failure(@TempDir Path tempDir) throws Exception {
-    var storageRoot = migratedStorage(tempDir);
-    database.shutdown();
-    database = null;
-    // SCHEMA is synthetic, so Flyway does not treat these rows as missing scripts.
-    // '8.1' is not an integer; a null version is not a versioned migration.
-    execute(storageRoot,
-      "UPDATE \"PUBLIC\".\"flyway_schema_history\" SET \"success\" = FALSE WHERE \"version\" = '6'",
-      """
-        INSERT INTO "PUBLIC"."flyway_schema_history"
-          ("installed_rank", "version", "description", "type", "script", "checksum", "installed_by", "installed_on", "execution_time", "success")
-        SELECT (SELECT MAX("installed_rank") + 1 FROM "PUBLIC"."flyway_schema_history"),
-          '8.1', 'schema', 'SCHEMA', 'schema', NULL, 'test', CURRENT_TIMESTAMP, 0, TRUE
-        """,
-      """
-        INSERT INTO "PUBLIC"."flyway_schema_history"
-          ("installed_rank", "version", "description", "type", "script", "checksum", "installed_by", "installed_on", "execution_time", "success")
-        SELECT (SELECT MAX("installed_rank") + 1 FROM "PUBLIC"."flyway_schema_history"),
-          NULL, 'schema', 'SCHEMA', 'schema', NULL, 'test', CURRENT_TIMESTAMP, 0, TRUE
-        """);
-
-    database = new SonarLintDatabase(storageRoot);
-
-    assertThat(versionSuccess(database, "6")).containsExactly(true);
-    assertThat(versionSuccess(database, "7")).containsExactly(true);
-  }
-
-  @Test
   void should_reject_a_validation_error_that_is_not_a_failed_migration(@TempDir Path tempDir) throws Exception {
     var storageRoot = migratedStorage(tempDir);
     database.shutdown();

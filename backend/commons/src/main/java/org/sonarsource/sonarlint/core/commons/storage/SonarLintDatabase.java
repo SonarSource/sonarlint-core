@@ -26,12 +26,14 @@ import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -71,10 +73,6 @@ public final class SonarLintDatabase {
   // Reasons given by H2 when several processes run its lock file protocol at the same time. They are not translated.
   private static final List<String> LOCK_RACE_REASONS = List.of("Lock file recently modified", "Another process was faster", "Concurrent update");
   private static final Pattern MVSTORE_ERROR_CODE_PATTERN = Pattern.compile("\\[\\d++\\.\\d++\\.\\d++/(\\d++)]");
-  private static final List<String> LIFECYCLE_COLUMNS = List.of(
-    "ALTER TABLE KNOWN_FINDINGS ADD COLUMN IF NOT EXISTS fixed_at TIMESTAMP",
-    "ALTER TABLE KNOWN_FINDINGS ADD COLUMN IF NOT EXISTS last_seen_blob_id VARCHAR",
-    "ALTER TABLE KNOWN_FINDINGS ADD COLUMN IF NOT EXISTS raised_event_sent BOOLEAN DEFAULT FALSE NOT NULL");
 
   private final Path dbFile;
   private final JdbcConnectionPool dataSource;
@@ -179,9 +177,8 @@ public final class SonarLintDatabase {
   }
 
   /**
-   * A failed migration is recorded permanently, and every later startup stops there. H2 cannot roll DDL back, so the columns of a migration that lost a race may
-   * already be present. V7 has shipped, so its script cannot be edited to tolerate that; finish the missing columns and mark the attempt successful. Earlier
-   * migrations are safe to run again, unless a later one is already applied, in which case they are marked successful too.
+   * A failed migration is recorded permanently, and every later startup stops there. H2 cannot roll DDL back, so a statement that lost a race may already be
+   * applied. Replay that migration's script, treat an existing column as success, and mark the attempt successful.
    */
   private static void migrate(Flyway flyway, DataSource dataSource) {
     try {
@@ -226,22 +223,44 @@ public final class SonarLintDatabase {
     LOG.info("Recovering a failed database migration to version {}", version);
     if (successfulAttemptExists(connection, version)) {
       deleteFailedAttempts(connection, version);
-    } else if ("7".equals(version)) {
-      ensureLifecycleColumns(connection);
-      markFailedAttemptSuccessful(connection, version);
-    } else if (laterMigrationSucceeded(connection, version)) {
-      markFailedAttemptSuccessful(connection, version);
-    } else {
-      deleteFailedAttempts(connection, version);
+      return;
+    }
+    applyScript(connection, readScript(migration));
+    markFailedAttemptSuccessful(connection, version);
+  }
+
+  private static String readScript(MigrationInfo migration) throws SQLException {
+    var resource = "db/migration/" + migration.getScript();
+    try (var input = SonarLintDatabase.class.getClassLoader().getResourceAsStream(resource)) {
+      if (input == null) {
+        throw new SQLException("Migration script not found: " + resource);
+      }
+      return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      throw new SQLException("Cannot read migration script: " + resource, e);
     }
   }
 
-  private static void ensureLifecycleColumns(Connection connection) throws SQLException {
+  private static void applyScript(Connection connection, String script) throws SQLException {
     try (var statement = connection.createStatement()) {
-      for (var column : LIFECYCLE_COLUMNS) {
-        statement.addBatch(column);
+      for (var command : script.split(";")) {
+        executeIgnoringDuplicateColumn(statement, command);
       }
-      statement.executeBatch();
+    }
+  }
+
+  private static void executeIgnoringDuplicateColumn(Statement statement, String command) throws SQLException {
+    var sql = command.strip();
+    if (sql.isEmpty()) {
+      return;
+    }
+    try {
+      statement.execute(sql);
+    } catch (SQLException failure) {
+      if (failure.getErrorCode() != ErrorCode.DUPLICATE_COLUMN_NAME_1) {
+        throw failure;
+      }
+      LOG.debug("Column already present while replaying a migration: {}", failure.getMessage());
     }
   }
 
@@ -249,30 +268,6 @@ public final class SonarLintDatabase {
     try (var query = historyQuery(connection, "SELECT COUNT(*) FROM \"PUBLIC\".\"flyway_schema_history\" WHERE \"version\" = ? AND \"success\" = TRUE", version);
          var results = query.executeQuery()) {
       return results.next() && results.getInt(1) > 0;
-    }
-  }
-
-  private static boolean laterMigrationSucceeded(Connection connection, String version) throws SQLException {
-    var target = Integer.parseInt(version);
-    try (var statement = connection.createStatement();
-         var results = statement.executeQuery(
-           "SELECT \"version\" FROM \"PUBLIC\".\"flyway_schema_history\" WHERE \"success\" = TRUE AND \"version\" IS NOT NULL ORDER BY \"version\" DESC")) {
-      while (results.next()) {
-        var applied = versionNumber(results.getString(1));
-        if (applied != null && applied > target) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  @CheckForNull
-  private static Integer versionNumber(String version) {
-    try {
-      return Integer.valueOf(version);
-    } catch (NumberFormatException e) {
-      return null;
     }
   }
 
