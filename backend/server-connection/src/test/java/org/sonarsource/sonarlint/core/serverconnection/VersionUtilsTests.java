@@ -77,6 +77,8 @@ class VersionUtilsTests {
     assertThat(VersionUtils.isVersionSupportedDuringGracePeriod(VersionUtils.MINIMAL_SUPPORTED_VERSION_SHORT)).isTrue();
     assertThat(VersionUtils.isVersionSupportedDuringGracePeriod(Version.create("2026.1"))).isTrue();
     assertThat(VersionUtils.isVersionSupportedDuringGracePeriod(Version.create("26.1"))).isTrue();
+    assertThat(VersionUtils.isVersionSupportedDuringGracePeriod(Version.create("2025.1-SNAPSHOT"))).isTrue();
+    assertThat(VersionUtils.isVersionSupportedDuringGracePeriod(Version.create("25.1-SNAPSHOT"))).isTrue();
   }
 
   @Test

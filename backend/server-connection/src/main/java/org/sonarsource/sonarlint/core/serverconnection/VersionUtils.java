@@ -53,7 +53,7 @@ public class VersionUtils {
    */
   public static boolean isVersionSupportedDuringGracePeriod(Version currentVersion) {
     return (currentVersion.compareToIgnoreQualifier(MINIMAL_SUPPORTED_VERSION_SHORT) >= 0 && currentVersion.compareTo(CURRENT_LTS_SHORT) < 0)
-      || (currentVersion.compareTo(MINIMAL_SUPPORTED_VERSION) >= 0 && currentVersion.compareTo(CURRENT_LTS) < 0);
+      || (currentVersion.compareToIgnoreQualifier(MINIMAL_SUPPORTED_VERSION) >= 0 && currentVersion.compareTo(CURRENT_LTS) < 0);
   }
 
   public static Version getCurrentLts() {
