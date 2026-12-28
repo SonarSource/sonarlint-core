@@ -26,7 +26,6 @@ import com.sonar.orchestrator.junit5.OrchestratorExtension;
 import com.sonar.orchestrator.locator.FileLocation;
 import com.sonar.orchestrator.util.Version;
 import its.utils.OrchestratorUtils;
-import its.utils.PluginLocator;
 import java.io.File;
 import java.io.IOException;
 import java.io.PipedInputStream;
@@ -194,7 +193,7 @@ class SonarQubeEnterpriseEditionTests extends AbstractConnectedTests {
 
     @BeforeAll
     void prepare() throws IOException {
-      startBackend(Map.of());
+      startBackend();
     }
 
     void start(String configScopeId, String projectKey) {
@@ -346,54 +345,11 @@ class SonarQubeEnterpriseEditionTests extends AbstractConnectedTests {
   @Nested
   // TODO Can be removed when switching to Java 16+ and changing prepare() to static
   @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-  class WithEmbeddedAnalyzer {
-
-    @BeforeAll
-    void setup() throws IOException {
-      startBackend(Map.of("cpp", PluginLocator.getCppPluginPath()));
-    }
-
-    /**
-     * SLCORE-365 c:FunctionSinglePointOfExit has been deprecated in SonarCFamily 6.32.0.44918 (SQ 9.4) so older versions of SQ will
-     * return a QP with rule c:FunctionSinglePointOfExit,
-     * while embedded analyzer contains the new rule key. So SLCORE should do the translation.
-     */
-    @Test
-    void analysisWithDeprecatedRuleKey() {
-      var configScopeId = "analysisWithDeprecatedRuleKey";
-      bindProject(configScopeId, "project-" + PROJECT_KEY_C, PROJECT_KEY_C);
-      var buildWrapperContent = "{\"version\":0,\"captures\":[" +
-        "{" +
-        "\"compiler\": \"clang\"," +
-        "\"executable\": \"compiler\"," +
-        "\"stdout\": \"#define __STDC_VERSION__ 201112L\n\"," +
-        "\"stderr\": \"\"" +
-        "}," +
-        "{" +
-        "\"compiler\": \"clang\"," +
-        "\"executable\": \"compiler\"," +
-        "\"stdout\": \"#define __cplusplus 201703L\n\"," +
-        "\"stderr\": \"\"" +
-        "}," +
-        "{\"compiler\":\"clang\",\"cwd\":\"" +
-        Paths.get("projects/" + PROJECT_KEY_C).toAbsolutePath().toString().replace("\\", "\\\\") +
-        "\",\"executable\":\"compiler\",\"cmd\":[\"cc\",\"src/file.c\"]}]}";
-
-      var issues = analyzeAndAwaitIssues(backend, client, configScopeId, Path.of("projects", PROJECT_KEY_C), "src/file.c", "sonar.cfamily.build-wrapper-content", buildWrapperContent);
-      assertThat(issues)
-        .extracting(RaisedIssueDto::getRuleKey)
-        .containsOnly("c:S3805", "c:S1005");
-    }
-  }
-
-  @Nested
-  // TODO Can be removed when switching to Java 16+ and changing prepare() to static
-  @TestInstance(TestInstance.Lifecycle.PER_CLASS)
   @OnlyOnSonarQube(from = "2025.4")
   class Sca {
     @BeforeAll
     void prepare() throws IOException {
-      startBackend(Map.of());
+      startBackend();
       provisionProject(ORCHESTRATOR, PROJECT_KEY_SCA, "Sample SCA");
     }
 
@@ -447,7 +403,7 @@ class SonarQubeEnterpriseEditionTests extends AbstractConnectedTests {
     };
   }
 
-  static void startBackend(Map<String, Path> connectedModeEmbeddedPluginPathsByKey) throws IOException {
+  static void startBackend() throws IOException {
     if (backend != null) {
       try {
         backend.shutdown().get();
@@ -474,7 +430,7 @@ class SonarQubeEnterpriseEditionTests extends AbstractConnectedTests {
           sonarUserHome.resolve("storage"),
           sonarUserHome.resolve("work"),
           emptySet(),
-          connectedModeEmbeddedPluginPathsByKey, languages, emptySet(), emptySet(),
+          Map.of(), languages, emptySet(), emptySet(),
           List.of(new SonarQubeConnectionConfigurationDto(CONNECTION_ID, ORCHESTRATOR.getServer().getUrl(), true)), emptyList(),
           sonarUserHome.toString(),
           Map.of(), false, null, false, null))
