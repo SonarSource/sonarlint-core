@@ -34,7 +34,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.apache.commons.io.FileUtils;
 import org.assertj.core.groups.Tuple;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.analysis.AnalyzeFilesAndTrackParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.issue.GetEffectiveIssueDetailsParams;
@@ -178,10 +177,10 @@ class StandaloneIssueMediumTests {
       tuple("typescript:S1764", 2));
   }
 
-  @Disabled("https://sonarsource.atlassian.net/browse/SLCORE-873 - plug test YAML plugin")
   @SonarLintTest
   void simpleJavaScriptInYamlFile(SonarLintTestHarness harness, @TempDir Path baseDir) {
     String content = """
+      Transform: AWS::Serverless-2016-10-31
       Resources:
         LambdaFunction:
           Type: 'AWS::Lambda::Function'
@@ -207,7 +206,7 @@ class StandaloneIssueMediumTests {
 
     var issues = analyzeFileAndGetIssues(inputFile.toUri(), client, backend, CONFIGURATION_SCOPE_ID);
     assertThat(issues).extracting(RaisedIssueDto::getRuleKey, i -> i.getTextRange().getStartLine()).containsOnly(
-      tuple("javascript:S1481", 8));
+      tuple("javascript:S1481", 9));
   }
 
   @SonarLintTest
@@ -946,36 +945,6 @@ class StandaloneIssueMediumTests {
         tuple("java:S1481", new TextRangeDto(4, 8, 4, 9), tuple(CleanCodeAttribute.CLEAR, List.of(tuple(SoftwareQuality.MAINTAINABILITY, ImpactSeverity.LOW)))));
 
     assertThat(client.getLogMessages()).contains("Rule 'java:S3553' was included using its deprecated key 'squid:S3553'. Please fix your configuration.");
-  }
-
-  @Disabled("Rule java:S1228 is not reported: Add a 'package-info.java' file to document the 'foo' package")
-  @SonarLintTest
-  void simpleJavaWithIssueOnDir(SonarLintTestHarness harness, @TempDir Path baseDir) throws Exception {
-    var fooDir = Files.createDirectory(baseDir.resolve("foo"));
-    var inputFile = createFile(fooDir, "Foo.java",
-      """
-        package foo;
-        public class Foo {
-        }""");
-    var client = harness.newFakeClient()
-      .withInitialFs(CONFIGURATION_SCOPE_ID, List.of(
-        new ClientFileDto(inputFile.toUri(), baseDir.relativize(inputFile), CONFIGURATION_SCOPE_ID, false, null, inputFile, null, null, true)))
-      .build();
-    var backend = harness.newBackend()
-      .withUnboundConfigScope(CONFIGURATION_SCOPE_ID)
-      .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.JAVA)
-      .start(client);
-    backend.getRulesService()
-      .updateStandaloneRulesConfiguration(new UpdateStandaloneRulesConfigurationParams(Map.of("java:S1228", new StandaloneRuleConfigDto(true, emptyMap()))));
-
-    var issues = analyzeFileAndGetIssues(inputFile.toUri(), client, backend, CONFIGURATION_SCOPE_ID);
-
-    assertThat(issues)
-      .extracting(RaisedIssueDto::getRuleKey, RaisedIssueDto::getTextRange, StandaloneIssueMediumTests::extractMqrDetails)
-      .usingRecursiveFieldByFieldElementComparator()
-      .containsOnly(
-        tuple("java:S2094", new TextRangeDto(2, 13, 2, 16), IssueSeverity.MINOR),
-        tuple("java:S1228", null, IssueSeverity.MINOR));
   }
 
   @SonarLintTest
