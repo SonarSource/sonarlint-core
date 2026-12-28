@@ -151,8 +151,7 @@ public class ConnectionSuggestionProvider {
       case BindingClueProvider.SonarCloudBindingClue sonarCloudBindingClue -> {
         LOG.debug("Found a SonarCloud binding clue");
         var organization = sonarCloudBindingClue.getOrganization();
-        var connection = connectionRepository.findByOrganization(organization);
-        if (connection.isEmpty()) {
+        if (organization != null && connectionRepository.findByOrganization(organization).isEmpty()) {
           return Optional.of(Either.forRight(organization));
         }
       }

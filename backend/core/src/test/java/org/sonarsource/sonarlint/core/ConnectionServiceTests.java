@@ -83,6 +83,44 @@ class ConnectionServiceTests {
   }
 
   @Test
+  void initialize_should_ignore_sonarcloud_connections_without_organization() {
+    var nullOrgDto = new SonarCloudConnectionConfigurationDto("sc-null-org", null, org.sonarsource.sonarlint.core.rpc.protocol.common.SonarCloudRegion.EU, true);
+    var blankOrgDto = new SonarCloudConnectionConfigurationDto("sc-blank-org", "   ", org.sonarsource.sonarlint.core.rpc.protocol.common.SonarCloudRegion.US, true);
+
+    underTest = new ConnectionService(eventPublisher, repository, List.of(SQ_DTO_1), List.of(SC_DTO_1, nullOrgDto, blankOrgDto), SonarCloudActiveEnvironment.prod(), null, null);
+
+    assertThat(repository.getConnectionsById()).containsOnlyKeys("sq1", "sc1");
+    assertThat(logTester.logs(LogOutput.Level.WARN)).containsExactly(
+      "Ignoring SonarQube Cloud connection 'sc-null-org' because its organization is missing",
+      "Ignoring SonarQube Cloud connection 'sc-blank-org' because its organization is missing");
+  }
+
+  @Test
+  void didUpdateConnections_should_ignore_sonarcloud_connections_without_organization_and_recover_when_fixed() {
+    underTest = new ConnectionService(eventPublisher, repository, List.of(), List.of(SC_DTO_1), SonarCloudActiveEnvironment.prod(), null, null);
+    var sc1MissingOrg = new SonarCloudConnectionConfigurationDto("sc1", null, org.sonarsource.sonarlint.core.rpc.protocol.common.SonarCloudRegion.EU, true);
+    var sc3BlankOrg = new SonarCloudConnectionConfigurationDto("sc3", " ", org.sonarsource.sonarlint.core.rpc.protocol.common.SonarCloudRegion.EU, true);
+
+    underTest.didUpdateConnections(List.of(), List.of(sc1MissingOrg, SC_DTO_2, sc3BlankOrg));
+
+    assertThat(repository.getConnectionsById()).containsOnlyKeys("sc2");
+    assertThat(logTester.logs(LogOutput.Level.WARN)).containsExactly(
+      "Ignoring SonarQube Cloud connection 'sc1' because its organization is missing",
+      "Ignoring SonarQube Cloud connection 'sc3' because its organization is missing");
+    var removedCaptor = ArgumentCaptor.forClass(ConnectionConfigurationRemovedEvent.class);
+    verify(eventPublisher, times(1)).publishEvent(removedCaptor.capture());
+    assertThat(removedCaptor.getValue().removedConnectionId()).isEqualTo("sc1");
+
+    var sc3Valid = new SonarCloudConnectionConfigurationDto("sc3", "org3", org.sonarsource.sonarlint.core.rpc.protocol.common.SonarCloudRegion.EU, true);
+    underTest.didUpdateConnections(List.of(), List.of(SC_DTO_2, sc3Valid));
+
+    assertThat(repository.getConnectionsById()).containsOnlyKeys("sc2", "sc3");
+    var addedCaptor = ArgumentCaptor.forClass(ConnectionConfigurationAddedEvent.class);
+    verify(eventPublisher, times(2)).publishEvent(addedCaptor.capture());
+    assertThat(addedCaptor.getAllValues()).extracting(ConnectionConfigurationAddedEvent::addedConnectionId).containsExactly("sc2", "sc3");
+  }
+
+  @Test
   void generate_user_token_should_ignore_null_utm() {
     SonarLintCancelMonitor cancelMonitor = new SonarLintCancelMonitor();
     TokenGeneratorHelper mockedHelper = mock(TokenGeneratorHelper.class);

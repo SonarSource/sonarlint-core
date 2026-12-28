@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.sonarsource.sonarlint.core.SonarCloudRegion;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SonarCloudConnectionConfigurationTest {
 
@@ -35,6 +36,16 @@ class SonarCloudConnectionConfigurationTest {
       .isNotEqualTo(new SonarCloudConnectionConfiguration(SonarCloudRegion.EU.getProductionUri(), SonarCloudRegion.EU.getApiProductionUri(), "id1", "org2", SonarCloudRegion.EU, true))
       .isNotEqualTo(new SonarQubeConnectionConfiguration("id1", "http://server1", true))
       .hasSameHashCodeAs(new SonarCloudConnectionConfiguration(SonarCloudRegion.EU.getProductionUri(), SonarCloudRegion.EU.getApiProductionUri(), "id1", "org1", SonarCloudRegion.EU, true));
+  }
+
+  @Test
+  void should_reject_null_organization() {
+    var uri = SonarCloudRegion.EU.getProductionUri();
+    var apiUri = SonarCloudRegion.EU.getApiProductionUri();
+
+    assertThatThrownBy(() -> new SonarCloudConnectionConfiguration(uri, apiUri, "id1", null, SonarCloudRegion.EU, true))
+      .isInstanceOf(NullPointerException.class)
+      .hasMessage("Organization is mandatory");
   }
 
 }

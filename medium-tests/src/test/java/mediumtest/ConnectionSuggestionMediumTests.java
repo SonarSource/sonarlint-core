@@ -481,6 +481,52 @@ class ConnectionSuggestionMediumTests {
     assertThat(connectionSuggestions.getConnectionSuggestions()).isEmpty();
   }
 
+  @SonarLintTest
+  void should_ignore_incomplete_sonarcloud_connection_when_computing_connection_suggestions(SonarLintTestHarness harness, @TempDir Path tmp) throws IOException {
+    var sonarlintDir = tmp.resolve(".sonarlint/");
+    Files.createDirectory(sonarlintDir);
+    var clue = tmp.resolve(".sonarlint/connectedMode.json");
+    Files.writeString(clue, "{\"projectKey\": \"" + SLCORE_PROJECT_KEY + "\",\"sonarCloudOrganization\": \"" + ORGANIZATION + "\"}", StandardCharsets.UTF_8);
+    var fileDto = new ClientFileDto(clue.toUri(), Paths.get(".sonarlint/connectedMode.json"), CONFIG_SCOPE_ID, null, StandardCharsets.UTF_8.name(), clue, null, null, true);
+    var fakeClient = harness.newFakeClient()
+      .withInitialFs(CONFIG_SCOPE_ID, List.of(fileDto))
+      .build();
+
+    var backend = harness.newBackend()
+      .withSonarCloudConnection("incomplete-sc", (String) null)
+      .withSonarCloudConnection("valid-sc", ORGANIZATION)
+      .start(fakeClient);
+
+    backend.getFileService().didUpdateFileSystem(new DidUpdateFileSystemParams(List.of(fileDto), Collections.emptyList(), Collections.emptyList()));
+
+    var connectionSuggestions = backend.getConnectionService().getConnectionSuggestions(new GetConnectionSuggestionsParams(CONFIG_SCOPE_ID)).join();
+
+    assertThat(connectionSuggestions.getConnectionSuggestions()).isEmpty();
+  }
+
+  @SonarLintTest
+  void should_still_suggest_sonarcloud_connection_when_only_incomplete_cloud_connection_exists(SonarLintTestHarness harness, @TempDir Path tmp) throws IOException {
+    var sonarlintDir = tmp.resolve(".sonarlint/");
+    Files.createDirectory(sonarlintDir);
+    var clue = tmp.resolve(".sonarlint/connectedMode.json");
+    Files.writeString(clue, "{\"projectKey\": \"" + SLCORE_PROJECT_KEY + "\",\"sonarCloudOrganization\": \"" + ORGANIZATION + "\"}", StandardCharsets.UTF_8);
+    var fileDto = new ClientFileDto(clue.toUri(), Paths.get(".sonarlint/connectedMode.json"), CONFIG_SCOPE_ID, null, StandardCharsets.UTF_8.name(), clue, null, null, true);
+    var fakeClient = harness.newFakeClient()
+      .withInitialFs(CONFIG_SCOPE_ID, List.of(fileDto))
+      .build();
+
+    var backend = harness.newBackend()
+      .withSonarCloudConnection("incomplete-sc", (String) null)
+      .start(fakeClient);
+
+    backend.getFileService().didUpdateFileSystem(new DidUpdateFileSystemParams(List.of(fileDto), Collections.emptyList(), Collections.emptyList()));
+
+    var connectionSuggestions = backend.getConnectionService().getConnectionSuggestions(new GetConnectionSuggestionsParams(CONFIG_SCOPE_ID)).join();
+
+    assertThat(connectionSuggestions.getConnectionSuggestions()).hasSize(1);
+    assertThat(connectionSuggestions.getConnectionSuggestions().getFirst().getConnectionSuggestion().getRight().getOrganization()).isEqualTo(ORGANIZATION);
+  }
+
   private static Stream<Arguments> emptyBindingSuggestionsTestValueProvider() {
     return Stream.of(
       Arguments.of("", "", ""),
