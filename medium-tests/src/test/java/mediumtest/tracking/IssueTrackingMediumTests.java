@@ -32,7 +32,10 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.sonarsource.sonarlint.core.commons.IssueStatus;
 import org.sonarsource.sonarlint.core.commons.api.TextRange;
@@ -374,17 +377,10 @@ class IssueTrackingMediumTests {
     assertThat(textRange3.getEndLineOffset()).isEqualTo(21);
   }
 
-  @SonarLintTest
-  void it_should_track_line_level_server_issue_on_same_line(SonarLintTestHarness harness, @TempDir Path baseDir) {
-    assertCloudLineMatch(harness, baseDir, 1);
-  }
-
-  @SonarLintTest
-  void it_should_track_line_level_server_issue_on_different_line(SonarLintTestHarness harness, @TempDir Path baseDir) {
-    assertCloudLineMatch(harness, baseDir, 2);
-  }
-
-  private void assertCloudLineMatch(SonarLintTestHarness harness, Path baseDir, int serverLine) {
+  @ParameterizedTest(name = "Track Cloud issue on server line {0} against local line 1")
+  @ValueSource(ints = {1, 2})
+  @ExtendWith(SonarLintTestHarness.class)
+  void it_should_track_line_level_cloud_issue(int serverLine, SonarLintTestHarness harness, @TempDir Path baseDir) {
     var filePath = createFile(baseDir, "Foo.java", """
       // FIXME foo bar
       public class Foo {
