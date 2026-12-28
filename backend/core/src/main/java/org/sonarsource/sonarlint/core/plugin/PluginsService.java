@@ -46,6 +46,7 @@ import org.sonarsource.sonarlint.core.plugin.commons.api.SkipReason;
 import org.sonarsource.sonarlint.core.plugin.commons.loading.PluginRequirementsCheckResult;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.ArtifactsLoadingResult;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.ArtifactsLoadingStrategy;
+import org.sonarsource.sonarlint.core.plugin.loading.strategy.ConnectedArtifactsLoadingStrategy;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.ConnectedArtifactsLoadingStrategyFactory;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.StandaloneArtifactsLoadingStrategy;
 import org.sonarsource.sonarlint.core.plugin.skipped.SkippedPlugin;
@@ -353,6 +354,19 @@ public class PluginsService {
   public PluginsConfiguration getPlugins(String connectionId) {
     var lookup = pluginsRepository.getOrLoadPlugins(connectionId, () -> loadPlugins(connectionId));
     return lookup.loaded() ? publishStatusesAndStart(connectionId, lookup.value()) : lookup.value();
+  }
+
+  /**
+   * Plugins were resolved before the server version was known, so a same-key enterprise plugin (Go, IaC) is the embedded one.
+   */
+  public boolean hasEmbeddedPluginSupersededByEnterprise(String connectionId) {
+    var loaded = pluginsRepository.getPlugins(connectionId);
+    if (loaded == null) {
+      return false;
+    }
+    var strategy = getPluginLoadingStrategy(connectionId);
+    return strategy instanceof ConnectedArtifactsLoadingStrategy connected
+      && connected.resolvedEmbeddedInsteadOfEnterprise(loaded.artifactsResult().resolvedArtifactsByKey());
   }
 
   private PluginsConfiguration publishStatusesAndStart(@Nullable String connectionId, PluginsConfiguration config) {

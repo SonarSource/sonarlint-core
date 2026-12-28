@@ -57,6 +57,7 @@ import org.sonarsource.sonarlint.core.event.ConfigurationScopeRemovedEvent;
 import org.sonarsource.sonarlint.core.event.ConfigurationScopesAddedWithBindingEvent;
 import org.sonarsource.sonarlint.core.event.ConnectionCredentialsChangedEvent;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
+import org.sonarsource.sonarlint.core.plugin.PluginLifecycleService;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
@@ -112,13 +113,14 @@ public class SynchronizationService {
   private final boolean shouldSynchronizeHotspots;
   private final AiCodeFixRepository aiCodeFixRepository;
   private final PluginsService pluginsService;
+  private final PluginLifecycleService pluginLifecycleService;
 
   public SynchronizationService(SonarLintRpcClient client, ConfigurationRepository configurationRepository, LanguageSupportRepository languageSupportRepository,
     SonarQubeClientManager sonarQubeClientManager, TaskManager taskManager, StorageService storageService, InitializeParams params,
     TaintSynchronizationService taintSynchronizationService, ScaSynchronizationService scaSynchronizationService, IssueSynchronizationService issueSynchronizationService,
     HotspotSynchronizationService hotspotSynchronizationService, SonarProjectBranchesSynchronizationService sonarProjectBranchesSynchronizationService,
     SonarProjectBranchTrackingService sonarProjectBranchTrackingService, ApplicationEventPublisher applicationEventPublisher, AiCodeFixRepository aiCodeFixRepository,
-    PluginsService pluginsService) {
+    PluginsService pluginsService, PluginLifecycleService pluginLifecycleService) {
     this.client = client;
     this.configurationRepository = configurationRepository;
     this.languageSupportRepository = languageSupportRepository;
@@ -137,6 +139,7 @@ public class SynchronizationService {
     this.applicationEventPublisher = applicationEventPublisher;
     this.aiCodeFixRepository = aiCodeFixRepository;
     this.pluginsService = pluginsService;
+    this.pluginLifecycleService = pluginLifecycleService;
   }
 
   @PostConstruct
@@ -326,13 +329,14 @@ public class SynchronizationService {
     var storage = storageService.connection(connectionId);
     var serverInfoSynchronizer = new ServerInfoSynchronizer(storage);
     var storageSynchronizer = new LocalStorageSynchronizer(enabledLanguagesToSync, serverInfoSynchronizer, storage);
-    synchronizePlugins(connectionId);
     var aiCodeFixSynchronizer = new AiCodeFixSettingsSynchronizer(storage, new OrganizationSynchronizer(storage), aiCodeFixRepository);
     var userSynchronizer = new UserSynchronizer(storage);
     try {
       LOG.debug("Synchronizing storage of connection '{}'", connectionId);
       userSynchronizer.synchronize(serverApi, cancelMonitor);
+      // Store the server version before resolving plugins so same-key enterprise plugins (Go, IaC) are taken from the server.
       var summary = storageSynchronizer.synchronizeServerInfosAndPlugins(serverApi, cancelMonitor);
+      synchronizePlugins(connectionId);
       scopesToSync = scopesToSync.stream()
         .filter(boundScope -> shouldSynchronizeBinding(new Binding(connectionId, boundScope.getSonarProjectKey()))).toList();
       var scopesPerProjectKey = scopesToSync.stream()
@@ -367,6 +371,10 @@ public class SynchronizationService {
 
   private void synchronizePlugins(String connectionId) {
     var plugins = pluginsService.getPlugins(connectionId);
+    // Hotspots availability can resolve plugins before the server version is stored. Load them again so the enterprise analyzer is used.
+    if (pluginsService.hasEmbeddedPluginSupersededByEnterprise(connectionId)) {
+      plugins = pluginLifecycleService.reloadPluginsAndEvictCaches(connectionId);
+    }
     // synchronization is synchronous, wait for downloads to happen
     try {
       plugins.downloads().completion().get(5, TimeUnit.MINUTES);

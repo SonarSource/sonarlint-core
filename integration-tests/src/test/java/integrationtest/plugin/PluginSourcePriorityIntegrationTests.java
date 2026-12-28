@@ -62,6 +62,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.FULL_SYNCHRONIZATION;
+import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.SECURITY_HOTSPOTS;
 import static utils.AnalysisUtils.createFile;
 
 class PluginSourcePriorityIntegrationTests {
@@ -210,6 +212,35 @@ class PluginSourcePriorityIntegrationTests {
       .start();
 
     assertStatus(backend.getPluginService(), language, "configScopeId", PluginStateDto.SYNCED, ArtifactSourceDto.SONARQUBE_SERVER);
+  }
+
+  @ParameterizedTest(name = "{0} plugin should be taken from the server on the first synchronization")
+  @CsvSource({
+    "go, GO",
+    "iac, DOCKER"
+  })
+  @ExtendWith(SonarLintTestHarness.class)
+  void should_prefer_enterprise_server_plugin_over_embedded_when_storage_is_empty(String pluginKey, Language language, @TempDir Path tempDir,
+    SonarLintTestHarness harness) throws IOException {
+    var plugin = generatedPlugin(tempDir, pluginKey, language);
+    var server = harness.newFakeSonarQubeServer("2025.2")
+      .withPlugin(plugin)
+      .withProject("projectKey", project -> project.withBranch("main"))
+      .start();
+
+    var client = harness.newFakeClient().build();
+    var backend = harness.newBackend()
+      .withConnectedEmbeddedPluginAndEnabledLanguage(plugin)
+      .withSonarQubeConnection("connectionId", server)
+      .withBoundConfigScope("configScopeId", "connectionId", "projectKey")
+      // Hotspots availability resolves plugins as soon as the scope is added, before the server version is stored.
+      .withBackendCapability(FULL_SYNCHRONIZATION, SECURITY_HOTSPOTS)
+      .start(client);
+
+    await().atMost(20, SECONDS).until(() -> client.getLogMessages().stream()
+      .anyMatch(message -> message.contains("[SYNC] Synchronizing analyzer configuration for project 'projectKey'")));
+
+    assertStatusEventually(backend.getPluginService(), language, "configScopeId", PluginStateDto.SYNCED, ArtifactSourceDto.SONARQUBE_SERVER);
   }
 
   @ParameterizedTest(name = "{0} plugin should be preferred from SonarQube Cloud over the embedded one")

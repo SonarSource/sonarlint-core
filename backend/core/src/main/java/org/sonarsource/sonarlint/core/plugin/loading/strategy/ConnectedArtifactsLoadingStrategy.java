@@ -24,10 +24,13 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.sonarsource.sonarlint.core.commons.plugins.SonarPlugin;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
+import org.sonarsource.sonarlint.core.plugin.source.ArtifactOrigin;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactSource;
 import org.sonarsource.sonarlint.core.plugin.source.AvailableArtifact;
+import org.sonarsource.sonarlint.core.plugin.source.ResolvedArtifact;
 import org.sonarsource.sonarlint.core.plugin.source.binaries.BinariesArtifactSource;
 import org.sonarsource.sonarlint.core.plugin.source.embedded.EmbeddedPluginSource;
 import org.sonarsource.sonarlint.core.plugin.source.server.ServerPluginSource;
@@ -76,6 +79,15 @@ public class ConnectedArtifactsLoadingStrategy extends BaseArtifactsLoadingStrat
       binariesSource,
       serverSource,
       EmbeddedPluginSource.forConnected(params));
+  }
+
+  /**
+   * The loaded plugins include an embedded analyzer that this server now serves as its enterprise edition.
+   * That happens when the plugins were resolved before the server version was stored.
+   */
+  public boolean resolvedEmbeddedInsteadOfEnterprise(Map<String, ResolvedArtifact> resolved) {
+    return resolved.entrySet().stream()
+      .anyMatch(entry -> entry.getValue().source() == ArtifactOrigin.EMBEDDED && serverSource.isEnterprisePlugin(entry.getKey()));
   }
 
   /**
