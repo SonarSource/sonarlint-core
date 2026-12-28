@@ -8,7 +8,7 @@ SonarQube for IDE supports connections to these SonarQube Server versions:
 * the latest Long-Term Active (LTA) release
 * the previous LTA, for a grace period after a newer LTA is released
 
-Versions older than the grace-period LTA are not supported. `VersionUtils` rejects them when a connection is opened.
+A version means the whole series, including every patch. 2026.5 means every 2026.5.x release. Versions from the grace-period LTA series upward are accepted. Versions older than that series are not supported, and `VersionUtils` rejects them when a connection is opened. QA runs the latest patch of a series.
 
 Today:
 
@@ -36,4 +36,4 @@ The QA matrix in `.github/workflows/build.yml` runs connected-mode analysis agai
 
 `SonarQubeServerDogfood`, the SonarQube Cloud jobs, and `SonarQubeCommunityBuildLatest` keep their current test scope. Nightly integration tests run `SonarQubeServerLatest`.
 
-When an LTA changes, update the Orchestrator alias in the workflow and the versions in this document. Keep the job name.
+When an LTA changes, update the Orchestrator alias in the workflow, the versions in this document, and the current LTA in `VersionUtils`: `getCurrentLts()` and `getCurrentCommunityBuildLts()`. Keep the job name. Those two values are still 2025.1 and 25.1, so the soon-unsupported warning does not yet name 2026.5. Updating the constants is a follow-up.
