@@ -102,8 +102,8 @@ public class PluginInstancesLoader implements Closeable {
         continue;
       }
       var def = classloadersByBasePlugin.computeIfAbsent(baseKey, PluginClassLoaderDef::new);
-      def.addFiles(List.of(info.getJarFile()));
-      getJarFile(info.getJarFile().toPath()).ifPresent(jarFilesToClose::add);
+      addJavaScriptNodeInfoOverlay(def, info);
+      addJar(def, info.getJarFile().toPath());
       if (!info.getDependencies().isEmpty()) {
         LOG.warn("Plugin '{}' embeds dependencies. This will be deprecated soon. Plugin should be updated.", info.getKey());
         var tmpFolderForDeps = createTmpFolderForPluginDeps(info);
@@ -121,6 +121,20 @@ public class PluginInstancesLoader implements Closeable {
       }
     }
     return classloadersByBasePlugin.values();
+  }
+
+  private static void addJavaScriptNodeInfoOverlay(PluginClassLoaderDef def, PluginInfo info) {
+    try {
+      JavaScriptNodeInfoOverlay.create(info).ifPresent(def::setResourceOverlay);
+    } catch (IOException e) {
+      // The overlay is a workaround. A failure to read the plugin must not stop other languages from loading.
+      LOG.warn("Unable to supply node.version.min for plugin '{}'", info.getKey(), e);
+    }
+  }
+
+  private void addJar(PluginClassLoaderDef def, Path jar) {
+    def.addFiles(List.of(jar.toFile()));
+    getJarFile(jar).ifPresent(jarFilesToClose::add);
   }
 
   /**

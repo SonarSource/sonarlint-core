@@ -20,6 +20,7 @@
 package org.sonarsource.sonarlint.core.plugin.commons.loading;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,6 +40,7 @@ import org.sonarsource.sonarlint.core.commons.log.LogOutput;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.groups.Tuple.tuple;
 
@@ -157,6 +159,21 @@ class PluginInstancesLoaderTests {
       entry("fooExtension1", "org.foo.Extension1Plugin"),
       entry("fooExtension2", "org.foo.Extension2Plugin"));
     // TODO test mask - require change in sonar-classloader
+  }
+
+  @Test
+  void logs_when_the_javascript_overlay_cannot_be_read(@TempDir Path tmp) throws IOException {
+    var notAJar = Files.createDirectory(tmp.resolve("javascript-plugin"));
+    var javaJar = Files.createFile(tmp.resolve("java.jar"));
+    var javascript = new PluginInfo("javascript").setJarFile(notAJar.toFile());
+    var javaPlugin = new PluginInfo("java").setJarFile(javaJar.toFile());
+    var plugins = Map.of("javascript", javascript, "java", javaPlugin);
+
+    assertThatThrownBy(() -> loader.defineClassloaders(plugins))
+      .isInstanceOf(IllegalArgumentException.class)
+      .hasCauseInstanceOf(FileNotFoundException.class);
+    assertThat(logTester.logs(LogOutput.Level.WARN))
+      .anySatisfy(message -> assertThat(message).contains("Unable to supply node.version.min for plugin 'javascript'"));
   }
 
   // SLCORE-222
