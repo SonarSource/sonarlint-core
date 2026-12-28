@@ -167,8 +167,9 @@ class PluginInstancesLoaderTests {
     var javaJar = Files.createFile(tmp.resolve("java.jar"));
     var javascript = new PluginInfo("javascript").setJarFile(notAJar.toFile());
     var javaPlugin = new PluginInfo("java").setJarFile(javaJar.toFile());
+    var plugins = Map.of("javascript", javascript, "java", javaPlugin);
 
-    assertThatThrownBy(() -> loader.defineClassloaders(Map.of("javascript", javascript, "java", javaPlugin)))
+    assertThatThrownBy(() -> loader.defineClassloaders(plugins))
       .isInstanceOf(IllegalArgumentException.class)
       .hasCauseInstanceOf(FileNotFoundException.class);
     assertThat(logTester.logs(LogOutput.Level.WARN))
