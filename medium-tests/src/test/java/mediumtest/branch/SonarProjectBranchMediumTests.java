@@ -19,8 +19,15 @@
  */
 package mediumtest.branch;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Set;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.errors.GitAPIException;
+import org.junit.jupiter.api.io.TempDir;
+import org.sonarsource.sonarlint.core.client.utils.GitUtils;
 import org.sonarsource.sonarlint.core.rpc.client.ConfigScopeNotFoundException;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.branch.DidVcsRepositoryChangeParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.branch.GetMatchedSonarProjectBranchParams;
@@ -41,9 +48,59 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.sonarsource.sonarlint.core.commons.testutils.GitUtils.commit;
+import static org.sonarsource.sonarlint.core.commons.testutils.GitUtils.createRepository;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.PROJECT_SYNCHRONIZATION;
 
 class SonarProjectBranchMediumTests {
+
+  @SonarLintTest
+  void it_should_follow_the_branch_checked_out_in_the_repository(SonarLintTestHarness harness, @TempDir Path baseDir) throws IOException, GitAPIException {
+    try (var git = createRepository(baseDir)) {
+      commitFile(git, baseDir, "main.txt");
+      var mainBranch = git.getRepository().getBranch();
+      git.checkout().setCreateBranch(true).setName("feature").call();
+      commitFile(git, baseDir, "feature.txt");
+      git.checkout().setName(mainBranch).call();
+      var client = harness.newFakeClient().build();
+      // answer like an IDE does, from the state of the repository
+      when(client.matchSonarProjectBranch(eq("configScopeId"), eq(mainBranch), eq(Set.of(mainBranch, "feature")), any()))
+        .thenAnswer(invocation -> {
+          try (var repository = GitUtils.getRepositoryForDir(baseDir, (message, level) -> {
+          })) {
+            return GitUtils.electBestMatchingServerBranchForCurrentHead(repository, invocation.getArgument(2), invocation.getArgument(1), (message, level) -> {
+            });
+          }
+        });
+      var backend = harness.newBackend()
+        .withSonarQubeConnection("connectionId",
+          storage -> storage.withProject("projectKey",
+            project -> project.withMainBranch(mainBranch).withNonMainBranch("feature")))
+        .withBoundConfigScope("configScopeId", "connectionId", "projectKey")
+        .start(client);
+      verify(client, timeout(5000)).didChangeMatchedSonarProjectBranch("configScopeId", mainBranch);
+
+      git.checkout().setName("feature").call();
+      notifyVcsRepositoryChanged(backend, "configScopeId");
+      verify(client, timeout(5000)).didChangeMatchedSonarProjectBranch("configScopeId", "feature");
+
+      git.checkout().setName(mainBranch).call();
+      notifyVcsRepositoryChanged(backend, "configScopeId");
+      verify(client, timeout(5000).times(2)).didChangeMatchedSonarProjectBranch("configScopeId", mainBranch);
+
+      // a local branch unknown to the server is matched with the closest one
+      git.checkout().setName("feature").call();
+      git.checkout().setCreateBranch(true).setName("local-only").call();
+      commitFile(git, baseDir, "local.txt");
+      notifyVcsRepositoryChanged(backend, "configScopeId");
+      verify(client, timeout(5000).times(2)).didChangeMatchedSonarProjectBranch("configScopeId", "feature");
+    }
+  }
+
+  private static void commitFile(Git git, Path baseDir, String fileName) throws IOException, GitAPIException {
+    Files.writeString(baseDir.resolve(fileName), fileName);
+    commit(git, fileName);
+  }
 
   @SonarLintTest
   void it_should_not_request_client_to_match_branch_when_vcs_repo_change_occurs_on_unbound_project(SonarLintTestHarness harness) throws InterruptedException {
