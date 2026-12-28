@@ -27,7 +27,6 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -136,7 +135,6 @@ class IssueTrackingMediumTests {
     verifyClientLog(client, LogLevel.INFO, "Git Repository not found");
   }
 
-  @Disabled("https://sonarsource.atlassian.net/browse/SLCORE-873")
   @SonarLintTest
   void it_should_raise_tracked_and_untracked_issues_after_match_with_server_issues(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var ideFilePath = "Foo.java";
@@ -155,30 +153,22 @@ class IssueTrackingMediumTests {
     var client = harness.newFakeClient()
       .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(new ClientFileDto(fileUri, baseDir.relativize(filePath), CONFIG_SCOPE_ID, false, null, filePath, null, null, true)))
       .build();
-    var server = harness.newFakeSonarQubeServer("2025.1")
-      .withProject("projectKey", project -> project.withBranch("main", branch -> branch
-        .withIssue("uuid", "java:S1134", message, "author", ideFilePath, "395d7a96efa8afd1b66ab6b680d0e637", Batch.Severity.BLOCKER,
-          org.sonarsource.sonarlint.core.commons.RuleType.BUG,
-          "OPEN", Instant.ofEpochMilli(123456789L), new TextRange(2, 0, 2, 16))))
-      .withQualityProfile("qp", qualityProfile -> qualityProfile.withLanguage("java")
-        .withActiveRule(ruleKey, activeRule -> activeRule.withSeverity(IssueSeverity.MAJOR)))
-      .start();
+    var server = harness.newFakeSonarQubeServer().withPlugin(TestPlugin.JAVA).start();
     var backend = harness.newBackend()
       .withSonarQubeConnection(connectionId, server,
         storage -> storage.withPlugin(TestPlugin.JAVA).withProject(projectKey,
           project -> project.withRuleSet("java", ruleSet -> ruleSet.withActiveRule(ruleKey, "MINOR"))
-            .withMainBranch(branchName)))
-      .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.JAVA)
+            .withMainBranch(branchName, branch -> branch
+              .withIssue(aServerIssue("uuid").withRuleKey(ruleKey).withFilePath(ideFilePath).withMessage(message)
+                .withTextRange(new TextRangeWithHash(1, 0, 1, 16, "ff907a082824ac60718bfb7f0b9ea082"))
+                .withIntroductionDate(Instant.ofEpochMilli(123456789L))))))
+      .withBoundConfigScope(CONFIG_SCOPE_ID, connectionId, projectKey)
+      .withEnabledLanguageInStandaloneMode(Language.JAVA)
       .start(client);
-
-    backend.getConfigurationService()
-      .didAddConfigurationScopes(new DidAddConfigurationScopesParams(List.of(
-        new ConfigurationScopeDto(CONFIG_SCOPE_ID, null, true, CONFIG_SCOPE_ID,
-          new BindingConfigurationDto(connectionId, projectKey, true)))));
 
     var firstAnalysisPublishedIssues = analyzeFileAndGetAllIssues(backend, client, fileUri);
 
-    assertThat(firstAnalysisPublishedIssues).hasSize(1);
+    assertThat(firstAnalysisPublishedIssues).extracting(RaisedIssueDto::getServerKey).containsExactly("uuid");
     changeFileContent(baseDir, ideFilePath,
       """
         package sonar;
@@ -187,10 +177,9 @@ class IssueTrackingMediumTests {
         // FIXME bar baz
         }""");
     var secondAnalysisPublishedIssues = analyzeFileAndGetAllIssues(backend, client, fileUri);
-    assertThat(secondAnalysisPublishedIssues).hasSize(2);
+    assertThat(secondAnalysisPublishedIssues).extracting(RaisedIssueDto::getServerKey).containsExactlyInAnyOrder("uuid", null);
   }
 
-  @Disabled("https://sonarsource.atlassian.net/browse/SLCORE-873")
   @SonarLintTest
   void it_should_use_server_new_code_definition_for_server_issues_and_set_true_for_unmatched_issues(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var ideFilePath = "Foo.java";
@@ -210,38 +199,28 @@ class IssueTrackingMediumTests {
     var client = harness.newFakeClient()
       .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(new ClientFileDto(fileUri, baseDir.relativize(filePath), CONFIG_SCOPE_ID, false, null, filePath, null, null, true)))
       .build();
-    var server = harness.newFakeSonarQubeServer("2025.1")
-      .withProject("projectKey", project -> project.withBranch("main", branch -> branch
-        .withIssue("uuid1", "java:S1134", message, "author", ideFilePath, "395d7a96efa8afd1b66ab6b680d0e637", Batch.Severity.BLOCKER,
-          org.sonarsource.sonarlint.core.commons.RuleType.BUG,
-          "OPEN", Instant.now().minus(1, ChronoUnit.DAYS), new TextRange(1, 0, 1, 16))
-        .withIssue("uuid2", "java:S1134", message, "author", ideFilePath, "395d7a96efa8afd1b66ab6b680d0e637", Batch.Severity.BLOCKER,
-          org.sonarsource.sonarlint.core.commons.RuleType.BUG,
-          "OPEN", Instant.now().plus(1, ChronoUnit.DAYS), new TextRange(2, 0, 2, 16))))
-      .withQualityProfile("qp", qualityProfile -> qualityProfile.withLanguage("java")
-        .withActiveRule(ruleKey, activeRule -> activeRule.withSeverity(IssueSeverity.MAJOR)))
-      .start();
+    var server = harness.newFakeSonarQubeServer().withPlugin(TestPlugin.JAVA).start();
+    var threshold = Instant.now().minus(1, ChronoUnit.DAYS);
     var backend = harness.newBackend()
       .withSonarQubeConnection(connectionId, server,
         storage -> storage.withPlugin(TestPlugin.JAVA).withProject(projectKey,
           project -> project.withRuleSet("java", ruleSet -> ruleSet.withActiveRule(ruleKey, "MINOR"))
-            .withNewCodeDefinition(
-              Sonarlint.NewCodeDefinition.newBuilder().setMode(Sonarlint.NewCodeDefinitionMode.PREVIOUS_VERSION).setThresholdDate(Instant.now().toEpochMilli()).build())
-            .withMainBranch(branchName)))
-      .withBackendCapability(FULL_SYNCHRONIZATION)
-      .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.JAVA)
+            .withNewCodeDefinition(Sonarlint.NewCodeDefinition.newBuilder()
+              .setMode(Sonarlint.NewCodeDefinitionMode.PREVIOUS_VERSION).setThresholdDate(threshold.toEpochMilli()).build())
+            .withMainBranch(branchName, branch -> branch
+              .withIssue(aServerIssue("uuid1").withRuleKey(ruleKey).withFilePath(ideFilePath).withMessage(message)
+                .withTextRange(new TextRangeWithHash(1, 0, 1, 16, "ff907a082824ac60718bfb7f0b9ea082"))
+                .withIntroductionDate(threshold.minusSeconds(60)))
+              .withIssue(aServerIssue("uuid2").withRuleKey(ruleKey).withFilePath(ideFilePath).withMessage(message)
+                .withTextRange(new TextRangeWithHash(2, 0, 2, 17, "9c5121b2b9eced0e39b1d5429efe2cd9"))
+                .withIntroductionDate(threshold.plusSeconds(60))))))
+      .withBoundConfigScope(CONFIG_SCOPE_ID, connectionId, projectKey)
+      .withEnabledLanguageInStandaloneMode(Language.JAVA)
       .start(client);
 
-    backend.getConfigurationService()
-      .didAddConfigurationScopes(new DidAddConfigurationScopesParams(List.of(
-        new ConfigurationScopeDto(CONFIG_SCOPE_ID, null, true, CONFIG_SCOPE_ID,
-          new BindingConfigurationDto(connectionId, projectKey, true)))));
-    client.waitForSynchronization();
-
     var issues = analyzeFileAndGetAllIssues(backend, client, fileUri);
-    assertThat(issues).hasSize(2);
-    assertThat(issues.stream().filter(raisedIssueDto -> raisedIssueDto.getServerKey().equals("uuid1")).findFirst().get().isOnNewCode()).isFalse();
-    assertThat(issues.stream().filter(raisedIssueDto -> raisedIssueDto.getServerKey().equals("uuid2")).findFirst().get().isOnNewCode()).isTrue();
+    assertThat(issues).extracting(RaisedIssueDto::getServerKey, RaisedIssueDto::isOnNewCode)
+      .containsExactlyInAnyOrder(tuple("uuid1", false), tuple("uuid2", true));
 
     changeFileContent(baseDir, ideFilePath,
       """
@@ -252,8 +231,8 @@ class IssueTrackingMediumTests {
         // FIXME bar baz
         }""");
     var secondAnalysisPublishedIssues = analyzeFileAndGetAllIssues(backend, client, fileUri);
-    assertThat(secondAnalysisPublishedIssues).hasSize(3);
-    assertThat(secondAnalysisPublishedIssues.stream().filter(raisedIssueDto -> Objects.isNull(raisedIssueDto.getServerKey())).findFirst().get().isOnNewCode()).isTrue();
+    assertThat(secondAnalysisPublishedIssues).extracting(RaisedIssueDto::getServerKey, RaisedIssueDto::isOnNewCode)
+      .containsExactlyInAnyOrder(tuple("uuid1", false), tuple("uuid2", true), tuple(null, true));
   }
 
   @SonarLintTest
@@ -316,7 +295,6 @@ class IssueTrackingMediumTests {
       .containsExactlyInAnyOrder(tuple(false, 1), tuple(true, 3));
   }
 
-  @Disabled("https://sonarsource.atlassian.net/browse/SLCORE-873")
   @SonarLintTest
   void it_should_track_issue_secondary_locations(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var ideFilePath = "Foo.java";
@@ -342,33 +320,25 @@ class IssueTrackingMediumTests {
     var client = harness.newFakeClient()
       .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(new ClientFileDto(fileUri, baseDir.relativize(filePath), CONFIG_SCOPE_ID, false, null, filePath, null, null, true)))
       .build();
-    var server = harness.newFakeSonarQubeServer("2025.1")
-      .withProject("projectKey", project -> project.withBranch("main", branch -> branch
-        .withIssue("uuid", "java:S1192", message, "author", ideFilePath, "395d7a96efa8afd1b66ab6b680d0e637", Batch.Severity.BLOCKER,
-          org.sonarsource.sonarlint.core.commons.RuleType.BUG,
-          "OPEN", Instant.ofEpochMilli(123456789L), new TextRange(5, 12, 5, 21))))
-      .withQualityProfile("qp", qualityProfile -> qualityProfile.withLanguage("java")
-        .withActiveRule(ruleKey, activeRule -> activeRule.withSeverity(IssueSeverity.MAJOR)))
-      .start();
+    var server = harness.newFakeSonarQubeServer().withPlugin(TestPlugin.JAVA).start();
     var backend = harness.newBackend()
       .withSonarQubeConnection(connectionId, server,
         storage -> storage.withPlugin(TestPlugin.JAVA).withProject(projectKey,
           project -> project.withRuleSet("java", ruleSet -> ruleSet.withActiveRule(ruleKey, "MINOR"))
-            .withMainBranch(branchName)))
-      .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.JAVA)
+            .withMainBranch(branchName, branch -> branch
+              .withIssue(aServerIssue("uuid").withRuleKey(ruleKey).withFilePath(ideFilePath).withMessage(message)
+                .withTextRange(new TextRangeWithHash(5, 12, 5, 21, "74ecbb4c8347e43aaba6f3c2504e17bb"))
+                .withIntroductionDate(Instant.ofEpochMilli(123456789L))))))
+      .withBoundConfigScope(CONFIG_SCOPE_ID, connectionId, projectKey)
+      .withEnabledLanguageInStandaloneMode(Language.JAVA)
       .start(client);
-
-    backend.getConfigurationService()
-      .didAddConfigurationScopes(new DidAddConfigurationScopesParams(List.of(
-        new ConfigurationScopeDto(CONFIG_SCOPE_ID, null, true, CONFIG_SCOPE_ID,
-          new BindingConfigurationDto(connectionId, projectKey, true)))));
 
     var firstPublishedIssue = analyzeFileAndGetIssue(backend, client, fileUri);
 
     assertThat(firstPublishedIssue)
-      .extracting("ruleKey", "primaryMessage", "severity", "type", "serverKey", "introductionDate",
+      .extracting("ruleKey", "primaryMessage", "serverKey", "introductionDate",
         "textRange.startLine", "textRange.startLineOffset", "textRange.endLine", "textRange.endLineOffset")
-      .containsExactly(ruleKey, message, IssueSeverity.BLOCKER, RuleType.BUG, "uuid", Instant.ofEpochMilli(123456789L), 5, 12, 5, 21);
+      .containsExactly(ruleKey, message, "uuid", Instant.ofEpochMilli(123456789L), 5, 12, 5, 21);
     var flows = firstPublishedIssue.getFlows();
     assertThat(flows).hasSize(3);
     assertThat(flows.get(0).getLocations().get(0).getFileUri()).isEqualTo(fileUri);
