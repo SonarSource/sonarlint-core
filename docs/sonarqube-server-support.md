@@ -2,11 +2,7 @@
 
 ## Support policy
 
-SonarQube for IDE supports connections to these SonarQube Server versions:
-
-* the latest release
-* the latest Long-Term Active (LTA) release
-* the previous LTA, for a grace period after a newer LTA is released
+SonarQube for IDE supports connections to every SonarQube Server series from the grace-period Long-Term Active (LTA) through the latest release. The grace-period LTA is the oldest LTA that stays supported after a newer LTA is released.
 
 A version means the whole series, including every patch. 2026.5 means every 2026.5.x release. Versions from the grace-period LTA series upward are accepted. Versions older than that series are not supported, and `VersionUtils` rejects them when a connection is opened. QA runs the latest patch of a series.
 
@@ -18,7 +14,7 @@ Today:
 | Latest LTA | 2026.5 |
 | Latest release | the current SonarQube Server release |
 
-When the grace period for the previous LTA ends, that version is no longer supported. Raise the minimum version in `VersionUtils` and move the grace-period QA axis to the next previous LTA. The latest LTA axis moves to the new LTA.
+When the grace period for the oldest supported LTA ends, that series is no longer supported. Raise the minimum version in `VersionUtils` and move the grace-period QA axis to the new oldest supported LTA. The latest LTA axis moves to the new LTA.
 
 SonarQube Cloud and SonarQube Community Build follow their own jobs and are not part of this LTA policy.
 
