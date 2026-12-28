@@ -44,10 +44,9 @@ import java.util.zip.ZipException;
  * This serves a patched copy of that file from memory, as a classloader sibling that is consulted before the plugin
  * jar. The stored jar is left unchanged, because the synchronizer checks its hash against the server.
  * <p>
- * Remove this workaround once SonarQube Server 2026.5 LTA is no longer an active version. That LTA is the last active
- * line that still ships a broken plugin (SonarJS 12.3). Server 26.6 and later ship SonarJS 12.5 or newer and do not
- * need the overlay. 2026.1 LTA is also affected and stops being active on 2027-03-29, which is before 2026.5 drops out
- * (six months after the next LTA).
+ * Remove this workaround when the minimal supported SonarQube Server version is raised to the 2026.5 LTA. Support
+ * moves from LTA to LTA, so that raise drops 2026.1, the last supported line that still ships a broken plugin
+ * (2026.1.0 through 2026.1.5, SonarJS 11.8). The 2026.5 LTA ships SonarJS 13.9 and does not need the overlay.
  */
 final class JavaScriptNodeInfoOverlay {
 

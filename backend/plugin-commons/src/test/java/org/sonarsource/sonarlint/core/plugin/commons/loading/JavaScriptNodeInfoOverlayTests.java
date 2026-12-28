@@ -42,6 +42,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class JavaScriptNodeInfoOverlayTests {
 
+  private static final String BRIDGE_NODE_INFO = "org/sonar/plugins/javascript/bridge/node-info.properties";
+
   private final PluginInstancesLoader loader = new PluginInstancesLoader(new PluginClassloaderFactory());
 
   @AfterEach
@@ -76,6 +78,42 @@ class JavaScriptNodeInfoOverlayTests {
     }
   }
 
+  @Test
+  void keeps_the_package_node_info_of_a_fixed_javascript_plugin(@TempDir Path tmp) throws IOException {
+    var packageNodeInfo = "node.supported.versions=20.12.0,22.11.0,24.0.0\n";
+    var jar = pluginJar(tmp, "node.min.version=20.12.0\n", BRIDGE_NODE_INFO, packageNodeInfo);
+
+    var defs = loader.defineClassloaders(Map.of("javascript", new PluginInfo("javascript").setJarFile(jar.toFile())));
+
+    assertThat(defs.iterator().next().getResourceOverlay()).isNotNull();
+    assertThat(propertiesInJar(jar, BRIDGE_NODE_INFO))
+      .containsEntry("node.supported.versions", "20.12.0,22.11.0,24.0.0")
+      .doesNotContainKey("node.version.min");
+
+    var classloaders = new PluginClassloaderFactory().create(getClass().getClassLoader(), defs);
+    var classLoader = classloaders.values().iterator().next();
+    try {
+      var rootResource = classLoader.getResource("node-info.properties");
+      assertThat(rootResource).isNotNull();
+      assertThat(rootResource.getProtocol()).isEqualTo("sonarlint");
+      var packageResource = classLoader.getResource(BRIDGE_NODE_INFO);
+      assertThat(packageResource).isNotNull();
+      assertThat(packageResource.getProtocol()).isEqualTo("jar");
+      assertThat(packageResource.getPath())
+        .contains(jar.getFileName().toString())
+        .endsWith("!/" + BRIDGE_NODE_INFO);
+      try (var in = packageResource.openStream()) {
+        assertThat(load(in))
+          .containsEntry("node.supported.versions", "20.12.0,22.11.0,24.0.0")
+          .doesNotContainKey("node.version.min");
+      }
+    } finally {
+      if (classLoader instanceof Closeable closeable) {
+        closeable.close();
+      }
+    }
+  }
+
   @ParameterizedTest(name = "{0}")
   @MethodSource("pluginsThatDoNotNeedAnOverlay")
   void leaves_plugins_that_do_not_need_an_overlay(String caseName, String pluginKey, String nodeInfo, @TempDir Path tmp) throws IOException {
@@ -96,18 +134,33 @@ class JavaScriptNodeInfoOverlayTests {
   }
 
   private static Path pluginJar(Path directory, String nodeInfo) throws IOException {
+    return pluginJar(directory, nodeInfo, null, null);
+  }
+
+  private static Path pluginJar(Path directory, String nodeInfo, String extraEntry, String extraContent) throws IOException {
     var jar = directory.resolve("plugin.jar");
     try (var out = new JarOutputStream(Files.newOutputStream(jar))) {
-      out.putNextEntry(new JarEntry("node-info.properties"));
-      out.write(nodeInfo.getBytes(StandardCharsets.ISO_8859_1));
-      out.closeEntry();
+      writeEntry(out, "node-info.properties", nodeInfo);
+      if (extraEntry != null) {
+        writeEntry(out, extraEntry, extraContent);
+      }
     }
     return jar;
   }
 
+  private static void writeEntry(JarOutputStream out, String name, String content) throws IOException {
+    out.putNextEntry(new JarEntry(name));
+    out.write(content.getBytes(StandardCharsets.ISO_8859_1));
+    out.closeEntry();
+  }
+
   private static Properties propertiesInJar(Path jar) throws IOException {
+    return propertiesInJar(jar, "node-info.properties");
+  }
+
+  private static Properties propertiesInJar(Path jar, String entryName) throws IOException {
     try (var zip = new JarFile(jar.toFile());
-      var in = zip.getInputStream(zip.getJarEntry("node-info.properties"))) {
+      var in = zip.getInputStream(zip.getJarEntry(entryName))) {
       return load(in);
     }
   }
