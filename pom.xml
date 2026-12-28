@@ -27,7 +27,7 @@
     <module>buildSrc/maven-shade-ext-bnd-transformer</module>
     <module>backend</module>
     <module>client</module>
-    <module>medium-tests</module>
+    <module>integration-tests</module>
     <module>report-aggregate</module>
     <module>rpc-protocol</module>
     <module>test-utils</module>
@@ -73,12 +73,12 @@
     <sonar.coverage.exclusions>buildSrc/maven-shade-ext-bnd-transformer/**,backend/commons/src/main/java/org/sonarsource/sonarlint/core/commons/util/git/WinGitUtils.java</sonar.coverage.exclusions>
     <!-- Exclude from the duplication detection deprecated DTOs that were replaced by new types. They should be removed in 10.3 -->
     <sonar.cpd.exclusions>rpc-protocol/src/main/java/org/sonarsource/sonarlint/core/rpc/protocol/client/analysis/*Dto.java</sonar.cpd.exclusions>
-    <!-- Exclude non-shipped scaffolding (ITs and test-fixture projects) from SCA dependency analysis -->
-    <sonar.sca.exclusions>its/**,backend/plugin-commons/src/test/projects/**</sonar.sca.exclusions>
+    <!-- Exclude non-shipped scaffolding (E2E tests and test-fixture projects) from SCA dependency analysis -->
+    <sonar.sca.exclusions>e2e/**,backend/plugin-commons/src/test/projects/**</sonar.sca.exclusions>
     <!-- CI provides mvn on PATH; skip the mvnw wrapper whose distribution download is not authenticated -->
     <sonar.sca.mavenIgnoreWrapper>true</sonar.sca.mavenIgnoreWrapper>
     <sonar.organization>sonarsource</sonar.organization>
-    <!-- 2.5.250 and 2.5.252 cannot read files left by a 2.4.x crash while a transaction was open (SLCORE-2681), StorageUpgradeMediumTests checks it -->
+    <!-- 2.5.250 and 2.5.252 cannot read files left by a 2.4.x crash while a transaction was open (SLCORE-2681), StorageUpgradeIntegrationTests checks it -->
     <h2.version>2.4.240</h2.version>
     <!-- More recent versions require Java 21 -->
     <jooq.version>3.21.10</jooq.version>
@@ -426,9 +426,9 @@
 
   <profiles>
     <profile>
-      <id>its</id>
+      <id>e2e</id>
       <modules>
-        <module>its</module>
+        <module>e2e</module>
       </modules>
     </profile>
     <profile>

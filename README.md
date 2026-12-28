@@ -43,19 +43,21 @@ Building
 
 To build sources locally follow these instructions.
 
-### Build and Run Unit Tests
+### Build and Run Unit and Integration Tests
 
 #### Prerequisites
 
-Some medium tests load plugins relying on Node.js, so make sure the latest LTS version is installed and `node` is in the PATH.
+Some integration tests load plugins relying on Node.js, so make sure the latest LTS version is installed and `node` is in the PATH.
 
 Execute from the project base directory:
 
     mvn verify
 
-### Run integration tests
+The integration tests in `integration-tests/` exercise backend services together using a test client. They run with the unit tests.
 
-See [Running Integration Tests](its/README.md)
+### Run E2E tests
+
+See [Running E2E Tests](e2e/README.md)
 
 Documentation
 -------------

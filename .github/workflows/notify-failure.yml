@@ -1,7 +1,7 @@
 name: Notify Failure
 on:
   workflow_run:
-    workflows: [ "Build", "SonarQube CLI compatibility", "Nightly integration tests" ]
+    workflows: [ "Build", "SonarQube CLI compatibility", "Nightly E2E tests" ]
     types:
       - completed
     branches:

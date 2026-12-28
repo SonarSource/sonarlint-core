@@ -98,7 +98,7 @@ public final class SonarLintTestRpcServer implements SonarLintRpcServer {
     this.serverUsingJava = serverLauncher.getServer();
   }
 
-  /** The client delegate this backend was started with (e.g. a {@code FakeSonarLintRpcClient} in medium tests). */
+  /** The client delegate this backend was started with (e.g. a {@code FakeSonarLintRpcClient} in integration tests). */
   public SonarLintRpcClientDelegate getClient() {
     return client;
   }
