@@ -28,12 +28,12 @@ The QA matrix in `.github/workflows/build.yml` runs connected-mode analysis agai
 
 | Axis | Job | Orchestrator version | Today |
 | --- | --- | --- | --- |
-| Grace-period LTA | SonarQube Server Grace Period LTA | `LATEST_RELEASE[2025.1]` | 2025.1 |
-| Latest LTA | SonarQube Server Latest LTA | `LATEST_RELEASE[2026.5]` | 2026.5 |
-| Latest release | SonarQube Server Latest | `LATEST_RELEASE` | latest release |
+| Grace-period LTA | `SonarQubeServerGracePeriodLta` | `LATEST_RELEASE[2025.1]` | 2025.1 |
+| Latest LTA | `SonarQubeServerLatestLta` | `LATEST_RELEASE[2026.5]` | 2026.5 |
+| Latest release | `SonarQubeServerLatest` | `LATEST_RELEASE` | latest release |
 
-SonarQube Server Grace Period LTA and SonarQube Server Latest LTA run the same connected analysis tests: `SonarQubeDeveloperEditionTests`, `SonarQubeDeveloperEditionAnalysisTests`, and `SonarQubeEnterpriseEditionTests`. That includes JavaScript analysis. A server plugin that fails to start fails the build.
+`SonarQubeServerGracePeriodLta` and `SonarQubeServerLatestLta` run the same connected analysis tests: `SonarQubeDeveloperEditionTests`, `SonarQubeDeveloperEditionAnalysisTests`, and `SonarQubeEnterpriseEditionTests`. That includes JavaScript analysis. A server plugin that fails to start fails the build.
 
-SonarQube Server Dogfood, the SonarQube Cloud jobs, and SonarQube Community Build Latest keep their current test scope. Nightly integration tests run SonarQube Server Latest.
+`SonarQubeServerDogfood`, the SonarQube Cloud jobs, and `SonarQubeCommunityBuildLatest` keep their current test scope. Nightly integration tests run `SonarQubeServerLatest`.
 
 When an LTA changes, update the Orchestrator alias in the workflow and the versions in this document. Keep the job name.

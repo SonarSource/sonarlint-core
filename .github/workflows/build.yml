@@ -186,44 +186,44 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: SonarQube Cloud EU
+          - name: SonarQubeCloudEU
             sq_version: SonarCloudEU
             category: "-Dgroups=SonarCloud"
             sc: true
             sc_token_path: sonarcloud-it
             region: EU
-          - name: SonarQube Cloud US
+          - name: SonarQubeCloudUS
             sq_version: SonarCloudUS
             category: "-Dgroups=SonarCloud"
             sc: true
             sc_token_path: sonarcloud-it-US
             region: US
-          - name: SonarQube Cloud AU
+          - name: SonarQubeCloudAU
             sq_version: SonarCloudAU
             category: "-Dgroups=SonarCloud"
             sc: true
             sc_token_path: sonarcloud-it-AU
             region: AU
-          - name: SonarQube Server Dogfood
+          - name: SonarQubeServerDogfood
             sq_version: DEV
             runner: sonar-l
             # Run the latest CLI compatibility test once in normal QA.
             category: "-DexcludedGroups=SonarCloud,CommunityBuild"
           # SonarQube Server axes. Job names must not include a version. Policy: docs/sonarqube-server-support.md
           # Both LTA jobs run the same connected analysis tests, including JavaScript.
-          - name: SonarQube Server Grace Period LTA
+          - name: SonarQubeServerGracePeriodLta
             sq_version: "LATEST_RELEASE[2025.1]"
             runner: sonar-l
             category: "-DexcludedGroups=SonarCloud,CliCompatibility -Dsurefire.failIfNoSpecifiedTests=false -Dtest=SonarQubeDeveloperEditionTests,SonarQubeDeveloperEditionAnalysisTests,SonarQubeEnterpriseEditionTests"
-          - name: SonarQube Server Latest LTA
+          - name: SonarQubeServerLatestLta
             sq_version: "LATEST_RELEASE[2026.5]"
             runner: sonar-l
             category: "-DexcludedGroups=SonarCloud,CliCompatibility -Dsurefire.failIfNoSpecifiedTests=false -Dtest=SonarQubeDeveloperEditionTests,SonarQubeDeveloperEditionAnalysisTests,SonarQubeEnterpriseEditionTests"
-          - name: SonarQube Server Latest
+          - name: SonarQubeServerLatest
             sq_version: LATEST_RELEASE
             runner: sonar-l
             category: "-DexcludedGroups=SonarCloud,CliCompatibility,CommunityBuild"
-          - name: SonarQube Community Build Latest
+          - name: SonarQubeCommunityBuildLatest
             sq_version: LATEST_RELEASE
             category: "-Dgroups=CommunityBuild"
     steps:
@@ -244,8 +244,6 @@ jobs:
         if: ${{ matrix.sc != true && matrix.sq_version != 'DEV' }}
         id: month
         shell: bash
-        env:
-          JOB_NAME: ${{ matrix.name }}
         run: |
           THIS_MONTH="$(date +%Y-%m)"
           echo "month=${THIS_MONTH}" >> "$GITHUB_OUTPUT"
@@ -253,13 +251,11 @@ jobs:
           echo "ORCHESTRATOR_HOME=${ORCHESTRATOR_HOME}" >> "$GITHUB_ENV"
           echo "Create dir ${ORCHESTRATOR_HOME} if needed"
           mkdir -p "${ORCHESTRATOR_HOME}"
-          # Job names contain spaces. Actions expressions have no replace().
-          echo "name_key=${JOB_NAME// /-}" >> "$GITHUB_OUTPUT"
       - uses: SonarSource/ci-github-actions/cache@43609e4795f6400aa0b66dc1f5277f1fc3fb4768 # 2.6.0
         if: ${{ github.event_name != 'pull_request' && matrix.sc != true && matrix.sq_version != 'DEV' }}
         with:
           path: ${{ github.workspace }}/orchestrator/${{ steps.month.outputs.month }}
-          key: cache-production-${{ runner.os }}-${{ steps.month.outputs.month }}-${{ steps.month.outputs.name_key }}
+          key: cache-production-${{ runner.os }}-${{ steps.month.outputs.month }}-${{ matrix.name }}
       - name: Vault (SonarCloud IT token)
         if: ${{ matrix.sc == true }}
         id: secrets-sc
