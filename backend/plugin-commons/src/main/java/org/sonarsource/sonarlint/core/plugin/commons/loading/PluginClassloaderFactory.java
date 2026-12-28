@@ -61,6 +61,12 @@ public class PluginClassloaderFactory {
       builder.newClassloader(def.getBasePluginKey());
       builder.setParent(def.getBasePluginKey(), API_CLASSLOADER_KEY, Mask.ALL);
       builder.setLoadingOrder(def.getBasePluginKey(), PARENT_FIRST);
+      // Consulted before the plugin jar, so a single resource can be supplied without copying the jar.
+      var resourceOverlay = def.getResourceOverlay();
+      if (resourceOverlay != null) {
+        builder.addSibling(def.getBasePluginKey(), resourceOverlay,
+          Mask.builder().include(JavaScriptNodeInfoOverlay.NODE_INFO_RESOURCE).build());
+      }
       for (var jar : def.getFiles()) {
         builder.addURL(def.getBasePluginKey(), fileToUrl(jar));
       }

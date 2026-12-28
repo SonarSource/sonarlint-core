@@ -51,21 +51,20 @@ class JavaScriptNodeInfoOverlayTests {
     var original = Files.readAllBytes(jar);
 
     var defs = loader.defineClassloaders(Map.of("javascript", new PluginInfo("javascript").setJarFile(jar.toFile())));
-    var files = defs.iterator().next().getFiles();
+    var def = defs.iterator().next();
 
     assertThat(Files.readAllBytes(jar)).isEqualTo(original);
     assertThat(propertiesInJar(jar)).doesNotContainKey("node.version.min");
-    assertThat(files).hasSize(2);
-    assertThat(files.get(1)).isEqualTo(jar.toFile());
-    assertThat(propertiesInJar(files.get(0).toPath()))
-      .containsEntry("node.version.min", "20.12.0")
-      .containsEntry("node.min.version", "20.12.0")
-      .containsEntry("node.recommended.versions", "20.12.0,22.11.0");
+    assertThat(def.getFiles()).containsExactly(jar.toFile());
+    assertThat(def.getResourceOverlay()).isNotNull();
 
     var classloaders = new PluginClassloaderFactory().create(getClass().getClassLoader(), defs);
     var classLoader = classloaders.values().iterator().next();
     try (var in = classLoader.getResourceAsStream("node-info.properties")) {
-      assertThat(load(in)).containsEntry("node.version.min", "20.12.0");
+      assertThat(load(in))
+        .containsEntry("node.version.min", "20.12.0")
+        .containsEntry("node.min.version", "20.12.0")
+        .containsEntry("node.recommended.versions", "20.12.0,22.11.0");
     } finally {
       if (classLoader instanceof Closeable closeable) {
         closeable.close();
@@ -74,45 +73,36 @@ class JavaScriptNodeInfoOverlayTests {
   }
 
   @Test
-  void deletes_the_overlay_when_the_loader_closes(@TempDir Path tmp) throws IOException {
-    var jar = pluginJar(tmp, "node.min.version=20.12.0\n");
-    var overlay = loader.defineClassloaders(Map.of("javascript", new PluginInfo("javascript").setJarFile(jar.toFile())))
-      .iterator().next().getFiles().get(0).toPath();
-
-    loader.close();
-
-    assertThat(overlay).doesNotExist();
-    assertThat(jar).exists();
-  }
-
-  @Test
   void leaves_a_plugin_that_already_declares_node_version_min(@TempDir Path tmp) throws IOException {
     var jar = pluginJar(tmp, "node.min.version=20.12.0\nnode.version.min=18.0.0\n");
 
-    var files = loader.defineClassloaders(Map.of("javascript", new PluginInfo("javascript").setJarFile(jar.toFile())))
-      .iterator().next().getFiles();
+    var def = loader.defineClassloaders(Map.of("javascript", new PluginInfo("javascript").setJarFile(jar.toFile())))
+      .iterator().next();
 
-    assertThat(files).containsExactly(jar.toFile());
+    assertThat(def.getFiles()).containsExactly(jar.toFile());
+    assertThat(def.getResourceOverlay()).isNull();
   }
 
   @Test
   void leaves_a_javascript_plugin_that_does_not_declare_node_min_version(@TempDir Path tmp) throws IOException {
     var jar = pluginJar(tmp, "node.supported.versions=>=20\n");
 
-    var files = loader.defineClassloaders(Map.of("javascript", new PluginInfo("javascript").setJarFile(jar.toFile())))
-      .iterator().next().getFiles();
+    var def = loader.defineClassloaders(Map.of("javascript", new PluginInfo("javascript").setJarFile(jar.toFile())))
+      .iterator().next();
 
-    assertThat(files).containsExactly(jar.toFile());
+    assertThat(def.getFiles()).containsExactly(jar.toFile());
+    assertThat(def.getResourceOverlay()).isNull();
   }
 
   @Test
   void leaves_plugins_other_than_javascript(@TempDir Path tmp) throws IOException {
     var jar = pluginJar(tmp, "node.min.version=20.12.0\n");
 
-    var files = loader.defineClassloaders(Map.of("java", new PluginInfo("java").setJarFile(jar.toFile())))
-      .iterator().next().getFiles();
+    var def = loader.defineClassloaders(Map.of("java", new PluginInfo("java").setJarFile(jar.toFile())))
+      .iterator().next();
 
-    assertThat(files).containsExactly(jar.toFile());
+    assertThat(def.getFiles()).containsExactly(jar.toFile());
+    assertThat(def.getResourceOverlay()).isNull();
   }
 
   private static Path pluginJar(Path directory, String nodeInfo) throws IOException {

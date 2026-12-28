@@ -19,15 +19,21 @@
  */
 package org.sonarsource.sonarlint.core.plugin.commons.loading;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.nio.file.Files;
+import java.io.InputStream;
+import java.net.MalformedURLException;
+import java.net.URL;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
-import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
-import java.util.jar.JarOutputStream;
 import java.util.zip.ZipException;
 
 /**
@@ -35,9 +41,8 @@ import java.util.zip.ZipException;
  * only defines {@code node.min.version}. {@code Version.parse(null)} then fails on plugin API 13.7 and later, so the
  * JavaScript analyzer does not start.
  * <p>
- * This builds a load-time copy of that file which adds {@code node.version.min} with the same value as
- * {@code node.min.version}. The copy is placed ahead of the stored plugin jar on the classloader. The stored jar is
- * left unchanged, because the synchronizer checks its hash against the server.
+ * This serves a patched copy of that file from memory, as a classloader sibling that is consulted before the plugin
+ * jar. The stored jar is left unchanged, because the synchronizer checks its hash against the server.
  * <p>
  * Remove this workaround once SonarQube Server 2026.5 LTA is no longer an active version. That LTA is the last active
  * line that still ships a broken plugin (SonarJS 12.3). Server 26.6 and later ship SonarJS 12.5 or newer and do not
@@ -47,34 +52,23 @@ import java.util.zip.ZipException;
 final class JavaScriptNodeInfoOverlay {
 
   static final String JAVASCRIPT_PLUGIN_KEY = "javascript";
-  private static final String NODE_INFO_ENTRY = "node-info.properties";
+  static final String NODE_INFO_RESOURCE = "node-info.properties";
   private static final String DECLARED_MIN_VERSION = "node.min.version";
   private static final String READ_MIN_VERSION = "node.version.min";
 
   private JavaScriptNodeInfoOverlay() {
   }
 
-  static Optional<Path> create(PluginInfo plugin) throws IOException {
+  static Optional<ClassLoader> create(PluginInfo plugin) throws IOException {
     if (!JAVASCRIPT_PLUGIN_KEY.equals(plugin.getKey())) {
       return Optional.empty();
     }
-    var patched = patchedProperties(plugin.getJarFile().toPath());
-    if (patched.isEmpty()) {
-      return Optional.empty();
-    }
-    var overlay = Files.createTempFile("sonarlint-javascript-node-info-", ".jar");
-    try {
-      writeOverlay(overlay, patched.get());
-      return Optional.of(overlay);
-    } catch (IOException e) {
-      Files.deleteIfExists(overlay);
-      throw e;
-    }
+    return patchedProperties(plugin.getJarFile().toPath()).map(InMemoryResourceLoader::new);
   }
 
   private static Optional<byte[]> patchedProperties(Path jar) throws IOException {
     try (var zip = new JarFile(jar.toFile())) {
-      var entry = zip.getJarEntry(NODE_INFO_ENTRY);
+      var entry = zip.getJarEntry(NODE_INFO_RESOURCE);
       if (entry == null) {
         return Optional.empty();
       }
@@ -98,11 +92,58 @@ final class JavaScriptNodeInfoOverlay {
     }
   }
 
-  private static void writeOverlay(Path overlay, byte[] properties) throws IOException {
-    try (var out = new JarOutputStream(Files.newOutputStream(overlay))) {
-      out.putNextEntry(new JarEntry(NODE_INFO_ENTRY));
-      out.write(properties);
-      out.closeEntry();
+  /**
+   * Parent is the bootstrap loader, so this loader answers only the one resource it holds.
+   */
+  private static final class InMemoryResourceLoader extends ClassLoader {
+
+    private final URL url;
+
+    private InMemoryResourceLoader(byte[] content) {
+      super(null);
+      try {
+        this.url = new URL("sonarlint", null, -1, "/" + NODE_INFO_RESOURCE, new BytesHandler(content));
+      } catch (MalformedURLException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+
+    @Override
+    protected URL findResource(String name) {
+      return NODE_INFO_RESOURCE.equals(name) ? url : null;
+    }
+
+    @Override
+    protected Enumeration<URL> findResources(String name) {
+      var found = findResource(name);
+      if (found == null) {
+        return Collections.emptyEnumeration();
+      }
+      return Collections.enumeration(List.of(found));
+    }
+  }
+
+  private static final class BytesHandler extends URLStreamHandler {
+
+    private final byte[] content;
+
+    private BytesHandler(byte[] content) {
+      this.content = content;
+    }
+
+    @Override
+    protected URLConnection openConnection(URL url) {
+      return new URLConnection(url) {
+        @Override
+        public void connect() {
+          // The bytes are already in memory.
+        }
+
+        @Override
+        public InputStream getInputStream() {
+          return new ByteArrayInputStream(content);
+        }
+      };
     }
   }
 }

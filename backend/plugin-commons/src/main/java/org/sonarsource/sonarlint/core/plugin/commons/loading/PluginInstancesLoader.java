@@ -123,12 +123,9 @@ public class PluginInstancesLoader implements Closeable {
     return classloadersByBasePlugin.values();
   }
 
-  private void addJavaScriptNodeInfoOverlay(PluginClassLoaderDef def, PluginInfo info) {
+  private static void addJavaScriptNodeInfoOverlay(PluginClassLoaderDef def, PluginInfo info) {
     try {
-      JavaScriptNodeInfoOverlay.create(info).ifPresent(path -> {
-        addJar(def, path);
-        filesToDelete.add(path);
-      });
+      JavaScriptNodeInfoOverlay.create(info).ifPresent(def::setResourceOverlay);
     } catch (IOException e) {
       throw new IllegalStateException("Unable to supply node.version.min for plugin '" + info.getKey() + "'", e);
     }

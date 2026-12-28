@@ -39,6 +39,8 @@ class PluginClassLoaderDef {
   private final Map<String, String> mainClassesByPluginKey = new HashMap<>();
   private final List<File> files = new ArrayList<>();
   private final Mask.Builder mask = Mask.builder();
+  @Nullable
+  private ClassLoader resourceOverlay;
 
   PluginClassLoaderDef(String basePluginKey) {
     this.basePluginKey = basePluginKey;
@@ -54,6 +56,15 @@ class PluginClassLoaderDef {
 
   void addFiles(Collection<File> f) {
     this.files.addAll(f);
+  }
+
+  void setResourceOverlay(ClassLoader resourceOverlay) {
+    this.resourceOverlay = resourceOverlay;
+  }
+
+  @Nullable
+  ClassLoader getResourceOverlay() {
+    return resourceOverlay;
   }
 
   Mask.Builder getExportMaskBuilder() {
