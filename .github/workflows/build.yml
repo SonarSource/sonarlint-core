@@ -186,38 +186,44 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: SonarCloudEU
+          - name: SonarQube Cloud EU
             sq_version: SonarCloudEU
             category: "-Dgroups=SonarCloud"
             sc: true
             sc_token_path: sonarcloud-it
             region: EU
-          - name: SonarCloudUS
+          - name: SonarQube Cloud US
             sq_version: SonarCloudUS
             category: "-Dgroups=SonarCloud"
             sc: true
             sc_token_path: sonarcloud-it-US
             region: US
-          - name: SonarCloudAU
+          - name: SonarQube Cloud AU
             sq_version: SonarCloudAU
             category: "-Dgroups=SonarCloud"
             sc: true
             sc_token_path: sonarcloud-it-AU
             region: AU
-          - name: SQDogfood
+          - name: SonarQube Server Dogfood
             sq_version: DEV
             runner: sonar-l
             # Run the latest CLI compatibility test once in normal QA.
             category: "-DexcludedGroups=SonarCloud,CommunityBuild"
-          - name: SQLatest
-            sq_version: LATEST_RELEASE
-            runner: sonar-l
-            category: "-DexcludedGroups=SonarCloud,CliCompatibility,CommunityBuild"
-          - name: SQLts251
+          # SonarQube Server axes. Job names must not include a version. Policy: docs/sonarqube-server-support.md
+          # Both LTA jobs run the same connected analysis tests, including JavaScript.
+          - name: SonarQube Server Grace Period LTA
             sq_version: "LATEST_RELEASE[2025.1]"
             runner: sonar-l
             category: "-DexcludedGroups=SonarCloud,CliCompatibility -Dsurefire.failIfNoSpecifiedTests=false -Dtest=SonarQubeDeveloperEditionTests,SonarQubeDeveloperEditionAnalysisTests,SonarQubeEnterpriseEditionTests"
-          - name: SQcbLatest
+          - name: SonarQube Server Latest LTA
+            sq_version: "LATEST_RELEASE[2026.5]"
+            runner: sonar-l
+            category: "-DexcludedGroups=SonarCloud,CliCompatibility -Dsurefire.failIfNoSpecifiedTests=false -Dtest=SonarQubeDeveloperEditionTests,SonarQubeDeveloperEditionAnalysisTests,SonarQubeEnterpriseEditionTests"
+          - name: SonarQube Server Latest
+            sq_version: LATEST_RELEASE
+            runner: sonar-l
+            category: "-DexcludedGroups=SonarCloud,CliCompatibility,CommunityBuild"
+          - name: SonarQube Community Build Latest
             sq_version: LATEST_RELEASE
             category: "-Dgroups=CommunityBuild"
     steps:
@@ -249,7 +255,7 @@ jobs:
         if: ${{ github.event_name != 'pull_request' && matrix.sc != true && matrix.sq_version != 'DEV' }}
         with:
           path: ${{ github.workspace }}/orchestrator/${{ steps.month.outputs.month }}
-          key: cache-production-${{ runner.os }}-${{ steps.month.outputs.month }}-${{ matrix.name }} # Use matrix name to differentiate caches
+          key: cache-production-${{ runner.os }}-${{ steps.month.outputs.month }}-${{ replace(matrix.name, ' ', '-') }} # Job names contain spaces
       - name: Vault (SonarCloud IT token)
         if: ${{ matrix.sc == true }}
         id: secrets-sc
