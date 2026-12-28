@@ -20,15 +20,18 @@
 package org.sonarsource.sonarlint.core.analysis;
 
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.UnaryOperator;
+import java.util.function.Function;
 import org.sonarsource.sonarlint.core.analysis.api.ClientInputFile;
+import org.sonarsource.sonarlint.core.commons.util.git.EditorContent;
 
+import static java.util.Optional.ofNullable;
 import static java.util.stream.Collectors.toMap;
 import static java.util.stream.Collectors.toSet;
 
@@ -65,12 +68,12 @@ public class AnalysisStartedEvent {
     return files.stream().map(ClientInputFile::uri).collect(toSet());
   }
 
-  public UnaryOperator<String> getFileContentProvider() {
+  public Function<String, EditorContent> getEditorContentProvider() {
     return path -> files.stream()
       .filter(ClientInputFile::isDirty)
       .filter(clientInputFile -> clientInputFile.relativePath().equals(path))
       .findFirst()
-      .map(AnalysisStartedEvent::getClientInputFileContent)
+      .map(file -> new EditorContent(getClientInputFileContent(file), ofNullable(file.getCharset()).orElseGet(Charset::defaultCharset)))
       .orElse(null);
   }
 

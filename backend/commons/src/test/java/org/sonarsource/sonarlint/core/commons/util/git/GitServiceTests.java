@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core.commons.util.git;
 import java.io.File;
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -268,7 +269,7 @@ class GitServiceTests {
     var filePaths = Set.of(fileAPath);
     var fileUris = Set.of(fileAPath.toUri());
     var now = Instant.now();
-    var blameResult = underTest.getBlameResult(projectDirPath, filePaths, fileUris, path -> "", now);
+    var blameResult = underTest.getBlameResult(projectDirPath, filePaths, fileUris, path -> new EditorContent("", StandardCharsets.UTF_8), now);
     assertThat(blameResult.getLatestChangeDateForLinesInFile(fileAPath, List.of(1))).isEmpty();
   }
 

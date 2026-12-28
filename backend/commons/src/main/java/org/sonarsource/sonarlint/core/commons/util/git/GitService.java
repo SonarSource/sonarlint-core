@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -85,14 +86,22 @@ public class GitService {
     return new GitService(new NativeGitLocator());
   }
 
-  public MultiFileBlameResult getBlameResult(Path projectBaseDir, Set<Path> projectBaseRelativeFilePaths, Set<URI> fileUris, @Nullable UnaryOperator<String> fileContentProvider,
-    Instant thresholdDate) {
+  public MultiFileBlameResult getBlameResult(Path projectBaseDir, Set<Path> projectBaseRelativeFilePaths, Set<URI> fileUris,
+    @Nullable Function<String, EditorContent> editorContentProvider, Instant thresholdDate) {
 
     var nativeGitExecutable = nativeGitLocator.getNativeGitExecutable();
     if (nativeGitExecutable.isEmpty() || fileUris.size() >= FILES_GIT_BLAME_TRIGGER_THRESHOLD) {
-      return blameWithGitFilesBlameLibrary(projectBaseDir, projectBaseRelativeFilePaths, fileContentProvider);
+      return blameWithGitFilesBlameLibrary(projectBaseDir, projectBaseRelativeFilePaths, toTextProvider(editorContentProvider));
     }
-    return nativeGitExecutable.get().blame(projectBaseDir, fileUris, thresholdDate);
+    return nativeGitExecutable.get().blame(projectBaseDir, fileUris, editorContentProvider, thresholdDate);
+  }
+
+  @CheckForNull
+  private static UnaryOperator<String> toTextProvider(@Nullable Function<String, EditorContent> editorContentProvider) {
+    if (editorContentProvider == null) {
+      return null;
+    }
+    return path -> ofNullable(editorContentProvider.apply(path)).map(EditorContent::text).orElse(null);
   }
 
   /**
