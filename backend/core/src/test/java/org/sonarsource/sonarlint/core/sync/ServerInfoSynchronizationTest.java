@@ -82,7 +82,7 @@ class ServerInfoSynchronizationTest {
 
     underTest.ensureStored(CONNECTION_ID);
 
-    verify(clientManager, never()).withActiveClient(any(), any());
+    verify(clientManager, never()).withRegisteredClient(any(), any());
   }
 
   @Test
@@ -91,7 +91,7 @@ class ServerInfoSynchronizationTest {
     doAnswer(invocation -> {
       invocation.getArgument(1, Consumer.class).accept(serverApi);
       return null;
-    }).when(clientManager).withActiveClient(eq(CONNECTION_ID), any());
+    }).when(clientManager).withRegisteredClient(eq(CONNECTION_ID), any());
 
     underTest.ensureStored(CONNECTION_ID);
 
@@ -102,7 +102,7 @@ class ServerInfoSynchronizationTest {
 
   @Test
   void ensureStored_keeps_going_when_the_server_cannot_be_read() {
-    doThrow(new IllegalStateException("down")).when(clientManager).withActiveClient(eq(CONNECTION_ID), any());
+    doThrow(new IllegalStateException("down")).when(clientManager).withRegisteredClient(eq(CONNECTION_ID), any());
 
     assertThatCode(() -> underTest.ensureStored(CONNECTION_ID)).doesNotThrowAnyException();
   }
@@ -115,7 +115,7 @@ class ServerInfoSynchronizationTest {
       fetchStarted.countDown();
       assertThat(releaseFetch.await(5, TimeUnit.SECONDS)).isTrue();
       return null;
-    }).when(clientManager).withActiveClient(eq(CONNECTION_ID), any());
+    }).when(clientManager).withRegisteredClient(eq(CONNECTION_ID), any());
     var serverCalls = new AtomicInteger();
     var serverApi = mock(ServerApi.class);
     when(serverApi.system()).thenAnswer(invocation -> {

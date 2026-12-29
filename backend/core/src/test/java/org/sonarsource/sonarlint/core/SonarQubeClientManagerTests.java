@@ -131,7 +131,8 @@ class SonarQubeClientManagerTests {
     var connection = new SonarQubeConnectionConfiguration("sqs1", "serverUrl", true);
     var reads = new AtomicInteger();
     when(connectionRepository.getConnectionById("sqs1")).thenAnswer(invocation -> reads.incrementAndGet() == 2 ? null : connection);
-    when(httpClientProvider.getHttpClientWithPreemptiveAuth("token")).thenReturn(mock(HttpClient.class));
+    var httpClient = mock(HttpClient.class);
+    when(httpClientProvider.getHttpClientWithPreemptiveAuth("token")).thenReturn(httpClient);
     var executed = new AtomicBoolean(false);
 
     underTest.withActiveClient("sqs1", api -> executed.set(true));

@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core.plugin;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Set;
+import javax.annotation.Nullable;
 import org.sonarsource.sonarlint.core.plugin.commons.LoadedPlugins;
 import org.sonarsource.sonarlint.core.plugin.loading.strategy.ArtifactsLoadingResult;
 import org.sonarsource.sonarlint.core.plugin.source.ArtifactOrigin;
@@ -30,7 +31,7 @@ import org.sonarsource.sonarlint.core.plugin.source.ArtifactState;
 public record PluginsConfiguration(ArtifactsLoadingResult artifactsResult, LoadedPlugins plugins, Map<String, String> extraProperties, DownloadBatch downloads,
   Set<Path> loadedPluginPaths) {
 
-  public PluginsConfiguration(ArtifactsLoadingResult artifactsResult, LoadedPlugins plugins, Map<String, String> extraProperties, DownloadBatch downloads) {
+  public PluginsConfiguration(@Nullable ArtifactsLoadingResult artifactsResult, LoadedPlugins plugins, Map<String, String> extraProperties, DownloadBatch downloads) {
     this(artifactsResult, plugins, extraProperties, downloads, artifactsResult == null ? Set.of() : Set.copyOf(artifactsResult.getPluginPaths()));
   }
 

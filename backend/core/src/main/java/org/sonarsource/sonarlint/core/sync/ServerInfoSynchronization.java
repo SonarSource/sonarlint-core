@@ -69,7 +69,7 @@ public class ServerInfoSynchronization {
         return;
       }
       try {
-        clientManager.withActiveClient(connectionId,
+        clientManager.withRegisteredClient(connectionId,
           api -> synchronizer(connectionId).readOrSynchronizeServerInfo(api, new SonarLintCancelMonitor()));
       } catch (RuntimeException e) {
         LOG.debug("Could not store the server version before resolving plugins for connection '{}'", connectionId, e);

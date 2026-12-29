@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core;
 import java.net.URI;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -60,7 +61,9 @@ public class SonarQubeClientManager {
   private final HttpClientProvider httpClientProvider;
   private final SonarLintRpcClient client;
   private final SonarCloudActiveEnvironment sonarCloudActiveEnvironment;
-  private final Map<String, Optional<SonarQubeClient>> clientsByConnectionId = new ConcurrentHashMap<>();
+  private final Map<String, SonarQubeClient> clientsByConnectionId = new ConcurrentHashMap<>();
+  private final Set<String> connectionsMissingCredentials = ConcurrentHashMap.newKeySet();
+  private final ConcurrentHashMap<String, Object> creationLocks = new ConcurrentHashMap<>();
 
   public SonarQubeClientManager(ConnectionConfigurationRepository connectionRepository, HttpClientProvider httpClientProvider,
     SonarCloudActiveEnvironment sonarCloudActiveEnvironment, SonarLintRpcClient client) {
@@ -82,6 +85,14 @@ public class SonarQubeClientManager {
     getValidClient(connectionId).ifPresent(connection -> connection.withClientApi(serverApiConsumer));
   }
 
+  /**
+   * Calls the server without changing the connection state. A rejected token stays a caller failure, so a best-effort
+   * read does not make later calls report the connection as invalid.
+   */
+  public void withRegisteredClient(String connectionId, Consumer<ServerApi> serverApiConsumer) {
+    getValidClient(connectionId).ifPresent(connection -> connection.useServerApi(serverApiConsumer));
+  }
+
   public <T> Optional<T> withActiveClientAndReturn(String connectionId, Function<ServerApi, T> serverApiConsumer) {
     return getValidClient(connectionId).map(connection -> connection.withClientApiAndReturn(serverApiConsumer));
   }
@@ -91,42 +102,40 @@ public class SonarQubeClientManager {
   }
 
   private Optional<SonarQubeClient> getValidClient(String connectionId) {
-    var cached = clientsByConnectionId.get(connectionId);
-    if (cached != null && cached.isPresent()) {
-      return cached.filter(connection -> isConnectionActive(connectionId, connection));
-    }
-    var connection = connectionRepository.getConnectionById(connectionId);
-    if (connection == null) {
-      // An empty entry can be left when the connection is removed while it is being created. Drop it so the next
-      // registration can create a client.
+    synchronized (creationLocks.computeIfAbsent(connectionId, id -> new Object())) {
+      var cached = clientsByConnectionId.get(connectionId);
       if (cached != null) {
-        clientsByConnectionId.remove(connectionId, cached);
+        return activeClient(connectionId, cached);
       }
-      LOG.debug("Connection '{}' is gone", connectionId);
-      return Optional.empty();
-    }
-    if (cached != null) {
-      // The connection is registered and the previous attempt had no usable credentials. Kept until they change.
-      return Optional.empty();
-    }
-    var created = createSonarQubeClient(connection);
-    var stored = clientsByConnectionId.compute(connectionId, (id, existing) -> {
-      if (existing != null) {
-        return existing;
+      var connection = connectionRepository.getConnectionById(connectionId);
+      if (connection == null) {
+        connectionsMissingCredentials.remove(connectionId);
+        LOG.debug("Connection '{}' is gone", connectionId);
+        return Optional.empty();
       }
-      // The connection can be removed before this client is published. An empty result must not stay cached, or a
-      // later registration keeps finding it.
-      var current = connectionRepository.getConnectionById(id);
+      if (connectionsMissingCredentials.contains(connectionId)) {
+        return Optional.empty();
+      }
+      var created = createSonarQubeClient(connection);
+      var current = connectionRepository.getConnectionById(connectionId);
       if (current == null || !current.equals(connection)) {
-        return null;
+        LOG.debug("Connection '{}' is gone", connectionId);
+        return Optional.empty();
       }
-      return created;
-    });
-    if (stored == null) {
-      LOG.debug("Connection '{}' is gone", connectionId);
+      if (created.isEmpty()) {
+        connectionsMissingCredentials.add(connectionId);
+        return Optional.empty();
+      }
+      var published = clientsByConnectionId.putIfAbsent(connectionId, created.get());
+      return activeClient(connectionId, published != null ? published : created.get());
+    }
+  }
+
+  private Optional<SonarQubeClient> activeClient(String connectionId, SonarQubeClient sonarQubeClient) {
+    if (!isConnectionActive(connectionId, sonarQubeClient)) {
       return Optional.empty();
     }
-    return stored.filter(client -> isConnectionActive(connectionId, client));
+    return Optional.of(sonarQubeClient);
   }
 
   private Optional<SonarQubeClient> createSonarQubeClient(AbstractConnectionConfiguration connection) {
@@ -223,16 +232,21 @@ public class SonarQubeClientManager {
 
   @EventListener
   public void onConnectionRemoved(ConnectionConfigurationRemovedEvent event) {
-    clientsByConnectionId.remove(event.removedConnectionId());
+    forgetClient(event.removedConnectionId());
   }
 
   @EventListener
   public void onConnectionUpdated(ConnectionConfigurationUpdatedEvent event) {
-    clientsByConnectionId.remove(event.updatedConnectionId());
+    forgetClient(event.updatedConnectionId());
   }
 
   @EventListener
   public void onCredentialsChanged(ConnectionCredentialsChangedEvent event) {
-    clientsByConnectionId.remove(event.getConnectionId());
+    forgetClient(event.getConnectionId());
+  }
+
+  private void forgetClient(String connectionId) {
+    clientsByConnectionId.remove(connectionId);
+    connectionsMissingCredentials.remove(connectionId);
   }
 }
