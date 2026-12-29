@@ -130,6 +130,42 @@ class SonarLintDatabaseMigrationRecoveryTests {
   }
 
   @Test
+  void should_not_replay_a_failed_migration_when_a_later_one_succeeded(@TempDir Path tempDir) throws Exception {
+    var storageRoot = migratedStorage(tempDir);
+    database.shutdown();
+    database = null;
+    execute(storageRoot,
+      "UPDATE \"PUBLIC\".\"flyway_schema_history\" SET \"success\" = FALSE WHERE \"version\" = '6'",
+      "DROP TABLE SERVER_FINDINGS");
+
+    database = new SonarLintDatabase(storageRoot);
+
+    assertThat(versionSuccess(database, "6")).containsExactly(true);
+    assertThat(versionSuccess(database, "7")).containsExactly(true);
+    assertThat(tableExists(database, "SERVER_FINDINGS")).isFalse();
+  }
+
+  @Test
+  void should_keep_going_when_the_replayed_script_finds_an_existing_table_or_index() throws Exception {
+    try (var connection = DriverManager.getConnection("jdbc:h2:mem:replay;DB_CLOSE_DELAY=-1", "sa", "");
+         var statement = connection.createStatement()) {
+      statement.execute("CREATE TABLE RECOVERY_PROBE (id INT)");
+      statement.execute("CREATE INDEX idx_recovery_probe ON RECOVERY_PROBE(id)");
+
+      SonarLintDatabase.applyScript(connection, """
+        CREATE TABLE RECOVERY_PROBE (id INT);
+        CREATE INDEX idx_recovery_probe ON RECOVERY_PROBE(id);
+        ALTER TABLE RECOVERY_PROBE ADD COLUMN present INT;
+        """);
+
+      try (var columns = statement.executeQuery(
+        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'RECOVERY_PROBE' AND COLUMN_NAME = 'PRESENT'")) {
+        assertThat(columns.next()).isTrue();
+      }
+    }
+  }
+
+  @Test
   void should_reject_a_validation_error_that_is_not_a_failed_migration(@TempDir Path tempDir) throws Exception {
     var storageRoot = migratedStorage(tempDir);
     database.shutdown();
@@ -184,6 +220,10 @@ class SonarLintDatabaseMigrationRecoveryTests {
 
   private static int knownFindingsCount(SonarLintDatabase database) {
     return database.dsl().fetchOne("SELECT COUNT(*) FROM KNOWN_FINDINGS").get(0, Integer.class);
+  }
+
+  private static boolean tableExists(SonarLintDatabase database, String table) {
+    return database.dsl().fetchOne("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = ?", table).get(0, Integer.class) > 0;
   }
 
   private static List<String> lifecycleColumns(SonarLintDatabase database) {

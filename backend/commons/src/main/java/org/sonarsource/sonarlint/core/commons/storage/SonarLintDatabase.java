@@ -31,12 +31,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
@@ -73,6 +74,11 @@ public final class SonarLintDatabase {
   // Reasons given by H2 when several processes run its lock file protocol at the same time. They are not translated.
   private static final List<String> LOCK_RACE_REASONS = List.of("Lock file recently modified", "Another process was faster", "Concurrent update");
   private static final Pattern MVSTORE_ERROR_CODE_PATTERN = Pattern.compile("\\[\\d++\\.\\d++\\.\\d++/(\\d++)]");
+  // H2 commits each DDL statement, so a failed migration may already have created these objects
+  private static final Set<Integer> ALREADY_APPLIED = Set.of(
+    ErrorCode.DUPLICATE_COLUMN_NAME_1,
+    ErrorCode.TABLE_OR_VIEW_ALREADY_EXISTS_1,
+    ErrorCode.INDEX_ALREADY_EXISTS_1);
 
   private final Path dbFile;
   private final JdbcConnectionPool dataSource;
@@ -178,7 +184,8 @@ public final class SonarLintDatabase {
 
   /**
    * A failed migration is recorded permanently, and every later startup stops there. H2 cannot roll DDL back, so a statement that lost a race may already be
-   * applied. Replay that migration's script, treat an existing column as success, and mark the attempt successful.
+   * applied. Replay that migration's script, treat an object that already exists as success, and mark the attempt successful. When a later migration succeeded,
+   * the schema has moved on, so the failed script is not replayed.
    */
   private static void migrate(Flyway flyway, DataSource dataSource) {
     try {
@@ -206,27 +213,31 @@ public final class SonarLintDatabase {
   private static boolean recoverFailedMigrations(Flyway flyway, DataSource dataSource) throws SQLException {
     var failed = Arrays.stream(flyway.info().applied())
       .filter(migration -> migration.getVersion() != null && migration.getState().isFailed())
+      .sorted(Comparator.comparing(MigrationInfo::getVersion))
       .toList();
     if (failed.isEmpty()) {
       return false;
     }
     try (var connection = dataSource.getConnection()) {
+      var history = new FlywaySchemaHistoryRepository(connection);
       for (var migration : failed) {
-        recover(connection, migration);
+        recover(connection, history, migration);
       }
     }
     return true;
   }
 
-  private static void recover(Connection connection, MigrationInfo migration) throws SQLException {
+  private static void recover(Connection connection, FlywaySchemaHistoryRepository history, MigrationInfo migration) throws SQLException {
     var version = migration.getVersion().getVersion();
     LOG.info("Recovering a failed database migration to version {}", version);
-    if (successfulAttemptExists(connection, version)) {
-      deleteFailedAttempts(connection, version);
+    if (history.hasSuccessfulAttempt(version)) {
+      history.deleteFailedAttempts(version);
       return;
     }
-    applyScript(connection, readScript(migration));
-    markFailedAttemptSuccessful(connection, version);
+    if (!history.hasLaterSuccessfulMigration(version)) {
+      applyScript(connection, readScript(migration));
+    }
+    history.markFailedAttemptSuccessful(version);
   }
 
   private static String readScript(MigrationInfo migration) throws SQLException {
@@ -241,15 +252,15 @@ public final class SonarLintDatabase {
     }
   }
 
-  private static void applyScript(Connection connection, String script) throws SQLException {
+  static void applyScript(Connection connection, String script) throws SQLException {
     try (var statement = connection.createStatement()) {
       for (var command : script.split(";")) {
-        executeIgnoringDuplicateColumn(statement, command);
+        executeIgnoringAlreadyApplied(statement, command);
       }
     }
   }
 
-  private static void executeIgnoringDuplicateColumn(Statement statement, String command) throws SQLException {
+  private static void executeIgnoringAlreadyApplied(Statement statement, String command) throws SQLException {
     var sql = command.strip();
     if (sql.isEmpty()) {
       return;
@@ -257,51 +268,10 @@ public final class SonarLintDatabase {
     try {
       statement.execute(sql);
     } catch (SQLException failure) {
-      if (failure.getErrorCode() != ErrorCode.DUPLICATE_COLUMN_NAME_1) {
+      if (!ALREADY_APPLIED.contains(failure.getErrorCode())) {
         throw failure;
       }
-      LOG.debug("Column already present while replaying a migration: {}", failure.getMessage());
-    }
-  }
-
-  private static boolean successfulAttemptExists(Connection connection, String version) throws SQLException {
-    try (var query = historyQuery(connection, "SELECT COUNT(*) FROM \"PUBLIC\".\"flyway_schema_history\" WHERE \"version\" = ? AND \"success\" = TRUE", version);
-         var results = query.executeQuery()) {
-      return results.next() && results.getInt(1) > 0;
-    }
-  }
-
-  private static void markFailedAttemptSuccessful(Connection connection, String version) throws SQLException {
-    Integer rankToKeep;
-    try (var query = historyQuery(connection,
-      "SELECT MAX(\"installed_rank\") FROM \"PUBLIC\".\"flyway_schema_history\" WHERE \"version\" = ? AND \"success\" = FALSE", version);
-         var results = query.executeQuery()) {
-      if (!results.next() || results.getObject(1) == null) {
-        return;
-      }
-      rankToKeep = results.getInt(1);
-    }
-    try (var update = connection.prepareStatement("UPDATE \"PUBLIC\".\"flyway_schema_history\" SET \"success\" = TRUE WHERE \"installed_rank\" = ?")) {
-      update.setInt(1, rankToKeep);
-      update.executeUpdate();
-    }
-    deleteFailedAttempts(connection, version);
-  }
-
-  private static void deleteFailedAttempts(Connection connection, String version) throws SQLException {
-    try (var delete = historyQuery(connection, "DELETE FROM \"PUBLIC\".\"flyway_schema_history\" WHERE \"version\" = ? AND \"success\" = FALSE", version)) {
-      delete.executeUpdate();
-    }
-  }
-
-  private static PreparedStatement historyQuery(Connection connection, String sql, String version) throws SQLException {
-    var query = connection.prepareStatement(sql);
-    try {
-      query.setString(1, version);
-      return query;
-    } catch (SQLException e) {
-      query.close();
-      throw e;
+      LOG.debug("Object already present while replaying a migration: {}", failure.getMessage());
     }
   }
 
