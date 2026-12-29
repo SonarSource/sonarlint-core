@@ -85,3 +85,15 @@ Prefer the harness entry points. The underlying [fixture implementations](../tes
 - Use `snake_case` method names that describe the expected outcome, such as `it_should_count_status_change_in_telemetry`.
 - Separate setup, action and assertions with blank lines. Keep assertions about one outcome together.
 - Leave meaningful inputs visible. Move unrelated defaults into fixtures or helpers.
+
+## Avoid
+
+- Mocking or calling internal services to test behavior a client can reach through RPC: the test would bypass the wiring it
+  needs to verify.
+- An E2E test for behavior an integration test can cover.
+
+## Run one unit test
+
+```sh
+mvn -pl backend/core -am -Dtest=GenerationGuardedCacheTests -Dsurefire.failIfNoSpecifiedTests=false test
+```
