@@ -73,7 +73,7 @@ public class SonarQubeClientManager {
    * Throws ResponseErrorException if connection with provided ID is not found in ConnectionConfigurationRepository
    */
   public SonarQubeClient getValidClientOrThrow(String connectionId) {
-    return clientsByConnectionId.computeIfAbsent(connectionId, this::createSonarQubeClient)
+    return getValidClient(connectionId)
       .orElseThrow(() -> new ResponseErrorException(new ResponseError(SonarLintRpcErrorCode.CONNECTION_NOT_FOUND, "Connection '" + connectionId + "' is not valid", connectionId)));
   }
 
@@ -90,6 +90,16 @@ public class SonarQubeClientManager {
   }
 
   private Optional<SonarQubeClient> getValidClient(String connectionId) {
+    var cached = clientsByConnectionId.get(connectionId);
+    if (cached != null) {
+      return cached.filter(connection -> isConnectionActive(connectionId, connection));
+    }
+    // A scope can be bound before its connection is registered. Only a registered connection is cached, so a later
+    // addition can still open server calls such as server-sent events and websockets.
+    if (connectionRepository.getConnectionById(connectionId) == null) {
+      LOG.debug("Connection '{}' is gone", connectionId);
+      return Optional.empty();
+    }
     return clientsByConnectionId.computeIfAbsent(connectionId, this::createSonarQubeClient)
       .filter(connection -> isConnectionActive(connectionId, connection));
   }

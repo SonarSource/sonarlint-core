@@ -29,6 +29,8 @@ import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
 
+import static org.sonarsource.sonarlint.core.test.utils.server.ServerFixture.ServerStatus.DOWN;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
@@ -136,7 +138,8 @@ class CheckDependencyRisksSupportedIntegrationTests {
   @SonarLintTest
   void it_should_fail_when_server_info_missing() {
     var harness = new SonarLintTestHarness();
-    var server = harness.newFakeSonarQubeServer().start();
+    // The server is down, so resolving plugins cannot store its version. The check still reports the missing information.
+    var server = harness.newFakeSonarQubeServer().withStatus(DOWN).start();
     var backend = harness.newBackend()
       .withSonarQubeConnection(CONNECTION_ID, server)
       .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, PROJECT_KEY)

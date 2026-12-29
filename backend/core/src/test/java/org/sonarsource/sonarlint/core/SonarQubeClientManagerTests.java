@@ -111,6 +111,22 @@ class SonarQubeClientManagerTests {
   }
 
   @Test
+  void withActiveClient_should_create_the_client_once_a_missing_connection_is_added() {
+    when(connectionRepository.getConnectionById("sqs1")).thenReturn(null);
+    var executedBefore = new AtomicBoolean(false);
+
+    underTest.withActiveClient("sqs1", api -> executedBefore.set(true));
+
+    assertThat(executedBefore.get()).isFalse();
+    setupServerConnection("sqs1", "serverUrl");
+    var executedAfter = new AtomicBoolean(false);
+
+    underTest.withActiveClient("sqs1", api -> executedAfter.set(true));
+
+    assertThat(executedAfter.get()).isTrue();
+  }
+
+  @Test
   void withActiveClient_should_not_execute_consumer_when_connection_not_found() {
     when(connectionRepository.getConnectionById("nonexistent")).thenReturn(null);
     var consumerExecuted = new AtomicBoolean(false);
