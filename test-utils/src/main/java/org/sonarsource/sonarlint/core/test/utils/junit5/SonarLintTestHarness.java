@@ -46,7 +46,7 @@ public class SonarLintTestHarness extends TypeBasedParameterResolver<SonarLintTe
   private static final Logger LOG = Logger.getLogger(SonarLintTestHarness.class.getName());
   private static final long SHUTDOWN_TIMEOUT_SECONDS = 10;
   /**
-   * Medium tests must not download analyzers from binaries.sonarsource.com. This empty base URL disables on-demand
+   * Integration tests must not download analyzers from binaries.sonarsource.com. This empty base URL disables on-demand
    * downloads, see {@link BinariesArtifact#PROPERTY_URL_PATTERN}. A test that needs downloads starts
    * {@link #fakeBinariesServerBuilder()}, and the harness points the property at that server until it shuts down.
    */

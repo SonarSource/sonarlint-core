@@ -26,13 +26,13 @@ The idea is to move the management of this HTTPClient to the core.
         * duplicate code in each IDE
         * possibly different behavior
         * need to design an RPC-friendly protocol for core to forward HTTP operations to the client. No easy for persistent connections (SSE, websocket)
-        * the core needs its own implementation of an HTTPClient for its medium tests/ITs
+        * the core needs its own implementation of an HTTPClient for its integration tests/E2E tests
 * move HTTPClient to the core
     * Pros:
         * less code in each IDE
         * consistent behavior
         * fewer round-trips between client and core
-        * all core tests (medium tests/ITs) will use the "production" HTTPClient
+        * all core tests (integration tests/E2E tests) will use the "production" HTTPClient
     * Cons:
         * need to design an RPC-friendly protocol for core to get credentials, proxy settings, and SSL certificate validation
 

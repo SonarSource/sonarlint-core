@@ -58,7 +58,7 @@ jobs:
           maven-args: -T 1C -P dist-no-arch,dist-windows_x64,dist-linux_x64,dist-linux_aarch64,dist-macosx_x64,dist-macosx_aarch64 -Dmaven.test.skip=true -Dsonar.skip=true
       - name: Config Maven (cache setup)
         run: |
-          mvn -B -e -V -Pits dependency:go-offline # populate cache including ITs deps too
+          mvn -B -e -V -Pe2e dependency:go-offline # populate cache including E2E dependencies too
 
   test-linux:
     # Builds the whole reactor itself, so it does not wait for the Build job.
@@ -94,7 +94,7 @@ jobs:
         id: config
         with:
           artifactory-reader-role: private-reader
-      - name: Run tests
+      - name: Run unit and integration tests
         env:
           SONAR_HOST_URL: ${{ fromJSON(steps.secrets.outputs.vault).NEXT_URL }}
           SONAR_TOKEN: ${{ fromJSON(steps.secrets.outputs.vault).NEXT_TOKEN }}
@@ -147,7 +147,7 @@ jobs:
         id: config
         with:
           artifactory-reader-role: private-reader
-      - name: Run tests
+      - name: Run unit and integration tests
         env:
           MAVEN_OPTS: -Xmx4g
           PROJECT_VERSION: ${{ steps.config.outputs.project-version }}
@@ -176,7 +176,7 @@ jobs:
     needs: [ build-number, build ]
     # Jobs that boot several SonarQube servers in parallel forks need sonar-l's CPUs.
     runs-on: ${{ matrix.runner || 'sonar-m' }}
-    name: QA (${{ matrix.name }})
+    name: E2E (${{ matrix.name }})
     permissions:
       id-token: write
       contents: write
@@ -291,7 +291,7 @@ jobs:
       - uses: SonarSource/ci-github-actions/config-maven@43609e4795f6400aa0b66dc1f5277f1fc3fb4768 # 2.6.0
         with:
           artifactory-reader-role: private-reader
-      - name: Run QA
+      - name: Run E2E and compatibility tests
         if: ${{ github.event_name == 'pull_request' || github.ref_name == github.event.repository.default_branch || startsWith(github.ref_name, 'branch-') || startsWith(github.ref_name, 'dogfood-on-') }}
         env:
           MAVEN_OPTS: -Xmx4g
@@ -303,12 +303,12 @@ jobs:
           SONAR_WEB_JAVAADDITIONALOPTS: -XX:-UseContainerSupport
           SONAR_CE_JAVAADDITIONALOPTS: -XX:-UseContainerSupport
         run: |
-          mvn "-Dorchestrator.configUrl=$ORCHESTRATOR_CONFIG_URL" "-Dorchestrator.home=$ORCHESTRATOR_HOME" -f its/pom.xml -Dsonar.runtimeVersion=${{ matrix.sq_version }} ${{ matrix.category }} verify surefire-report:report
-      - name: Generate QA test report on failure
+          mvn "-Dorchestrator.configUrl=$ORCHESTRATOR_CONFIG_URL" "-Dorchestrator.home=$ORCHESTRATOR_HOME" -f e2e/pom.xml -Dsonar.runtimeVersion=${{ matrix.sq_version }} ${{ matrix.category }} verify surefire-report:report
+      - name: Generate E2E test report on failure
         if: failure()
         uses: dorny/test-reporter@2dcf091ad558da2cabf16f6b423e02cd078c937a
         with:
-          name: QA ${{ matrix.name }} Test Report
+          name: E2E ${{ matrix.name }} Test Report
           reporter: java-junit
           path: '**/target/surefire-reports/TEST-*.xml,**/target/failsafe-reports/*.xml'
           list-suites: failed
@@ -327,9 +327,9 @@ jobs:
         shell: bash
         run: |
           echo "=== Listing surefire-reports contents ==="
-          find ./its/tests/target/surefire-reports -type f || true
+          find ./e2e/tests/target/surefire-reports -type f || true
           echo "=== Checking if directory is empty ==="
-          [ -d ./its/tests/target/surefire-reports ] && ls -la ./its/tests/target/surefire-reports/ || echo "Directory doesn't exist"
+          [ -d ./e2e/tests/target/surefire-reports ] && ls -la ./e2e/tests/target/surefire-reports/ || echo "Directory doesn't exist"
       - name: Inspect Orchestrator Cache
         if: always()
         shell: bash

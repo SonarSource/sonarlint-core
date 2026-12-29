@@ -180,7 +180,7 @@ public class SonarLintBackendFixture {
     private LanguageSpecificRequirements languageSpecificRequirements;
     private final List<Consumer<SonarLintTestRpcServer>> beforeInitializeCallbacks = new ArrayList<>();
     private LogLevel logLevel = LogLevel.DEBUG;
-    private String productKey = "mediumTests";
+    private String productKey = "integrationTests";
 
     public SonarLintBackendBuilder(@Nullable Consumer<SonarLintTestRpcServer> afterStartCallback) {
       this.afterStartCallback = afterStartCallback;
@@ -777,12 +777,12 @@ public class SonarLintBackendFixture {
 
     @Override
     public AssistCreatingConnectionResponse assistCreatingConnection(AssistCreatingConnectionParams params, SonarLintCancelChecker cancelChecker) {
-      throw new CancellationException("Not stubbed in medium tests");
+      throw new CancellationException("Not stubbed in integration tests");
     }
 
     @Override
     public AssistBindingResponse assistBinding(AssistBindingParams params, SonarLintCancelChecker cancelChecker) {
-      throw new CancellationException("Not stubbed in medium tests");
+      throw new CancellationException("Not stubbed in integration tests");
     }
 
     @Override

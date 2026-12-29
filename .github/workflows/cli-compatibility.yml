@@ -33,7 +33,7 @@ jobs:
           artifactory-reader-role: private-reader
       - name: Test SLCORE against the latest SonarQube CLI
         run: >-
-          mvn -B -Pits -pl its/tests -am
+          mvn -B -Pe2e -pl e2e/tests -am
           -Dtest=LatestSonarQubeCliCompatibilityTests
           -Dsurefire.failIfNoSpecifiedTests=false
           test
