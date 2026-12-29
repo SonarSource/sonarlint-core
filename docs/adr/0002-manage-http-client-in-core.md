@@ -1,3 +1,8 @@
+---
+title: Manage the HTTPClient in the core
+description: Decision to move HTTP client implementation and configuration from the IDE clients to the core.
+---
+
 # Manage the HTTPClient in the core
 
 ## Why

@@ -1,3 +1,8 @@
+---
+title: Implement binding suggestions in the core
+description: Decision to compute connected mode binding suggestions in the core instead of in each IDE.
+---
+
 # Implement binding suggestions in the core
 
 ## Why

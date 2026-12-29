@@ -1,3 +1,8 @@
+---
+title: Testing SLCORE
+description: Which test level to choose, how to run tests and how to write integration tests with the shared harness.
+---
+
 # Testing SLCORE
 
 ## Choose a test level
@@ -6,7 +11,7 @@
 - **Use a unit test as a last resort** when an integration test cannot easily observe or reliably reproduce the behavior. Examples include cache eviction, concurrent operations and timing-sensitive logic.
 - **Use an end-to-end (E2E) test** when you need to verify a complete client workflow through JSON-RPC, from the initial request to the final result. SLCORE can run that workflow without an IDE.
 
-[ADR 0003](decisions/0003-prefer-feature-level-integration-tests.md) explains the trade-offs.
+[ADR 0003](adr/0003-prefer-feature-level-integration-tests.md) explains the trade-offs.
 
 | Question | Level | Example |
 | --- | --- | --- |

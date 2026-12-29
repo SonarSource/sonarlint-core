@@ -1,3 +1,8 @@
+---
+title: Move more responsibilities from clients to the core
+description: Decision on how much logic SonarLint Core owns compared with the IDE clients.
+---
+
 # Move more responsibilities from clients to the core
 
 # Why?

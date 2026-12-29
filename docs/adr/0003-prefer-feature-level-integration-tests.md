@@ -1,3 +1,8 @@
+---
+title: Prefer feature-level integration tests for SLCORE backend behavior
+description: Decision to test backend behavior through the public RPC API by default.
+---
+
 # Prefer feature-level integration tests for SLCORE backend behavior
 
 **Status** — Accepted. This records the existing backend testing approach, previously called “medium tests”.
