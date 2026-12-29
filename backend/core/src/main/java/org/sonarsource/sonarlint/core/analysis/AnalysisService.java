@@ -80,8 +80,10 @@ import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.languages.StandaloneEnabledLanguagesChangedEvent;
 import org.sonarsource.sonarlint.core.monitoring.MonitoringService;
 import org.sonarsource.sonarlint.core.nodejs.InstalledNodeJs;
-import org.sonarsource.sonarlint.core.plugin.source.ArtifactState;
+import org.sonarsource.sonarlint.core.plugin.PluginStatusesChangedEvent;
+import org.sonarsource.sonarlint.core.plugin.PluginsReloadedEvent;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
+import org.sonarsource.sonarlint.core.plugin.source.ArtifactState;
 import org.sonarsource.sonarlint.core.plugin.commons.MultivalueProperty;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
@@ -303,13 +305,23 @@ public class AnalysisService {
     var connectionId = event.connectionId();
     if (connectionId != null) {
       schedulerCache.reloadPlugins(connectionId);
-      checkIfReadyForAnalysis(configurationRepository.getBoundScopesToConnection(connectionId)
-        .stream().map(BoundScope::getConfigScopeId).collect(Collectors.toSet()));
     } else {
       // On-demand plugins are application-wide and used as fallback in connected mode
       schedulerCache.reloadStandalonePlugins();
-      checkIfReadyForAnalysis(new HashSet<>(analysisReadinessByConfigScopeId.keySet()));
     }
+  }
+
+  /**
+   * The reload finishes before this event. Readiness checked earlier still sees the plugins loaded before the download.
+   */
+  @EventListener
+  public void onPluginsReloaded(PluginsReloadedEvent event) {
+    checkIfReadyForAnalysis(scopesAffectedByPlugins(event.connectionId()));
+  }
+
+  @EventListener
+  public void onPluginStatusesChanged(PluginStatusesChangedEvent event) {
+    checkIfReadyForAnalysis(scopesAffectedByPlugins(event.connectionId()));
   }
 
   /**
@@ -357,17 +369,17 @@ public class AnalysisService {
   @EventListener
   public void onPluginStatusUpdateEvent(PluginStatusUpdateEvent event) {
     if (event.newStatuses().stream().anyMatch(s -> s.state() == ArtifactState.ACTIVE || s.state() == ArtifactState.SYNCED || s.state() == ArtifactState.FAILED)) {
-      var connectionId = event.connectionId();
-      Set<String> configScopeIds;
-      if (connectionId == null) {
-        // On-demand plugins are application-wide and used as fallback in connected mode, so re-check all scopes
-        configScopeIds = new HashSet<>(analysisReadinessByConfigScopeId.keySet());
-      } else {
-        configScopeIds = configurationRepository.getBoundScopesToConnection(connectionId)
-          .stream().map(BoundScope::getConfigScopeId).collect(Collectors.toSet());
-      }
-      checkIfReadyForAnalysis(configScopeIds);
+      checkIfReadyForAnalysis(scopesAffectedByPlugins(event.connectionId()));
     }
+  }
+
+  private Set<String> scopesAffectedByPlugins(@Nullable String connectionId) {
+    if (connectionId == null) {
+      // On-demand plugins are application-wide and used as fallback in connected mode, so re-check all scopes
+      return new HashSet<>(analysisReadinessByConfigScopeId.keySet());
+    }
+    return configurationRepository.getBoundScopesToConnection(connectionId)
+      .stream().map(BoundScope::getConfigScopeId).collect(Collectors.toSet());
   }
 
   @EventListener
@@ -501,21 +513,31 @@ public class AnalysisService {
   }
 
   private boolean isReadyForAnalysis(String configScopeId) {
+    var pluginsSettled = pluginsSettled(configScopeId);
     return configurationRepository.getEffectiveBinding(configScopeId)
-      .map(this::isReadyForAnalysis)
-      // standalone mode
-      .orElse(true);
+      .map(binding -> isReadyForAnalysis(binding, pluginsSettled))
+      .orElse(pluginsSettled);
   }
 
-  private boolean isReadyForAnalysis(Binding binding) {
+  /**
+   * Resolving the plugins starts a download that is still missing. Analysis stays queued until that download has failed
+   * or the plugins have been loaded again with the jar.
+   */
+  private boolean pluginsSettled(String configScopeId) {
+    var connectionId = configurationRepository.getEffectiveBinding(configScopeId).map(Binding::connectionId).orElse(null);
+    var plugins = connectionId == null ? pluginsService.getEmbeddedPlugins() : pluginsService.getPlugins(connectionId);
+    return plugins.isSettledForAnalysis();
+  }
+
+  private boolean isReadyForAnalysis(Binding binding, boolean pluginsSettled) {
     var bindingStorage = storageService.binding(binding);
     var analyzerConfigValid = bindingStorage.analyzerConfiguration().isValid();
     var findingsStorageValid = bindingStorage.findings().wasEverUpdated();
-    var isReady = analyzerConfigValid
+    var isReady = pluginsSettled && analyzerConfigValid
       // this is not strictly for analysis but for tracking
       && findingsStorageValid;
     LOG.debug("isReadyForAnalysis(connectionId: {}, sonarProjectKey: {}, plugins: {}, analyzer config: {}, findings: {}) => {}",
-      binding.connectionId(), binding.sonarProjectKey(), true, analyzerConfigValid, findingsStorageValid, isReady);
+      binding.connectionId(), binding.sonarProjectKey(), pluginsSettled, analyzerConfigValid, findingsStorageValid, isReady);
     return isReady;
   }
 

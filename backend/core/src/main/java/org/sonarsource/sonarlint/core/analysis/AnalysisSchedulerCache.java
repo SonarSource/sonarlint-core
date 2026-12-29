@@ -23,9 +23,6 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import javax.annotation.CheckForNull;
@@ -106,14 +103,8 @@ public class AnalysisSchedulerCache {
   }
 
   private synchronized AnalysisScheduler getOrCreateConnectedScheduler(String connectionId, @Nullable Trace trace) {
-    var existing = connectedSchedulerByConnectionId.get(connectionId);
-    if (existing != null) {
-      return existing;
-    }
-    // Resolved before the scheduler is stored: a download publishes a status that may create it reentrantly.
-    var plugins = pluginsReadyForAnalysis(pluginsService.getPlugins(connectionId), connectionId);
     return connectedSchedulerByConnectionId.computeIfAbsent(connectionId,
-      k -> createScheduler(plugins, connectedResourceFetcher(connectionId), trace));
+      k -> createScheduler(pluginsService.getPlugins(connectionId), connectedResourceFetcher(connectionId), trace));
   }
 
   @CheckForNull
@@ -123,40 +114,11 @@ public class AnalysisSchedulerCache {
 
   private synchronized AnalysisScheduler getOrCreateStandaloneScheduler(@Nullable Trace trace) {
     var scheduler = standaloneScheduler.get();
-    if (scheduler != null) {
-      return scheduler;
-    }
-    var plugins = pluginsReadyForAnalysis(pluginsService.getEmbeddedPlugins(), null);
-    scheduler = standaloneScheduler.get();
     if (scheduler == null) {
-      scheduler = createScheduler(plugins, standaloneResourceFetcher, trace);
+      scheduler = createScheduler(pluginsService.getEmbeddedPlugins(), standaloneResourceFetcher, trace);
       standaloneScheduler.set(scheduler);
     }
     return scheduler;
-  }
-
-  /**
-   * Plugin resolution can still be downloading analyzers. The scheduler is created from the plugins that are on disk,
-   * which is what the reload after the download returns.
-   */
-  private PluginsConfiguration pluginsReadyForAnalysis(PluginsConfiguration plugins, @Nullable String connectionId) {
-    if (!plugins.downloads().hasDownloads()) {
-      return plugins;
-    }
-    awaitDownloads(plugins);
-    return connectionId == null ? pluginLifecycleService.reloadEmbeddedPluginsAndEvictCaches()
-      : pluginLifecycleService.reloadPluginsAndEvictCaches(connectionId);
-  }
-
-  private static void awaitDownloads(PluginsConfiguration plugins) {
-    try {
-      plugins.downloads().completion().get(5, TimeUnit.MINUTES);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new IllegalStateException("Interrupted while downloading plugins", e);
-    } catch (ExecutionException | TimeoutException e) {
-      throw new IllegalStateException("Failed to download plugins", e);
-    }
   }
 
   @CheckForNull
