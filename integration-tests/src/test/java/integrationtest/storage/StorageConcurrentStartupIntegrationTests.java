@@ -52,6 +52,8 @@ class StorageConcurrentStartupIntegrationTests {
 
   // Some processes failed every time with 5 before backends took turns to open the database
   private static final int PROCESSES = 5;
+  // V7 rewrites KNOWN_FINDINGS. A few rows finish before the other processes open the database, so they never overlap.
+  private static final int FINDINGS_THAT_KEEP_THE_MIGRATION_RUNNING = 200_000;
 
   // The database is also opened in this process, where it logs
   @RegisterExtension
@@ -253,6 +255,9 @@ class StorageConcurrentStartupIntegrationTests {
       statement.execute("ALTER TABLE KNOWN_FINDINGS DROP COLUMN fixed_at");
       statement.execute("ALTER TABLE KNOWN_FINDINGS DROP COLUMN last_seen_blob_id");
       statement.execute("ALTER TABLE KNOWN_FINDINGS DROP COLUMN raised_event_sent");
+      statement.execute("INSERT INTO KNOWN_FINDINGS (id, configuration_scope_id, ide_relative_file_path, rule_key, message, introduction_date, finding_type) "
+        + "SELECT RANDOM_UUID(), 'scope', 'Foo.java', 'java:S1481', 'message', CURRENT_TIMESTAMP, 'ISSUE' "
+        + "FROM SYSTEM_RANGE(1, " + FINDINGS_THAT_KEEP_THE_MIGRATION_RUNNING + ")");
     }
   }
 
