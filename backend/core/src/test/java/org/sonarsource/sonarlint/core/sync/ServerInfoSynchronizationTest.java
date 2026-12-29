@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core.sync;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -30,12 +31,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.SonarQubeClientManager;
+import org.sonarsource.sonarlint.core.commons.Version;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
 import org.sonarsource.sonarlint.core.commons.storage.SonarLintDatabase;
 import org.sonarsource.sonarlint.core.serverapi.ServerApi;
+import org.sonarsource.sonarlint.core.serverapi.features.FeaturesApi;
+import org.sonarsource.sonarlint.core.serverapi.settings.SettingsApi;
 import org.sonarsource.sonarlint.core.serverapi.system.ServerStatusInfo;
+import org.sonarsource.sonarlint.core.serverapi.system.SystemApi;
 import org.sonarsource.sonarlint.core.serverconnection.ConnectionStorage;
+import org.sonarsource.sonarlint.core.serverconnection.StoredServerInfo;
 import org.sonarsource.sonarlint.core.storage.StorageService;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,7 +59,7 @@ class ServerInfoSynchronizationTest {
   private static final String CONNECTION_ID = "connectionId";
 
   @RegisterExtension
-  private static final SonarLintLogTester logTester = new SonarLintLogTester();
+  static final SonarLintLogTester logTester = new SonarLintLogTester();
 
   @TempDir
   private Path storageRoot;
@@ -81,9 +87,17 @@ class ServerInfoSynchronizationTest {
 
   @Test
   void ensureStored_fetches_the_version_when_storage_is_empty() {
+    var serverApi = serverApiWithVersion("2026.6");
+    doAnswer(invocation -> {
+      invocation.getArgument(1, Consumer.class).accept(serverApi);
+      return null;
+    }).when(clientManager).withActiveClient(eq(CONNECTION_ID), any());
+
     underTest.ensureStored(CONNECTION_ID);
 
-    verify(clientManager).withActiveClient(eq(CONNECTION_ID), any());
+    assertThat(storage.serverInfo().read()).get()
+      .extracting(StoredServerInfo::version)
+      .isEqualTo(Version.create("2026.6"));
   }
 
   @Test
@@ -133,5 +147,20 @@ class ServerInfoSynchronizationTest {
     assertThat(resolution.isAlive()).isFalse();
     assertThat(refresh.isAlive()).isFalse();
     assertThat(serverCalls).hasValue(1);
+  }
+
+  private static ServerApi serverApiWithVersion(String version) {
+    var serverApi = mock(ServerApi.class);
+    var system = mock(SystemApi.class);
+    when(serverApi.system()).thenReturn(system);
+    when(system.getStatus(any())).thenReturn(new ServerStatusInfo("id", "UP", version));
+    when(serverApi.isSonarCloud()).thenReturn(false);
+    var settings = mock(SettingsApi.class);
+    when(serverApi.settings()).thenReturn(settings);
+    when(settings.getGlobalSettings(any())).thenReturn(Map.of());
+    var features = mock(FeaturesApi.class);
+    when(serverApi.features()).thenReturn(features);
+    when(features.list(any())).thenReturn(Set.of());
+    return serverApi;
   }
 }

@@ -330,6 +330,8 @@ public class SynchronizationService {
         serverInfoSynchronization.refresh(connectionId, serverApi, cancelMonitor);
         summary = new LocalStorageSynchronizer.Summary(storage.serverInfo().read().orElseThrow().version());
       } catch (Exception e) {
+        // The scope was marked synchronized before the refresh. Clear it so a failed version fetch is retried.
+        scopesToSync.forEach(scope -> scopeSynchronizationTimestampRepository.clearLastSynchronizationTimestamp(scope.getConfigScopeId()));
         reportSynchronizationError(e);
         return;
       }
