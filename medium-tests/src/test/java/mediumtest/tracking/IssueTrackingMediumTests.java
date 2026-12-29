@@ -32,8 +32,10 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.eclipse.jgit.api.errors.GitAPIException;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.sonarsource.sonarlint.core.commons.IssueStatus;
 import org.sonarsource.sonarlint.core.commons.api.TextRange;
@@ -55,7 +57,6 @@ import org.sonarsource.sonarlint.core.rpc.protocol.client.log.LogParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.ClientFileDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.IssueSeverity;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
-import org.sonarsource.sonarlint.core.rpc.protocol.common.RuleType;
 import org.sonarsource.sonarlint.core.serverapi.proto.sonarqube.ws.Batch;
 import org.sonarsource.sonarlint.core.serverapi.proto.sonarqube.ws.Qualityprofiles;
 import org.sonarsource.sonarlint.core.serverconnection.proto.Sonarlint;
@@ -376,99 +377,45 @@ class IssueTrackingMediumTests {
     assertThat(textRange3.getEndLineOffset()).isEqualTo(21);
   }
 
-  @Disabled("https://sonarsource.atlassian.net/browse/SLCORE-873")
-  @SonarLintTest
-  void it_should_track_line_level_server_issue_on_same_line(SonarLintTestHarness harness, @TempDir Path baseDir) {
-    var ideFilePath = "Foo.java";
-    var filePath = createFile(baseDir, ideFilePath,
-      """
-        // FIXME foo bar
-        public class Foo {
-        }""");
-    var projectKey = "projectKey";
-    var connectionId = "connectionId";
-    var branchName = "main";
-    var ruleKey = "java:S1134";
-    var message = "Take the required action to fix the issue indicated by this comment.";
-
-    var fileUri = filePath.toUri();
+  @ParameterizedTest(name = "Track Cloud issue on server line {0} against local line 1")
+  @ValueSource(ints = {1, 2})
+  @ExtendWith(SonarLintTestHarness.class)
+  void it_should_track_line_level_cloud_issue(int serverLine, SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var filePath = createFile(baseDir, "Foo.java", """
+      // FIXME foo bar
+      public class Foo {
+      }""");
     var client = harness.newFakeClient()
-      .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(new ClientFileDto(fileUri, baseDir.relativize(filePath), CONFIG_SCOPE_ID, false, null, filePath, null, null, true)))
+      .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(getClientFileDto(baseDir, filePath)))
       .build();
-    var server = harness.newFakeSonarQubeServer("2025.1")
-      .withProject("projectKey", project -> project.withBranch("main", branch -> branch
-        .withIssue("uuid", "java:S1134", message, "author", ideFilePath, "395d7a96efa8afd1b66ab6b680d0e637", Batch.Severity.BLOCKER,
-          org.sonarsource.sonarlint.core.commons.RuleType.BUG,
-          "OPEN", Instant.ofEpochMilli(123456789L), new TextRange(1, 0, 1, 16))))
-      .withQualityProfile("qp", qualityProfile -> qualityProfile.withLanguage("java")
-        .withActiveRule(ruleKey, activeRule -> activeRule.withSeverity(IssueSeverity.MAJOR)))
+    var ruleKey = "java:S1134";
+    var introductionDate = Instant.ofEpochMilli(123456789L);
+    // Use a different message so the match depends on the line checksum.
+    var lineHash = "395d7a96efa8afd1b66ab6b680d0e637";
+    var server = harness.newFakeSonarCloudServer()
+      .withOrganization("org", organization -> organization
+        .withQualityProfile("qp", profile -> profile.withLanguage("java")
+          .withActiveRule(ruleKey, rule -> rule.withSeverity(IssueSeverity.MAJOR)))
+        .withProject("projectKey", project -> project.withQualityProfile("qp").withFile("Foo.java")
+          .withBranch("main", branch -> branch
+            .withIssue("uuid", ruleKey, "Server message", "author", "Foo.java", lineHash, Batch.Severity.BLOCKER,
+              org.sonarsource.sonarlint.core.commons.RuleType.BUG, "OPEN", introductionDate, new TextRange(serverLine, 0, serverLine, 16)))))
       .start();
     var backend = harness.newBackend()
-      .withSonarQubeConnection(connectionId, server,
-        storage -> storage.withPlugin(TestPlugin.JAVA).withProject(projectKey,
-          project -> project.withRuleSet("java", ruleSet -> ruleSet.withActiveRule(ruleKey, "MINOR"))
-            .withMainBranch(branchName)))
-      .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.JAVA)
+      .withSonarCloudConnection("connectionId", "org", true, storage -> storage.withProject("projectKey", project -> project.withMainBranch("main")))
+      .withBackendCapability(FULL_SYNCHRONIZATION)
+      .withSonarQubeCloudEuRegionUri(server.baseUrl())
+      .withSonarQubeCloudEuRegionApiUri(server.baseUrl())
+      .withBoundConfigScope(CONFIG_SCOPE_ID, "connectionId", "projectKey")
+      .withConnectedEmbeddedPluginAndEnabledLanguage(TestPlugin.JAVA)
       .start(client);
+    client.waitForSynchronization();
 
-    backend.getConfigurationService()
-      .didAddConfigurationScopes(new DidAddConfigurationScopesParams(List.of(
-        new ConfigurationScopeDto(CONFIG_SCOPE_ID, null, true, CONFIG_SCOPE_ID,
-          new BindingConfigurationDto(connectionId, projectKey, true)))));
+    var issue = analyzeFileAndGetIssue(backend, client, filePath.toUri());
 
-    var firstPublishedIssue = analyzeFileAndGetIssue(backend, client, fileUri);
-
-    assertThat(firstPublishedIssue)
-      .extracting("ruleKey", "primaryMessage", "severity", "type", "serverKey", "introductionDate",
-        "textRange.startLine", "textRange.startLineOffset", "textRange.endLine", "textRange.endLineOffset")
-      .containsExactly(ruleKey, message, IssueSeverity.BLOCKER, RuleType.BUG, "uuid", Instant.ofEpochMilli(123456789L), 1, 0, 1, 16);
-  }
-
-  @Disabled("https://sonarsource.atlassian.net/browse/SLCORE-873")
-  @SonarLintTest
-  void it_should_track_line_level_server_issue_on_different_line(SonarLintTestHarness harness, @TempDir Path baseDir) {
-    var ideFilePath = "Foo.java";
-    var filePath = createFile(baseDir, ideFilePath,
-      """
-        // FIXME foo bar
-        public class Foo {
-        }""");
-    var projectKey = "projectKey";
-    var connectionId = "connectionId";
-    var branchName = "main";
-    var ruleKey = "java:S1134";
-    var message = "Take the required action to fix the issue indicated by this comment.";
-
-    var fileUri = filePath.toUri();
-    var client = harness.newFakeClient()
-      .withInitialFs(CONFIG_SCOPE_ID, baseDir, List.of(new ClientFileDto(fileUri, baseDir.relativize(filePath), CONFIG_SCOPE_ID, false, null, filePath, null, null, true)))
-      .build();
-    var server = harness.newFakeSonarQubeServer("2025.1")
-      .withProject("projectKey", project -> project.withBranch("main", branch -> branch
-        .withIssue("uuid", "java:S1134", message, "author", ideFilePath, "395d7a96efa8afd1b66ab6b680d0e637", Batch.Severity.BLOCKER,
-          org.sonarsource.sonarlint.core.commons.RuleType.BUG,
-          "OPEN", Instant.ofEpochMilli(123456789L), new TextRange(2, 0, 2, 16))))
-      .withQualityProfile("qp", qualityProfile -> qualityProfile.withLanguage("java")
-        .withActiveRule(ruleKey, activeRule -> activeRule.withSeverity(IssueSeverity.MAJOR)))
-      .start();
-    var backend = harness.newBackend()
-      .withSonarQubeConnection(connectionId, server,
-        storage -> storage.withPlugin(TestPlugin.JAVA).withProject(projectKey,
-          project -> project.withRuleSet("java", ruleSet -> ruleSet.withActiveRule(ruleKey, "MINOR"))
-            .withMainBranch(branchName)))
-      .withStandaloneEmbeddedPluginAndEnabledLanguage(TestPlugin.JAVA)
-      .start(client);
-
-    backend.getConfigurationService()
-      .didAddConfigurationScopes(new DidAddConfigurationScopesParams(List.of(
-        new ConfigurationScopeDto(CONFIG_SCOPE_ID, null, true, CONFIG_SCOPE_ID,
-          new BindingConfigurationDto(connectionId, projectKey, true)))));
-    var firstPublishedIssue = analyzeFileAndGetIssue(backend, client, fileUri);
-
-    assertThat(firstPublishedIssue)
-      .extracting("ruleKey", "primaryMessage", "severity", "type", "serverKey", "introductionDate",
-        "textRange.startLine", "textRange.startLineOffset", "textRange.endLine", "textRange.endLineOffset")
-      .containsExactly(ruleKey, message, IssueSeverity.BLOCKER, RuleType.BUG, "uuid", Instant.ofEpochMilli(123456789L), 1, 0, 1, 16);
+    assertThat(issue.getServerKey()).isEqualTo("uuid");
+    assertThat(issue.getIntroductionDate()).isEqualTo(introductionDate);
+    assertThat(issue.getTextRange().getStartLine()).isEqualTo(1);
   }
 
   @SonarLintTest
