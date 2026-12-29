@@ -131,7 +131,7 @@ public class SonarQubeClientManager {
     }
   }
 
-  private Optional<SonarQubeClient> activeClient(String connectionId, SonarQubeClient sonarQubeClient) {
+  private static Optional<SonarQubeClient> activeClient(String connectionId, SonarQubeClient sonarQubeClient) {
     if (!isConnectionActive(connectionId, sonarQubeClient)) {
       return Optional.empty();
     }

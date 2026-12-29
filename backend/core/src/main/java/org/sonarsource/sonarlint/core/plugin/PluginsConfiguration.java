@@ -32,7 +32,11 @@ public record PluginsConfiguration(ArtifactsLoadingResult artifactsResult, Loade
   Set<Path> loadedPluginPaths) {
 
   public PluginsConfiguration(@Nullable ArtifactsLoadingResult artifactsResult, LoadedPlugins plugins, Map<String, String> extraProperties, DownloadBatch downloads) {
-    this(artifactsResult, plugins, extraProperties, downloads, artifactsResult == null ? Set.of() : Set.copyOf(artifactsResult.getPluginPaths()));
+    this(orEmpty(artifactsResult), plugins, extraProperties, downloads, Set.copyOf(orEmpty(artifactsResult).getPluginPaths()));
+  }
+
+  private static ArtifactsLoadingResult orEmpty(@Nullable ArtifactsLoadingResult artifactsResult) {
+    return artifactsResult == null ? new ArtifactsLoadingResult(Map.of()) : artifactsResult;
   }
 
   /**
