@@ -1,18 +1,19 @@
 # Testing SLCORE
 
-For a backend feature, start with an integration test through the service that clients call.
-Choose a unit test for an isolated rule, or an end-to-end (E2E) test when the complete RPC workflow matters.
-[ADR 0003](decisions/0003-prefer-feature-level-integration-tests.md) explains the trade-offs.
+## Choose a test level
 
-## Choose a test location
+- **Integration is the default.** Exercise a feature through the public RPC requests and notifications an IDE client uses. Let the backend invoke its internal collaborators and simulate external dependencies as needed.
+- **Use a unit test as a last resort** when an integration test cannot easily observe or reliably reproduce the behavior. Examples include cache eviction, concurrent operations and timing-sensitive logic.
+- **Use an end-to-end (E2E) test** when you need to verify a complete client workflow through JSON-RPC, from the initial request to the final result. SLCORE can run that workflow without an IDE.
+
+[ADR 0003](decisions/0003-prefer-feature-level-integration-tests.md) explains the trade-offs.
 
 | Question | Level | Example |
 | --- | --- | --- |
-| Which hotspot statuses count as reviewed? | Unit | [HotspotReviewStatusTest](../backend/commons/src/test/java/org/sonarsource/sonarlint/core/commons/HotspotReviewStatusTest.java) in the owning module |
 | Does changing a hotspot status send the expected HTTP request? | Integration | [HotspotStatusChangeIntegrationTests](../integration-tests/src/test/java/integrationtest/hotspots/HotspotStatusChangeIntegrationTests.java) with a fake server |
+| Does the cache discard a load that overlaps an eviction? | Unit | [GenerationGuardedCacheTests](../backend/core/src/test/java/org/sonarsource/sonarlint/core/commons/GenerationGuardedCacheTests.java) controls the order of operations |
 | Can a client request analysis and receive issues after SLCORE downloads the analyzer? | E2E | [StandaloneJavaScriptTests](../e2e/tests/src/test/java/e2e/StandaloneJavaScriptTests.java) through JSON-RPC |
 
-SLCORE's public interface is JSON-RPC. A complete workflow can run without an IDE.
 The E2E module also contains narrower server integration and CLI compatibility checks.
 A real server alone does not make a test E2E.
 
@@ -41,9 +42,11 @@ Group backend scenarios by feature under [integrationtest](../integration-tests/
 Use `@SonarLintTest` to inject the [test harness](../test-utils/src/main/java/org/sonarsource/sonarlint/core/test/utils/junit5/SonarLintTestHarness.java).
 It manages the lifecycle of the backend and test servers, including cleanup after each test.
 
-For example, to check telemetry when a user marks a hotspot as safe, bind a project to
-a fake server and enable telemetry. This excerpt uses the helper in
-[HotspotStatusChangeIntegrationTests](../integration-tests/src/test/java/integrationtest/hotspots/HotspotStatusChangeIntegrationTests.java).
+Check one observable effect per test. When a developer marks a Security Hotspot as safe,
+[HotspotStatusChangeIntegrationTests](../integration-tests/src/test/java/integrationtest/hotspots/HotspotStatusChangeIntegrationTests.java)
+checks the outgoing HTTP request and the telemetry counter in separate tests.
+The telemetry example below uses the class's `setStatusToSafe` helper to send the
+`changeStatus` RPC request. It waits for completion before reading the counter.
 
 ```java
 @SonarLintTest
@@ -74,6 +77,6 @@ Prefer the harness entry points. The underlying [fixture implementations](../tes
 ## Keep the behavior clear
 
 - Use JUnit Jupiter, AssertJ for assertions and Awaitility for eventual effects. Wait for a specific condition with a timeout. Avoid fixed sleeps.
-- Use `snake_case` method names that describe the expected outcome, such as `should_be_reviewed_when_fixed_or_safe`.
+- Use `snake_case` method names that describe the expected outcome, such as `it_should_count_status_change_in_telemetry`.
 - Separate setup, action and assertions with blank lines. Keep assertions about one outcome together.
 - Leave meaningful inputs visible. Move unrelated defaults into fixtures or helpers.

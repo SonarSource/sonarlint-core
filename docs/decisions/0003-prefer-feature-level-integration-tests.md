@@ -24,24 +24,20 @@ make refactoring expensive when the behavior visible to clients stays the same.
 
 ### Option Retained
 
-Prefer integration tests through the backend service used by the client. Exercise real
-internal collaborators and control external dependencies at their boundaries. Assert
-observable results such as a service response, an outgoing request or a client notification.
+Use feature-level integration tests by default. Exercise SLCORE through the same public
+RPC requests and notifications that IDE clients use. Let the backend call its internal
+collaborators. Calling those collaborators directly would bypass the wiring that the
+test needs to verify.
+
+Use controlled substitutes at external boundaries. For example, a local HTTP server
+lets the real client build and send requests without depending on a live environment.
+This keeps feedback fast while allowing us to refactor the backend behind a stable API.
 
 ### Consequences
 
-The team maintains a shared harness so tests can create isolated backends and fake servers.
-Use unit tests for self-contained rules. Keep E2E coverage for complete workflows through
-SLCORE's JSON-RPC interface. Use real server checks where compatibility with the deployed
-API is the question.
+- Check one observable effect per test, such as a response, a client notification, a persisted change or a telemetry event. A failure then identifies which part of the contract broke.
+- Maintain a shared harness to isolate backend state and keep setup short.
+- Use unit tests as a last resort when the public API makes a behavior difficult to observe or reproduce reliably. Cache invalidation, races and time-sensitive operations may require direct control over timing or execution order.
+- Reserve E2E tests for complete client workflows. Simulated dependencies cannot establish compatibility with a deployed API, so keep targeted checks against real servers where that matters.
 
-## How
-
-When a client marks a Security Hotspot as safe, one test checks the outgoing status
-change request. A separate test checks that telemetry counts the change once. Both
-enter through the hotspot service and allow its internal implementation to evolve.
-
-## More Information
-
-- [SLCORE testing guide](../testing.md)
-- [DEX testing guidelines on Xtranet](https://xtranet-sonarsource.atlassian.net/wiki/spaces/CodeRemedi/pages/5922816064) (internal)
+See the [SLCORE testing guide](../testing.md) for the harness, fixtures and examples.
