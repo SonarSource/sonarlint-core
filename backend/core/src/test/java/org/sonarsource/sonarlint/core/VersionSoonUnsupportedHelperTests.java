@@ -20,9 +20,12 @@
 package org.sonarsource.sonarlint.core;
 
 import java.util.Set;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.mockito.ArgumentCaptor;
+import org.sonarsource.sonarlint.core.commons.Version;
 import org.sonarsource.sonarlint.core.commons.log.SonarLintLogTester;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
 import org.sonarsource.sonarlint.core.event.BindingConfigChangedEvent;
@@ -35,14 +38,19 @@ import org.sonarsource.sonarlint.core.repository.connection.ConnectionConfigurat
 import org.sonarsource.sonarlint.core.repository.connection.SonarCloudConnectionConfiguration;
 import org.sonarsource.sonarlint.core.repository.connection.SonarQubeConnectionConfiguration;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.message.ShowSoonUnsupportedMessageParams;
 import org.sonarsource.sonarlint.core.serverapi.ServerApi;
 import org.sonarsource.sonarlint.core.serverconnection.VersionUtils;
 import org.sonarsource.sonarlint.core.sync.SynchronizationService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class VersionSoonUnsupportedHelperTests {
@@ -61,13 +69,21 @@ class VersionSoonUnsupportedHelperTests {
 
   private ConfigurationRepository configRepository;
   private ConnectionConfigurationRepository connectionRepository;
+  private SonarQubeClientManager sonarQubeClientManager;
+  private ServerApi serverApi;
   private VersionSoonUnsupportedHelper underTest;
 
   @BeforeEach
   void init() {
     configRepository = new ConfigurationRepository();
     connectionRepository = new ConnectionConfigurationRepository();
-    underTest = new VersionSoonUnsupportedHelper(client, configRepository, mock(SonarQubeClientManager.class), connectionRepository, synchronizationService);
+    sonarQubeClientManager = mock(SonarQubeClientManager.class);
+    serverApi = mock(ServerApi.class);
+    doAnswer(invocation -> {
+      invocation.<Consumer<ServerApi>>getArgument(1).accept(serverApi);
+      return null;
+    }).when(sonarQubeClientManager).withActiveClient(anyString(), any());
+    underTest = new VersionSoonUnsupportedHelper(client, configRepository, sonarQubeClientManager, connectionRepository, synchronizationService);
   }
 
   @Test
@@ -81,27 +97,32 @@ class VersionSoonUnsupportedHelperTests {
   }
 
   @Test
-  void should_not_trigger_notification_when_new_binding_to_minimal_supported_version_detected() {
-    connectionRepository.addOrReplace(SQ_CONNECTION);
-    var serverApi = mock(ServerApi.class);
-    when(synchronizationService.readOrSynchronizeServerVersion(eq(SQ_CONNECTION_ID), eq(serverApi), any(SonarLintCancelMonitor.class)))
-      .thenReturn(VersionUtils.MINIMAL_SUPPORTED_VERSION_SHORT);
+  void should_notify_when_new_binding_to_grace_period_server_lta_detected() {
+    changeBindingTo(VersionUtils.MINIMAL_SUPPORTED_VERSION);
 
-    underTest.bindingConfigChanged(new BindingConfigChangedEvent(CONFIG_SCOPE_ID, null,
-      new BindingConfiguration(SQ_CONNECTION_ID, "", false)));
+    assertSoonUnsupported("2025.1");
+  }
 
-    assertThat(logTester.logs()).isEmpty();
+  @Test
+  void should_notify_when_new_binding_to_grace_period_community_build_detected() {
+    changeBindingTo(VersionUtils.MINIMAL_SUPPORTED_VERSION_SHORT);
+
+    assertSoonUnsupported("25.1");
   }
 
   @Test
   void should_not_trigger_notification_when_new_binding_to_current_lts_detected() {
-    connectionRepository.addOrReplace(SQ_CONNECTION);
-    var serverApi = mock(ServerApi.class);
-    when(synchronizationService.readOrSynchronizeServerVersion(eq(SQ_CONNECTION_ID), eq(serverApi), any(SonarLintCancelMonitor.class))).thenReturn(VersionUtils.getCurrentLts());
+    changeBindingTo(VersionUtils.getCurrentLts());
 
-    underTest.bindingConfigChanged(new BindingConfigChangedEvent(CONFIG_SCOPE_ID, null,
-      new BindingConfiguration(SQ_CONNECTION_ID, "", false)));
+    verify(client, never()).showSoonUnsupportedMessage(any());
+    assertThat(logTester.logs()).isEmpty();
+  }
 
+  @Test
+  void should_not_trigger_notification_when_new_binding_to_current_community_build_lts_detected() {
+    changeBindingTo(VersionUtils.getCurrentCommunityBuildLts());
+
+    verify(client, never()).showSoonUnsupportedMessage(any());
     assertThat(logTester.logs()).isEmpty();
   }
 
@@ -112,7 +133,30 @@ class VersionSoonUnsupportedHelperTests {
     underTest.bindingConfigChanged(new BindingConfigChangedEvent(CONFIG_SCOPE_ID, null,
       new BindingConfiguration(SC_CONNECTION_ID, "", false)));
 
+    underTest.shutdown();
     assertThat(logTester.logs()).isEmpty();
+  }
+
+  private void changeBindingTo(Version version) {
+    connectionRepository.addOrReplace(SQ_CONNECTION);
+    when(synchronizationService.readOrSynchronizeServerVersion(eq(SQ_CONNECTION_ID), eq(serverApi), any(SonarLintCancelMonitor.class)))
+      .thenReturn(version);
+
+    underTest.bindingConfigChanged(new BindingConfigChangedEvent(CONFIG_SCOPE_ID, null,
+      new BindingConfiguration(SQ_CONNECTION_ID, "", false)));
+    underTest.shutdown();
+  }
+
+  private void assertSoonUnsupported(String serverVersion) {
+    var captor = ArgumentCaptor.forClass(ShowSoonUnsupportedMessageParams.class);
+    verify(client).showSoonUnsupportedMessage(captor.capture());
+    assertThat(captor.getValue().getConfigurationScopeId()).isEqualTo(CONFIG_SCOPE_ID);
+    assertThat(captor.getValue().getDoNotShowAgainId()).isEqualTo("sonarlint.unsupported." + SQ_CONNECTION_ID + "." + serverVersion + ".id");
+    assertThat(captor.getValue().getText())
+      .contains("'" + serverVersion + "'")
+      .contains("SonarQube Server " + VersionUtils.getCurrentLts().getName())
+      .contains("SonarQube Community Build " + VersionUtils.getCurrentCommunityBuildLts().getName());
+    assertThat(logTester.logs()).contains("Connection '" + SQ_CONNECTION_ID + "' with version '" + serverVersion + "' is detected to be soon unsupported");
   }
 
 }

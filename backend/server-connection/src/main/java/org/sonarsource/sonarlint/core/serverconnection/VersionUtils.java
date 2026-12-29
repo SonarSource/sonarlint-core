@@ -23,7 +23,7 @@ import org.sonarsource.sonarlint.core.commons.Version;
 
 public class VersionUtils {
 
-  private static final Version CURRENT_LTS_SHORT = Version.create("25.1");
+  private static final Version CURRENT_LTS_SHORT = Version.create("26.5");
   private static final Version CURRENT_LTS = Version.create("20" + CURRENT_LTS_SHORT);
   public static final Version MINIMAL_SUPPORTED_VERSION_SHORT = Version.create("25.1");
   public static final Version MINIMAL_SUPPORTED_VERSION = Version.create("2025.1");
@@ -53,7 +53,7 @@ public class VersionUtils {
    */
   public static boolean isVersionSupportedDuringGracePeriod(Version currentVersion) {
     return (currentVersion.compareToIgnoreQualifier(MINIMAL_SUPPORTED_VERSION_SHORT) >= 0 && currentVersion.compareTo(CURRENT_LTS_SHORT) < 0)
-      || (currentVersion.compareTo(MINIMAL_SUPPORTED_VERSION) >= 0 && currentVersion.compareTo(CURRENT_LTS) < 0);
+      || (currentVersion.compareToIgnoreQualifier(MINIMAL_SUPPORTED_VERSION) >= 0 && currentVersion.compareTo(CURRENT_LTS) < 0);
   }
 
   public static Version getCurrentLts() {
