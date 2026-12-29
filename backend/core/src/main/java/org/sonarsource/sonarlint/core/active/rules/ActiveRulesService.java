@@ -412,8 +412,7 @@ public class ActiveRulesService {
 
   private RuleDetails getActiveRuleForBinding(String ruleKey, Binding binding, SonarLintCancelMonitor cancelMonitor) {
     var connectionId = binding.connectionId();
-    sonarQubeClientManager.getValidClientOrThrow(connectionId);
-
+    sonarQubeClientManager.requireRegisteredConnection(connectionId);
     var serverUsesStandardSeverityMode = !severityModeService.isMQRModeForConnection(connectionId);
 
     return findServerActiveRuleInStorage(binding, ruleKey)

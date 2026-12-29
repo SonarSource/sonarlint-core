@@ -77,8 +77,20 @@ public class SonarQubeClientManager {
    * Throws ResponseErrorException if connection with provided ID is not found in ConnectionConfigurationRepository
    */
   public SonarQubeClient getValidClientOrThrow(String connectionId) {
-    return getValidClient(connectionId)
-      .orElseThrow(() -> new ResponseErrorException(new ResponseError(SonarLintRpcErrorCode.CONNECTION_NOT_FOUND, "Connection '" + connectionId + "' is not valid", connectionId)));
+    return getValidClient(connectionId).orElseThrow(() -> connectionNotValid(connectionId));
+  }
+
+  /**
+   * A connection that is registered can still answer from local plugins when its client is inactive.
+   */
+  public void requireRegisteredConnection(String connectionId) {
+    if (connectionRepository.getConnectionById(connectionId) == null) {
+      throw connectionNotValid(connectionId);
+    }
+  }
+
+  private static ResponseErrorException connectionNotValid(String connectionId) {
+    return new ResponseErrorException(new ResponseError(SonarLintRpcErrorCode.CONNECTION_NOT_FOUND, "Connection '" + connectionId + "' is not valid", connectionId));
   }
 
   public void withActiveClient(String connectionId, Consumer<ServerApi> serverApiConsumer) {
