@@ -1071,7 +1071,7 @@ class StandaloneIssueIntegrationTests {
     assertThat(analysisResult.getFailedAnalysisFiles()).isEmpty();
     assertThat(client.getLogMessages())
       .contains("Initializing metadata of file " + inputFile.toUri())
-      .doesNotContain("Initializing metadata of file " + unexistingFilePath.toFile());
+      .doesNotContain("Initializing metadata of file " + unexistingFilePath.toUri());
   }
 
   private static Tuple extractMqrDetails(RaisedIssueDto raisedIssueDto) {
