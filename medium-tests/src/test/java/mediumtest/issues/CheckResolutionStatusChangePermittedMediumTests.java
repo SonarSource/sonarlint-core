@@ -32,7 +32,6 @@ import mockwebserver3.MockResponse;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.analysis.AnalyzeFilesAndTrackParams;
@@ -199,7 +198,6 @@ class CheckResolutionStatusChangePermittedMediumTests {
       });
   }
 
-  @Disabled("SC is difficult to setup for this test")
   @SonarLintTest
   void it_should_not_permit_status_change_on_local_only_issues_for_sonarcloud(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var filePath = createFile(baseDir, "pom.xml", """
@@ -226,12 +224,13 @@ class CheckResolutionStatusChangePermittedMediumTests {
           project -> project
             .withQualityProfile("qpKey")
             .withBranch(branchName)))
-      .withPlugin(TestPlugin.XML)
       .start();
     var backend = harness.newBackend()
-      .withSonarCloudConnection(CONNECTION_ID, server.baseUrl())
+      .withSonarCloudConnection(CONNECTION_ID, "org", true, storage -> storage.withProject(projectKey, project -> project.withMainBranch(branchName)))
+      .withSonarQubeCloudEuRegionUri(server.baseUrl())
+      .withSonarQubeCloudEuRegionApiUri(server.baseUrl())
       .withBoundConfigScope(CONFIG_SCOPE_ID, CONNECTION_ID, projectKey)
-      .withExtraEnabledLanguagesInConnectedMode(Language.XML)
+      .withConnectedEmbeddedPluginAndEnabledLanguage(TestPlugin.XML)
       .withBackendCapability(FULL_SYNCHRONIZATION)
       .start(client);
     client.waitForSynchronization();
@@ -251,7 +250,6 @@ class CheckResolutionStatusChangePermittedMediumTests {
       .containsExactly(false, "Marking a local-only issue as resolved requires a SonarQube Server connection", List.of());
   }
 
-  @Disabled("SLCORE-966")
   @SonarLintTest
   void it_should_permit_status_change_on_local_only_issues_for_sonarqube_server(SonarLintTestHarness harness, @TempDir Path baseDir) {
     var filePath = createFile(baseDir, "pom.xml", """

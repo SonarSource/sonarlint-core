@@ -62,6 +62,8 @@ Documentation
 
 Have a look at the documentation [here](spec/README.adoc).
 
+SonarQube Server versions we support, and which of them QA runs, are documented in [SonarQube Server support and testing](docs/sonarqube-server-support.md).
+
 License
 -------
 
