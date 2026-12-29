@@ -37,6 +37,7 @@ import org.sonarsource.sonarlint.core.event.ConnectionConfigurationUpdatedEvent;
 import org.sonarsource.sonarlint.core.event.ConnectionCredentialsChangedEvent;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.http.WebSocketClient;
+import org.sonarsource.sonarlint.core.repository.connection.AbstractConnectionConfiguration;
 import org.sonarsource.sonarlint.core.repository.connection.ConnectionConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcErrorCode;
@@ -91,25 +92,45 @@ public class SonarQubeClientManager {
 
   private Optional<SonarQubeClient> getValidClient(String connectionId) {
     var cached = clientsByConnectionId.get(connectionId);
-    if (cached != null) {
+    if (cached != null && cached.isPresent()) {
       return cached.filter(connection -> isConnectionActive(connectionId, connection));
     }
-    // A scope can be bound before its connection is registered. Only a registered connection is cached, so a later
-    // addition can still open server calls such as server-sent events and websockets.
-    if (connectionRepository.getConnectionById(connectionId) == null) {
-      LOG.debug("Connection '{}' is gone", connectionId);
-      return Optional.empty();
-    }
-    return clientsByConnectionId.computeIfAbsent(connectionId, this::createSonarQubeClient)
-      .filter(connection -> isConnectionActive(connectionId, connection));
-  }
-
-  private Optional<SonarQubeClient> createSonarQubeClient(String connectionId) {
     var connection = connectionRepository.getConnectionById(connectionId);
     if (connection == null) {
+      // An empty entry can be left when the connection is removed while it is being created. Drop it so the next
+      // registration can create a client.
+      if (cached != null) {
+        clientsByConnectionId.remove(connectionId, cached);
+      }
       LOG.debug("Connection '{}' is gone", connectionId);
       return Optional.empty();
     }
+    if (cached != null) {
+      // The connection is registered and the previous attempt had no usable credentials. Kept until they change.
+      return Optional.empty();
+    }
+    var created = createSonarQubeClient(connection);
+    var stored = clientsByConnectionId.compute(connectionId, (id, existing) -> {
+      if (existing != null) {
+        return existing;
+      }
+      // The connection can be removed before this client is published. An empty result must not stay cached, or a
+      // later registration keeps finding it.
+      var current = connectionRepository.getConnectionById(id);
+      if (current == null || !current.equals(connection)) {
+        return null;
+      }
+      return created;
+    });
+    if (stored == null) {
+      LOG.debug("Connection '{}' is gone", connectionId);
+      return Optional.empty();
+    }
+    return stored.filter(client -> isConnectionActive(connectionId, client));
+  }
+
+  private Optional<SonarQubeClient> createSonarQubeClient(AbstractConnectionConfiguration connection) {
+    var connectionId = connection.getConnectionId();
     var credentials = getValidCredentialsFromClient(connectionId);
     if (credentials.isEmpty()) {
       client.invalidToken(new InvalidTokenParams(connectionId));
