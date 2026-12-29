@@ -32,4 +32,4 @@ The QA matrix in `.github/workflows/build.yml` runs connected-mode analysis agai
 
 `SonarQubeServerDogfood`, the SonarQube Cloud jobs, and `SonarQubeCommunityBuildLatest` keep their current test scope. Nightly integration tests run `SonarQubeServerLatest`.
 
-When an LTA changes, update the Orchestrator alias in the workflow, the versions in this document, and the current LTA in `VersionUtils`: `getCurrentLts()` and `getCurrentCommunityBuildLts()`. Keep the job name. Those two values are still 2025.1 and 25.1, so the soon-unsupported warning does not yet name 2026.5. Updating the constants is a follow-up.
+When an LTA changes, update the Orchestrator alias in the workflow, the versions in this document, and the current LTA in `VersionUtils`: `getCurrentLts()` and `getCurrentCommunityBuildLts()`. Keep the job name.
