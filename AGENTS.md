@@ -45,7 +45,6 @@ Update the affected doc in the same change as the code. Start from `docs/index.m
 ## Tests
 
 Follow the [SLCORE testing guide](docs/testing.md) when adding or changing tests.
-Integration tests through the public RPC API are the default; unit tests are a last resort.
 
 ## Java packages
 
