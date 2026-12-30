@@ -111,6 +111,54 @@ class SonarQubeClientManagerTests {
   }
 
   @Test
+  void withActiveClient_should_create_the_client_once_a_missing_connection_is_added() {
+    when(connectionRepository.getConnectionById("sqs1")).thenReturn(null);
+    var executedBefore = new AtomicBoolean(false);
+
+    underTest.withActiveClient("sqs1", api -> executedBefore.set(true));
+
+    assertThat(executedBefore.get()).isFalse();
+    setupServerConnection("sqs1", "serverUrl");
+    var executedAfter = new AtomicBoolean(false);
+
+    underTest.withActiveClient("sqs1", api -> executedAfter.set(true));
+
+    assertThat(executedAfter.get()).isTrue();
+  }
+
+  @Test
+  void withActiveClient_should_not_cache_a_client_when_the_connection_is_removed_while_it_is_created() {
+    var connection = new SonarQubeConnectionConfiguration("sqs1", "serverUrl", true);
+    var reads = new AtomicInteger();
+    when(connectionRepository.getConnectionById("sqs1")).thenAnswer(invocation -> reads.incrementAndGet() == 2 ? null : connection);
+    var httpClient = mock(HttpClient.class);
+    when(httpClientProvider.getHttpClientWithPreemptiveAuth("token")).thenReturn(httpClient);
+    var executed = new AtomicBoolean(false);
+
+    underTest.withActiveClient("sqs1", api -> executed.set(true));
+
+    assertThat(executed.get()).isFalse();
+    underTest.withActiveClient("sqs1", api -> executed.set(true));
+
+    assertThat(executed.get()).isTrue();
+  }
+
+  @Test
+  void withActiveClient_should_keep_a_credential_failure_until_credentials_change() {
+    when(connectionRepository.getConnectionById("sqs1"))
+      .thenReturn(new SonarQubeConnectionConfiguration("sqs1", "serverUrl", true));
+    when(client.getCredentials(any())).thenReturn(CompletableFuture.completedFuture(new GetCredentialsResponse(new TokenDto(null))));
+
+    underTest.withActiveClient("sqs1", api -> {
+    });
+    underTest.withActiveClient("sqs1", api -> {
+    });
+
+    verify(client, times(1)).getCredentials(any());
+    verify(client, times(1)).invalidToken(any());
+  }
+
+  @Test
   void withActiveClient_should_not_execute_consumer_when_connection_not_found() {
     when(connectionRepository.getConnectionById("nonexistent")).thenReturn(null);
     var consumerExecuted = new AtomicBoolean(false);

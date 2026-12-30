@@ -48,6 +48,7 @@ import org.sonarsource.sonarlint.core.repository.connection.ConnectionConfigurat
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
 import org.sonarsource.sonarlint.core.storage.StorageService;
 import org.sonarsource.sonarlint.core.sync.PluginsSynchronizedEvent;
+import org.sonarsource.sonarlint.core.sync.ServerInfoSynchronization;
 import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -87,7 +88,8 @@ class PluginsServiceRetryDownloadTest {
     when(initializeParams.getBackendCapabilities()).thenReturn(Set.of());
     underTest = new PluginsService(pluginsRepository, mock(SkippedPluginsRepository.class), mock(StorageService.class), initializeParams,
       mock(ConnectionConfigurationRepository.class), mock(NodeJsService.class), eventPublisher, mock(StandaloneArtifactsLoadingStrategy.class),
-      mock(ConnectedArtifactsLoadingStrategyFactory.class), binariesArtifactSource, languageSupportRepository, blockingExecutor());
+      mock(ConnectedArtifactsLoadingStrategyFactory.class), binariesArtifactSource, languageSupportRepository, blockingExecutor(),
+      mock(ServerInfoSynchronization.class));
   }
 
   @Test

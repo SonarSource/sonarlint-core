@@ -61,6 +61,7 @@ import org.sonarsource.sonarlint.core.serverconnection.ConnectionStorage;
 import org.sonarsource.sonarlint.core.serverconnection.storage.PluginsStorage;
 import org.sonarsource.sonarlint.core.serverconnection.storage.ServerInfoStorage;
 import org.sonarsource.sonarlint.core.storage.StorageService;
+import org.sonarsource.sonarlint.core.sync.ServerInfoSynchronization;
 import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -113,7 +114,7 @@ class PluginsServiceConcurrencyTest {
     var binaries = mock(BinariesArtifactSource.class);
     underTest = new PluginsService(pluginsRepository, mock(SkippedPluginsRepository.class), storageService, initializeParams,
       mock(ConnectionConfigurationRepository.class), mock(NodeJsService.class), mock(ApplicationEventPublisher.class), standaloneStrategy,
-      strategyFactory, binaries, mock(LanguageSupportRepository.class), mock(ExecutorService.class));
+      strategyFactory, binaries, mock(LanguageSupportRepository.class), mock(ExecutorService.class), mock(ServerInfoSynchronization.class));
   }
 
   @Test

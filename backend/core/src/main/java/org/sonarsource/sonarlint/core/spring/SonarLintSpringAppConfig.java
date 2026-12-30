@@ -128,6 +128,7 @@ import org.sonarsource.sonarlint.core.sync.FindingsSynchronizationService;
 import org.sonarsource.sonarlint.core.sync.HotspotSynchronizationService;
 import org.sonarsource.sonarlint.core.sync.IssueSynchronizationService;
 import org.sonarsource.sonarlint.core.sync.ScaSynchronizationService;
+import org.sonarsource.sonarlint.core.sync.ServerInfoSynchronization;
 import org.sonarsource.sonarlint.core.sync.SonarProjectBranchesSynchronizationService;
 import org.sonarsource.sonarlint.core.sync.SynchronizationService;
 import org.sonarsource.sonarlint.core.sync.TaintSynchronizationService;
@@ -188,6 +189,7 @@ import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.Bac
   SonarProjectsCache.class,
   SonarProjectBranchTrackingService.class,
   SynchronizationService.class,
+  ServerInfoSynchronization.class,
   HotspotService.class,
   HotspotsAvailabilityService.class,
   HotspotsMigrationNotificationService.class,

@@ -75,6 +75,7 @@ import org.sonarsource.sonarlint.core.serverconnection.storage.PluginsStorage;
 import org.sonarsource.sonarlint.core.serverconnection.storage.ServerInfoStorage;
 import org.sonarsource.sonarlint.core.storage.StorageService;
 import org.sonarsource.sonarlint.core.sync.PluginsSynchronizedEvent;
+import org.sonarsource.sonarlint.core.sync.ServerInfoSynchronization;
 import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -321,7 +322,7 @@ class PluginsServiceTest {
   private PluginsService createService(StandaloneArtifactsLoadingStrategy standalone, BinariesArtifactSource binaries, ExecutorService executor) {
     return new PluginsService(pluginsRepository, skippedPluginsRepository, storageService,
       initializeParams, connectionConfigurationStorage, mock(NodeJsService.class), eventPublisher,
-      standalone, connectedArtifactsLoadingStrategyFactory, binaries, languageSupportRepository, executor);
+      standalone, connectedArtifactsLoadingStrategyFactory, binaries, languageSupportRepository, executor, mock(ServerInfoSynchronization.class));
   }
 
   @Test

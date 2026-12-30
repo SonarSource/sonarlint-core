@@ -22,6 +22,7 @@ package org.sonarsource.sonarlint.core;
 import java.net.URI;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -37,6 +38,7 @@ import org.sonarsource.sonarlint.core.event.ConnectionConfigurationUpdatedEvent;
 import org.sonarsource.sonarlint.core.event.ConnectionCredentialsChangedEvent;
 import org.sonarsource.sonarlint.core.http.HttpClientProvider;
 import org.sonarsource.sonarlint.core.http.WebSocketClient;
+import org.sonarsource.sonarlint.core.repository.connection.AbstractConnectionConfiguration;
 import org.sonarsource.sonarlint.core.repository.connection.ConnectionConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcErrorCode;
@@ -59,7 +61,9 @@ public class SonarQubeClientManager {
   private final HttpClientProvider httpClientProvider;
   private final SonarLintRpcClient client;
   private final SonarCloudActiveEnvironment sonarCloudActiveEnvironment;
-  private final Map<String, Optional<SonarQubeClient>> clientsByConnectionId = new ConcurrentHashMap<>();
+  private final Map<String, SonarQubeClient> clientsByConnectionId = new ConcurrentHashMap<>();
+  private final Set<String> connectionsMissingCredentials = ConcurrentHashMap.newKeySet();
+  private final ConcurrentHashMap<String, Object> creationLocks = new ConcurrentHashMap<>();
 
   public SonarQubeClientManager(ConnectionConfigurationRepository connectionRepository, HttpClientProvider httpClientProvider,
     SonarCloudActiveEnvironment sonarCloudActiveEnvironment, SonarLintRpcClient client) {
@@ -73,12 +77,32 @@ public class SonarQubeClientManager {
    * Throws ResponseErrorException if connection with provided ID is not found in ConnectionConfigurationRepository
    */
   public SonarQubeClient getValidClientOrThrow(String connectionId) {
-    return clientsByConnectionId.computeIfAbsent(connectionId, this::createSonarQubeClient)
-      .orElseThrow(() -> new ResponseErrorException(new ResponseError(SonarLintRpcErrorCode.CONNECTION_NOT_FOUND, "Connection '" + connectionId + "' is not valid", connectionId)));
+    return getValidClient(connectionId).orElseThrow(() -> connectionNotValid(connectionId));
+  }
+
+  /**
+   * A connection that is registered can still answer from local plugins when its client is inactive.
+   */
+  public void requireRegisteredConnection(String connectionId) {
+    if (connectionRepository.getConnectionById(connectionId) == null) {
+      throw connectionNotValid(connectionId);
+    }
+  }
+
+  private static ResponseErrorException connectionNotValid(String connectionId) {
+    return new ResponseErrorException(new ResponseError(SonarLintRpcErrorCode.CONNECTION_NOT_FOUND, "Connection '" + connectionId + "' is not valid", connectionId));
   }
 
   public void withActiveClient(String connectionId, Consumer<ServerApi> serverApiConsumer) {
     getValidClient(connectionId).ifPresent(connection -> connection.withClientApi(serverApiConsumer));
+  }
+
+  /**
+   * Calls the server without changing the connection state. A rejected token stays a caller failure, so a best-effort
+   * read does not make later calls report the connection as invalid.
+   */
+  public void withRegisteredClient(String connectionId, Consumer<ServerApi> serverApiConsumer) {
+    getValidClient(connectionId).ifPresent(connection -> connection.useServerApi(serverApiConsumer));
   }
 
   public <T> Optional<T> withActiveClientAndReturn(String connectionId, Function<ServerApi, T> serverApiConsumer) {
@@ -90,16 +114,44 @@ public class SonarQubeClientManager {
   }
 
   private Optional<SonarQubeClient> getValidClient(String connectionId) {
-    return clientsByConnectionId.computeIfAbsent(connectionId, this::createSonarQubeClient)
-      .filter(connection -> isConnectionActive(connectionId, connection));
+    synchronized (creationLocks.computeIfAbsent(connectionId, id -> new Object())) {
+      var cached = clientsByConnectionId.get(connectionId);
+      if (cached != null) {
+        return activeClient(connectionId, cached);
+      }
+      var connection = connectionRepository.getConnectionById(connectionId);
+      if (connection == null) {
+        connectionsMissingCredentials.remove(connectionId);
+        LOG.debug("Connection '{}' is gone", connectionId);
+        return Optional.empty();
+      }
+      if (connectionsMissingCredentials.contains(connectionId)) {
+        return Optional.empty();
+      }
+      var created = createSonarQubeClient(connection);
+      var current = connectionRepository.getConnectionById(connectionId);
+      if (current == null || !current.equals(connection)) {
+        LOG.debug("Connection '{}' is gone", connectionId);
+        return Optional.empty();
+      }
+      if (created.isEmpty()) {
+        connectionsMissingCredentials.add(connectionId);
+        return Optional.empty();
+      }
+      var published = clientsByConnectionId.putIfAbsent(connectionId, created.get());
+      return activeClient(connectionId, published != null ? published : created.get());
+    }
   }
 
-  private Optional<SonarQubeClient> createSonarQubeClient(String connectionId) {
-    var connection = connectionRepository.getConnectionById(connectionId);
-    if (connection == null) {
-      LOG.debug("Connection '{}' is gone", connectionId);
+  private static Optional<SonarQubeClient> activeClient(String connectionId, SonarQubeClient sonarQubeClient) {
+    if (!isConnectionActive(connectionId, sonarQubeClient)) {
       return Optional.empty();
     }
+    return Optional.of(sonarQubeClient);
+  }
+
+  private Optional<SonarQubeClient> createSonarQubeClient(AbstractConnectionConfiguration connection) {
+    var connectionId = connection.getConnectionId();
     var credentials = getValidCredentialsFromClient(connectionId);
     if (credentials.isEmpty()) {
       client.invalidToken(new InvalidTokenParams(connectionId));
@@ -192,16 +244,21 @@ public class SonarQubeClientManager {
 
   @EventListener
   public void onConnectionRemoved(ConnectionConfigurationRemovedEvent event) {
-    clientsByConnectionId.remove(event.removedConnectionId());
+    forgetClient(event.removedConnectionId());
   }
 
   @EventListener
   public void onConnectionUpdated(ConnectionConfigurationUpdatedEvent event) {
-    clientsByConnectionId.remove(event.updatedConnectionId());
+    forgetClient(event.updatedConnectionId());
   }
 
   @EventListener
   public void onCredentialsChanged(ConnectionCredentialsChangedEvent event) {
-    clientsByConnectionId.remove(event.getConnectionId());
+    forgetClient(event.getConnectionId());
+  }
+
+  private void forgetClient(String connectionId) {
+    clientsByConnectionId.remove(connectionId);
+    connectionsMissingCredentials.remove(connectionId);
   }
 }

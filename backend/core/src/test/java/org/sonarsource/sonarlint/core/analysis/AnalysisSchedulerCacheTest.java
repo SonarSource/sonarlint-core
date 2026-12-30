@@ -130,7 +130,7 @@ class AnalysisSchedulerCacheTest {
     var pluginLifecycleService = mock(PluginLifecycleService.class);
     var resources = staticResources("conn");
     when(pluginLifecycleService.reloadPluginsAndEvictCaches("conn"))
-      .thenReturn(new PluginsConfiguration(mock(ArtifactsLoadingResult.class), mock(LoadedPlugins.class), Map.of(), mock(DownloadBatch.class)));
+      .thenReturn(new PluginsConfiguration(new ArtifactsLoadingResult(Map.of()), mock(LoadedPlugins.class), Map.of(), mock(DownloadBatch.class)));
 
     var cache = new AnalysisSchedulerCache(mockUserPaths(tempDir),
       mock(ConfigurationRepository.class), mock(NodeJsService.class),
@@ -245,7 +245,7 @@ class AnalysisSchedulerCacheTest {
   }
 
   private static PluginsConfiguration emptyPlugins() {
-    return new PluginsConfiguration(mock(ArtifactsLoadingResult.class), mock(LoadedPlugins.class), Map.of(), mock(DownloadBatch.class));
+    return new PluginsConfiguration(new ArtifactsLoadingResult(Map.of()), mock(LoadedPlugins.class), Map.of(), mock(DownloadBatch.class));
   }
 
   private static Storage staticResources(String connectionId) {

@@ -22,6 +22,7 @@ package integrationtest.synchronization;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.Map;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.plugin.GetPluginStatusesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.common.Language;
 import org.sonarsource.sonarlint.core.serverconnection.proto.Sonarlint;
 import org.sonarsource.sonarlint.core.serverconnection.proto.Sonarlint.PluginReferences.PluginReference;
@@ -47,7 +48,7 @@ import static org.sonarsource.sonarlint.core.test.utils.server.ServerFixture.Ser
 class PluginSynchronizationIntegrationTests {
 
   @SonarLintTest
-  void it_should_pull_plugins_at_startup_from_the_server(SonarLintTestHarness harness) {
+  void it_should_pull_plugins_when_they_are_resolved(SonarLintTestHarness harness) {
     var server = harness.newFakeSonarQubeServer("2025.1")
       .withStatus(UP)
       .withPlugin(TestPlugin.JAVA)
@@ -60,6 +61,7 @@ class PluginSynchronizationIntegrationTests {
       .withBackendCapability(FULL_SYNCHRONIZATION)
       .start();
 
+    resolvePlugins(backend);
     waitAtMost(20, SECONDS).untilAsserted(() -> {
       assertThat(getPluginsStorageFolder(backend))
         .isDirectoryContaining(path -> path.getFileName().toString().equals("sonar-java-plugin-" + TestPlugin.JAVA.getVersion() + ".jar"));
@@ -107,6 +109,7 @@ class PluginSynchronizationIntegrationTests {
       .withBackendCapability(FULL_SYNCHRONIZATION)
       .start(client);
 
+    resolvePlugins(backend);
     waitAtMost(3, SECONDS).untilAsserted(() -> {
       assertThat(getPluginsStorageFolder(backend))
         .isDirectoryContaining(path -> path.getFileName().toString().equals("sonar-java-plugin-" + TestPlugin.JAVA.getVersion() + ".jar"));
@@ -134,6 +137,7 @@ class PluginSynchronizationIntegrationTests {
       .withBackendCapability(FULL_SYNCHRONIZATION)
       .start(client);
 
+    resolvePlugins(backend);
     waitAtMost(3, SECONDS).untilAsserted(() -> assertThat(getPluginReferencesFilePath(backend))
       .exists()
       .extracting(this::readPluginReferences, as(MAP))
@@ -156,6 +160,7 @@ class PluginSynchronizationIntegrationTests {
       .withBackendCapability(FULL_SYNCHRONIZATION)
       .start(client);
 
+    resolvePlugins(backend);
     waitAtMost(3, SECONDS).untilAsserted(() -> {
       File[] files = getPluginsStorageFolder(backend).toFile().listFiles();
       assertThat(files).hasSize(1);
@@ -177,6 +182,7 @@ class PluginSynchronizationIntegrationTests {
       .withBackendCapability(FULL_SYNCHRONIZATION)
       .start(client);
 
+    resolvePlugins(backend);
     waitAtMost(3, SECONDS).untilAsserted(() -> {
       File[] files = getPluginsStorageFolder(backend).toFile().listFiles();
       assertThat(files).hasSize(1);
@@ -197,6 +203,7 @@ class PluginSynchronizationIntegrationTests {
       .withBackendCapability(FULL_SYNCHRONIZATION)
       .start(client);
 
+    resolvePlugins(backend);
     waitAtMost(3, SECONDS).untilAsserted(() -> {
       File[] files = getPluginsStorageFolder(backend).toFile().listFiles();
       assertThat(files).hasSize(1);
@@ -217,6 +224,7 @@ class PluginSynchronizationIntegrationTests {
       .withBackendCapability(FULL_SYNCHRONIZATION)
       .start(client);
 
+    resolvePlugins(backend);
     waitAtMost(3, SECONDS).untilAsserted(() -> {
       assertThat(getPluginsStorageFolder(backend)).isDirectoryContaining(path -> path.getFileName().toString().equals("java-custom-plugin-4.3.0.1456.jar"));
       assertThat(getPluginReferencesFilePath(backend))
@@ -242,15 +250,22 @@ class PluginSynchronizationIntegrationTests {
       .withBackendCapability(FULL_SYNCHRONIZATION)
       .start(client);
     client.waitForSynchronization();
+    resolvePlugins(backend);
 
-    assertThat(getPluginsStorageFolder(backend).toFile().listFiles())
-      .extracting(File::getName)
-      .containsOnly(PluginsStorage.PLUGIN_REFERENCES_PB, TestPlugin.PHP.getPath().getFileName().toString());
-    assertThat(client.getLogMessages()).contains("Cleaning up the plugins storage " + getPluginsStorageFolder(backend) + ", removing 1 unknown files:");
-    assertThat(getPluginReferencesFilePath(backend))
-      .exists()
-      .extracting(this::readPluginReferences, as(MAP))
-      .containsOnlyKeys("php");
+    waitAtMost(20, SECONDS).untilAsserted(() -> {
+      assertThat(getPluginsStorageFolder(backend).toFile().listFiles())
+        .extracting(File::getName)
+        .containsOnly(PluginsStorage.PLUGIN_REFERENCES_PB, TestPlugin.PHP.getPath().getFileName().toString());
+      assertThat(client.getLogMessages()).contains("Cleaning up the plugins storage " + getPluginsStorageFolder(backend) + ", removing 1 unknown files:");
+      assertThat(getPluginReferencesFilePath(backend))
+        .exists()
+        .extracting(this::readPluginReferences, as(MAP))
+        .containsOnlyKeys("php");
+    });
+  }
+
+  private static void resolvePlugins(SonarLintTestRpcServer backend) {
+    backend.getPluginService().getPluginStatuses(new GetPluginStatusesParams("configScopeId")).join();
   }
 
   private Map<String, PluginReference> readPluginReferences(Path filePath) {

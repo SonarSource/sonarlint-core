@@ -122,7 +122,7 @@ public class ServerPluginSource implements ArtifactSource {
    * always enterprise. Same-key enterprise plugins (GO, IAC, TEXT) are enterprise when the
    * connection is SonarQube Cloud, or when the stored server version meets the minimum.</p>
    */
-  private boolean isEnterprisePlugin(String key) {
+  public boolean isEnterprisePlugin(String key) {
     if (SonarPlugin.isEnterpriseVariant(key)) {
       return true;
     }

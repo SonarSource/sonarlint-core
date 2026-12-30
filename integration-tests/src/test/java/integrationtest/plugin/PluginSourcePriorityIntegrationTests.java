@@ -62,6 +62,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.FULL_SYNCHRONIZATION;
+import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.SECURITY_HOTSPOTS;
 import static utils.AnalysisUtils.createFile;
 
 class PluginSourcePriorityIntegrationTests {
@@ -210,6 +212,29 @@ class PluginSourcePriorityIntegrationTests {
       .start();
 
     assertStatus(backend.getPluginService(), language, "configScopeId", PluginStateDto.SYNCED, ArtifactSourceDto.SONARQUBE_SERVER);
+  }
+
+  @ParameterizedTest(name = "{0} plugin should be preferred from the server when the version is not stored yet")
+  @CsvSource({
+    "go, GO",
+    "iac, DOCKER"
+  })
+  @ExtendWith(SonarLintTestHarness.class)
+  void should_prefer_enterprise_server_plugin_over_embedded_when_server_version_is_not_stored_yet(String pluginKey, Language language, @TempDir Path tempDir,
+    SonarLintTestHarness harness) throws IOException {
+    var plugin = generatedPlugin(tempDir, pluginKey, language);
+    var server = harness.newFakeSonarQubeServer("2026.6")
+      .withPlugin(plugin)
+      .start();
+
+    var backend = harness.newBackend()
+      .withConnectedEmbeddedPluginAndEnabledLanguage(plugin)
+      .withSonarQubeConnection("connectionId", server)
+      .withBoundConfigScope("configScopeId", "connectionId", "projectKey")
+      .withBackendCapability(FULL_SYNCHRONIZATION, SECURITY_HOTSPOTS)
+      .start();
+
+    assertStatusEventually(backend.getPluginService(), language, "configScopeId", PluginStateDto.SYNCED, ArtifactSourceDto.SONARQUBE_SERVER);
   }
 
   @ParameterizedTest(name = "{0} plugin should be preferred from SonarQube Cloud over the embedded one")

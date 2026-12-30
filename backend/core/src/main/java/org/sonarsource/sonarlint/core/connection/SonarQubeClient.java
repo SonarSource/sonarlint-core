@@ -86,6 +86,10 @@ public class SonarQubeClient {
     });
   }
 
+  public void useServerApi(Consumer<ServerApi> serverApiConsumer) {
+    serverApiConsumer.accept(serverApi);
+  }
+
   private boolean shouldNotifyAboutWrongToken() {
     if (state != SonarQubeClientState.INVALID_CREDENTIALS && state != SonarQubeClientState.MISSING_PERMISSION) {
       return false;
