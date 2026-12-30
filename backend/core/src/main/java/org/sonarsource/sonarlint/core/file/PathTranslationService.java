@@ -105,8 +105,9 @@ public class PathTranslationService {
     cachedPathsTranslationByConfigScope.refreshAsync(configScopeId);
   }
 
+  // Queue refreshes after client eviction and before synchronization starts.
   @EventListener
-  @Order(2) // Queue refreshes after client eviction and before synchronization starts.
+  @Order(2)
   public void onCredentialsChanged(ConnectionCredentialsChangedEvent event) {
     configurationRepository.getBoundScopesToConnection(event.getConnectionId())
       .forEach(scope -> cachedPathsTranslationByConfigScope.refreshAsync(scope.getConfigScopeId()));
