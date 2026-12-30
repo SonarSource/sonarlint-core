@@ -22,7 +22,9 @@ Information that is already public, such as documented product features or how t
 This repository holds SonarLint Core (SLCORE), the library behind SonarQube for IDE: the backend (`backend/`), the RPC protocol
 (`rpc-protocol/`), the Java client libraries (`client/`) and the tests (`test-utils/`, `integration-tests/`, `e2e/`).
 The IDE plugins live elsewhere. A public API or RPC change can break `sonarlint-intellij`, `sonarlint-eclipse`,
-`sonarlint-language-server`, `sonarlint-visualstudio` and `sonarqube-mcp-server`; record significant ones in `API_CHANGES.md`.
+`sonarlint-language-server`, `sonarlint-visualstudio` and `sonarqube-mcp-server`.
+Record in `API_CHANGES.md` any public API or RPC change that a client has to know about or act on: breaking changes,
+deprecations and new features to adopt.
 
 ## Commands
 
@@ -32,6 +34,8 @@ Tool versions are in `mise.toml`. Some analyzer tests need `node` on the `PATH`.
 mvn verify                      # build, unit and integration tests
 mvn -Pe2e -DskipTests install   # build everything, E2E module included, without running tests
 ```
+
+CI runs `mvn verify` with `-Dcommercial`, which also downloads commercial analyzers and needs access to their private repositories.
 
 ## Documentation
 
