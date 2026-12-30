@@ -61,10 +61,13 @@ import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.message.MessageType;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.message.ShowMessageParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.sync.DidSynchronizeConfigurationScopeParams;
 import org.sonarsource.sonarlint.core.serverapi.ServerApi;
 import org.sonarsource.sonarlint.core.serverapi.exception.ForbiddenException;
 import org.sonarsource.sonarlint.core.serverapi.exception.UnauthorizedException;
+import org.sonarsource.sonarlint.core.serverconnection.AnalyzerSettingsUpdateSummary;
 import org.sonarsource.sonarlint.core.serverconnection.LocalStorageSynchronizer;
 import org.sonarsource.sonarlint.core.serverconnection.OrganizationSynchronizer;
 import org.sonarsource.sonarlint.core.serverconnection.ServerInfoSynchronizer;
@@ -342,7 +345,7 @@ public class SynchronizationService {
         var binding = new Binding(connectionId, projectKey);
         bindingSynchronizationTimestampRepository.setLastSynchronizationTimestampToNow(binding);
         LOG.debug("Synchronizing storage of Sonar project '{}' for connection '{}'", projectKey, connectionId);
-        var analyzerConfigUpdateSummary = storageSynchronizer.synchronizeAnalyzerConfig(serverApi, projectKey, cancelMonitor);
+        var analyzerConfigUpdateSummary = synchronizeAnalyzerConfig(storageSynchronizer, serverApi, projectKey, cancelMonitor);
         // XXX we might want to group those 2 events under one
         if (!analyzerConfigUpdateSummary.getUpdatedSettingsValueByKey().isEmpty()) {
           applicationEventPublisher.publishEvent(
@@ -362,6 +365,20 @@ public class SynchronizationService {
       }
     } finally {
       ignoreBranchEventForScopes.removeAll(scopesToSync.stream().map(BoundScope::getConfigScopeId).collect(toSet()));
+    }
+  }
+
+  private AnalyzerSettingsUpdateSummary synchronizeAnalyzerConfig(LocalStorageSynchronizer storageSynchronizer, ServerApi serverApi, String projectKey,
+    SonarLintCancelMonitor cancelMonitor) {
+    try {
+      return storageSynchronizer.synchronizeAnalyzerConfig(serverApi, projectKey, cancelMonitor);
+    } catch (ForbiddenException e) {
+      serverApi.getOrganizationKey().ifPresent(organizationKey -> {
+        var message = "Unable to synchronize project '" + projectKey + "' in organization '" + organizationKey + "'. " +
+          "Your account may lack the required permissions. Check your connected mode settings or request access from your organization administrator.";
+        client.showMessage(new ShowMessageParams(MessageType.ERROR, message));
+      });
+      throw e;
     }
   }
 
