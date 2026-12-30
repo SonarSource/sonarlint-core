@@ -34,11 +34,13 @@ import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.scope.Configur
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.scope.DidAddConfigurationScopesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.DidChangeCredentialsParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.DidUpdateConnectionsParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.SonarCloudConnectionConfigurationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.SonarQubeConnectionConfigurationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.EffectiveRuleDetailsDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.GetEffectiveRuleDetailsParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.tracking.ListAllParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.message.MessageType;
+import org.sonarsource.sonarlint.core.rpc.protocol.common.SonarCloudRegion;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintBackendFixture.FakeSonarLintRpcClient;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
@@ -54,6 +56,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -190,6 +194,19 @@ class ConnectionSyncIntegrationTests {
   }
 
   @SonarLintTest
+  void it_should_notify_again_when_the_connection_switches_organizations(SonarLintTestHarness harness) {
+    var client = harness.newFakeClient().withToken(CONNECTION_ID, "initialToken").build();
+    var backend = startCloudSyncWithQualityProfileError(harness, client, 403);
+    await().untilAsserted(() -> verify(client).showMessage(eq(MessageType.ERROR), contains("'myOrg'")));
+
+    var updatedConnection = new SonarCloudConnectionConfigurationDto(CONNECTION_ID, "otherOrg", SonarCloudRegion.EU, true);
+    backend.getConnectionService().didUpdateConnections(new DidUpdateConnectionsParams(List.of(), List.of(updatedConnection)));
+    backend.getConfigurationService().didUpdateBinding(new DidUpdateBindingParams(SCOPE_ID, new BindingConfigurationDto(CONNECTION_ID, "otherProject", true)));
+
+    await().untilAsserted(() -> verify(client).showMessage(eq(MessageType.ERROR), contains("'otherOrg'")));
+  }
+
+  @SonarLintTest
   void it_should_only_report_an_invalid_token_when_cloud_quality_profiles_return_401(SonarLintTestHarness harness) {
     var client = harness.newFakeClient().withToken(CONNECTION_ID, "initialToken").build();
 
@@ -219,6 +236,7 @@ class ConnectionSyncIntegrationTests {
   private static SonarLintTestRpcServer startCloudSyncWithQualityProfileError(SonarLintTestHarness harness, FakeSonarLintRpcClient client, int status) {
     var server = harness.newFakeSonarCloudServer()
       .withOrganization("myOrg", org -> org.withProject("projectKey", project -> project.withBranch("main")).withProject("secondProject"))
+      .withOrganization("otherOrg", org -> org.withProject("otherProject"))
       .start();
     server.getMockServer().stubFor(get(urlPathEqualTo(QUALITY_PROFILES_PATH))
       .withHeader("Authorization", equalTo("Bearer initialToken"))
