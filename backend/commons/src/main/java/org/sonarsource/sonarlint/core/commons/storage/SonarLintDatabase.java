@@ -26,13 +26,18 @@ import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
@@ -43,6 +48,8 @@ import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationInfo;
+import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.h2.api.ErrorCode;
 import org.h2.jdbcx.JdbcConnectionPool;
 import org.h2.mvstore.DataUtils;
@@ -67,6 +74,11 @@ public final class SonarLintDatabase {
   // Reasons given by H2 when several processes run its lock file protocol at the same time. They are not translated.
   private static final List<String> LOCK_RACE_REASONS = List.of("Lock file recently modified", "Another process was faster", "Concurrent update");
   private static final Pattern MVSTORE_ERROR_CODE_PATTERN = Pattern.compile("\\[\\d++\\.\\d++\\.\\d++/(\\d++)]");
+  // H2 commits each DDL statement, so a failed migration may already have created these objects
+  private static final Set<Integer> ALREADY_APPLIED = Set.of(
+    ErrorCode.DUPLICATE_COLUMN_NAME_1,
+    ErrorCode.TABLE_OR_VIEW_ALREADY_EXISTS_1,
+    ErrorCode.INDEX_ALREADY_EXISTS_1);
 
   private final Path dbFile;
   private final JdbcConnectionPool dataSource;
@@ -97,17 +109,7 @@ public final class SonarLintDatabase {
 
     try {
       // Retry here because Flyway's connection retries discard interruption.
-      connectInTurn(ds, baseDir);
-      var flyway = Flyway.configure()
-        .dataSource(reconnectingDataSource)
-        .locations("classpath:db/migration")
-        .defaultSchema("PUBLIC")
-        .schemas("PUBLIC")
-        .createSchemas(true)
-        .baselineOnMigrate(true)
-        .failOnMissingLocations(false)
-        .load();
-      flyway.migrate();
+      openAndMigrate(ds, baseDir, reconnectingDataSource);
 
       System.setProperty("org.jooq.no-tips", "true");
       System.setProperty("org.jooq.no-logo", "true");
@@ -147,17 +149,130 @@ public final class SonarLintDatabase {
 
   /**
    * H2 decides which process owns the database through a protocol on its lock file, and connects the other processes through the owner. When three or more processes
-   * run that protocol at the same time, e.g. when several IDE windows are restored together, they disturb each other and some fail. Opening the database one process at
-   * a time avoids it. If taking turns is not possible, e.g. on a file system without locks, the database is opened anyway.
+   * run that protocol at the same time, e.g. when several IDE windows are restored together, they disturb each other and some fail. Opening and migrating one process
+   * at a time avoids it. The migration stays inside the turn: H2 commits each DDL statement immediately, which releases Flyway's schema history lock before the
+   * migration is recorded, so another process would apply the same script. If taking turns is not possible, e.g. on a file system without locks, the database is
+   * opened anyway.
    */
-  private static void connectInTurn(JdbcConnectionPool pool, Path baseDir) throws SQLException, InterruptedException {
-    // Release the logical connection back to the pool, keeping the physical connection open.
-    // Always release it on cancellation; do not retry acquisition if close() fails.
-    // A new pool has no connection to discard, so a lost connection is not retried
-    try (var connection = connectionInTurn(pool, baseDir, 0)) {
+  private static void openAndMigrate(JdbcConnectionPool pool, Path baseDir, DataSource dataSource) throws SQLException, InterruptedException {
+    TURN_IN_THIS_PROCESS.lockInterruptibly();
+    try (var turn = Turn.take(baseDir)) {
+      // Release the logical connection back to the pool, keeping the physical connection open.
+      // Always release it on cancellation; do not retry acquisition if close() fails.
+      // A new pool has no connection to discard, so a lost connection is not retried
+      try (var connection = connection(pool, 0)) {
+        checkNotInterrupted();
+      }
       checkNotInterrupted();
+      migrate(flyway(dataSource), dataSource);
+    } finally {
+      TURN_IN_THIS_PROCESS.unlock();
     }
-    checkNotInterrupted();
+  }
+
+  private static Flyway flyway(DataSource dataSource) {
+    return Flyway.configure()
+      .dataSource(dataSource)
+      .locations("classpath:db/migration")
+      .defaultSchema("PUBLIC")
+      .schemas("PUBLIC")
+      .createSchemas(true)
+      .baselineOnMigrate(true)
+      .failOnMissingLocations(false)
+      .load();
+  }
+
+  /**
+   * A failed migration is recorded permanently, and every later startup stops there. H2 cannot roll DDL back, so a statement that lost a race may already be
+   * applied. Replay that migration's script, treat an object that already exists as success, and mark the attempt successful. When a later migration succeeded,
+   * the schema has moved on, so the failed script is not replayed.
+   */
+  private static void migrate(Flyway flyway, DataSource dataSource) {
+    try {
+      flyway.migrate();
+    } catch (FlywayValidateException failure) {
+      if (!isFailedMigration(failure)) {
+        throw failure;
+      }
+      try {
+        if (!recoverFailedMigrations(flyway, dataSource)) {
+          throw failure;
+        }
+      } catch (SQLException recoveryFailure) {
+        failure.addSuppressed(recoveryFailure);
+        throw failure;
+      }
+      flyway.migrate();
+    }
+  }
+
+  private static boolean isFailedMigration(FlywayValidateException failure) {
+    return StringUtils.contains(failure.getMessage(), "Detected failed migration");
+  }
+
+  private static boolean recoverFailedMigrations(Flyway flyway, DataSource dataSource) throws SQLException {
+    var failed = Arrays.stream(flyway.info().applied())
+      .filter(migration -> migration.getVersion() != null && migration.getState().isFailed())
+      .sorted(Comparator.comparing(MigrationInfo::getVersion))
+      .toList();
+    if (failed.isEmpty()) {
+      return false;
+    }
+    try (var connection = dataSource.getConnection()) {
+      var history = new FlywaySchemaHistoryRepository(connection);
+      for (var migration : failed) {
+        recover(connection, history, migration);
+      }
+    }
+    return true;
+  }
+
+  private static void recover(Connection connection, FlywaySchemaHistoryRepository history, MigrationInfo migration) throws SQLException {
+    var version = migration.getVersion().getVersion();
+    LOG.info("Recovering a failed database migration to version {}", version);
+    if (history.hasSuccessfulAttempt(version)) {
+      history.deleteFailedAttempts(version);
+      return;
+    }
+    if (!history.hasLaterSuccessfulMigration(version)) {
+      applyScript(connection, readScript(migration));
+    }
+    history.markFailedAttemptSuccessful(version);
+  }
+
+  private static String readScript(MigrationInfo migration) throws SQLException {
+    var resource = "db/migration/" + migration.getScript();
+    try (var input = SonarLintDatabase.class.getClassLoader().getResourceAsStream(resource)) {
+      if (input == null) {
+        throw new SQLException("Migration script not found: " + resource);
+      }
+      return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      throw new SQLException("Cannot read migration script: " + resource, e);
+    }
+  }
+
+  static void applyScript(Connection connection, String script) throws SQLException {
+    try (var statement = connection.createStatement()) {
+      for (var command : script.split(";")) {
+        executeIgnoringAlreadyApplied(statement, command);
+      }
+    }
+  }
+
+  private static void executeIgnoringAlreadyApplied(Statement statement, String command) throws SQLException {
+    var sql = command.strip();
+    if (sql.isEmpty()) {
+      return;
+    }
+    try {
+      statement.execute(sql);
+    } catch (SQLException failure) {
+      if (!ALREADY_APPLIED.contains(failure.getErrorCode())) {
+        throw failure;
+      }
+      LOG.debug("Object already present while replaying a migration: {}", failure.getMessage());
+    }
   }
 
   private static Connection connectionInTurn(JdbcConnectionPool pool, Path baseDir, int lostConnectionRetries) throws SQLException, InterruptedException {
