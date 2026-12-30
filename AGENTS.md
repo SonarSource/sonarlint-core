@@ -1,5 +1,9 @@
 # Agent instructions
 
+## Tests
+
+Follow the [SLCORE testing guide](docs/testing.md) when adding or changing tests.
+
 ## Java packages
 
 When you create a new Java package — a new directory under a module's `src/main/java` that contains `.java` files — add a `package-info.java` in that directory in the same change.
