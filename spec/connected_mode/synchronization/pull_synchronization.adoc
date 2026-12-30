@@ -46,6 +46,9 @@ There are several sub-steps during pull synchronization. For each xref:../glossa
 .. Fetch and store the new code definition set on the server project
 .. Fetch and store server project branches
 
+If SonarQube Cloud returns HTTP 403 while fetching the analyzer configuration, the backend sends a `showMessage` error naming the organization.
+Projects sharing a connection trigger one notification per session. Changing the connection or its credentials allows another notification if access is still denied.
+
 === Branch matching
 
 After this previous step occurred, the list of server project branches is known. On the other hand, the client knows which branch is active on the VCS.

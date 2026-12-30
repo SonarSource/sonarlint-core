@@ -30,12 +30,18 @@ import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.api.TextRange;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.binding.BindingConfigurationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.binding.DidUpdateBindingParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.scope.ConfigurationScopeDto;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.scope.DidAddConfigurationScopesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.DidChangeCredentialsParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.DidUpdateConnectionsParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.SonarCloudConnectionConfigurationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.SonarQubeConnectionConfigurationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.EffectiveRuleDetailsDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.GetEffectiveRuleDetailsParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.tracking.ListAllParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.message.MessageType;
+import org.sonarsource.sonarlint.core.rpc.protocol.common.SonarCloudRegion;
+import org.sonarsource.sonarlint.core.test.utils.SonarLintBackendFixture.FakeSonarLintRpcClient;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
@@ -45,8 +51,16 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.FULL_SYNCHRONIZATION;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.PROJECT_SYNCHRONIZATION;
 import static org.sonarsource.sonarlint.core.rpc.protocol.common.Language.JAVA;
@@ -58,6 +72,7 @@ import static utils.TrackedAnalysisWorkspace.clientFileDtos;
 class ConnectionSyncIntegrationTests {
   public static final String CONNECTION_ID = "connectionId";
   public static final String SCOPE_ID = "scopeId";
+  private static final String QUALITY_PROFILES_PATH = "/api/qualityprofiles/search.protobuf";
 
   @SonarLintTest
   void it_should_cache_extracted_rule_metadata_per_connection(SonarLintTestHarness harness) {
@@ -142,6 +157,97 @@ class ConnectionSyncIntegrationTests {
         assertThat(taint.getIdeFilePath()).isEqualTo(idePath);
       });
     }));
+  }
+
+  @SonarLintTest
+  void it_should_report_denied_cloud_access_once_and_sync_after_credentials_change(SonarLintTestHarness harness) {
+    var client = harness.newFakeClient().withToken(CONNECTION_ID, "initialToken").build();
+    var backend = startCloudSyncWithQualityProfileError(harness, client, 403);
+    await().untilAsserted(() -> verify(client).showMessage(MessageType.ERROR,
+      "SonarQube Cloud denied access while synchronizing one or more projects in organization 'myOrg'. " +
+        "Check your connected mode settings or request access from your organization administrator."));
+    verify(client, never()).didSynchronizeConfigurationScopes(any());
+
+    client.setToken(CONNECTION_ID, "memberToken");
+    backend.getConnectionService().didChangeCredentials(new DidChangeCredentialsParams(CONNECTION_ID));
+
+    client.waitForSynchronization();
+    verify(client).showMessage(any(), any());
+    verify(client, never()).invalidToken(any());
+  }
+
+  @SonarLintTest
+  void it_should_notify_once_per_connection_across_projects_until_credentials_change(SonarLintTestHarness harness) {
+    var client = harness.newFakeClient().withToken(CONNECTION_ID, "initialToken").build();
+    var backend = startCloudSyncWithQualityProfileError(harness, client, 403);
+    await().untilAsserted(() -> verify(client).showMessage(any(), any()));
+
+    var secondScope = new ConfigurationScopeDto("secondScope", null, true, "Second", new BindingConfigurationDto(CONNECTION_ID, "secondProject", true));
+    backend.getConfigurationService().didAddConfigurationScopes(new DidAddConfigurationScopesParams(List.of(secondScope)));
+
+    await().untilAsserted(() -> assertThat(client.getLogMessages()).filteredOn("Error during synchronization"::equals).hasSize(2));
+    verify(client).showMessage(any(), any());
+
+    backend.getConnectionService().didChangeCredentials(new DidChangeCredentialsParams(CONNECTION_ID));
+
+    await().untilAsserted(() -> verify(client, times(2)).showMessage(any(), any()));
+  }
+
+  @SonarLintTest
+  void it_should_notify_again_when_the_connection_switches_organizations(SonarLintTestHarness harness) {
+    var client = harness.newFakeClient().withToken(CONNECTION_ID, "initialToken").build();
+    var backend = startCloudSyncWithQualityProfileError(harness, client, 403);
+    await().untilAsserted(() -> verify(client).showMessage(eq(MessageType.ERROR), contains("'myOrg'")));
+
+    var updatedConnection = new SonarCloudConnectionConfigurationDto(CONNECTION_ID, "otherOrg", SonarCloudRegion.EU, true);
+    backend.getConnectionService().didUpdateConnections(new DidUpdateConnectionsParams(List.of(), List.of(updatedConnection)));
+    backend.getConfigurationService().didUpdateBinding(new DidUpdateBindingParams(SCOPE_ID, new BindingConfigurationDto(CONNECTION_ID, "otherProject", true)));
+
+    await().untilAsserted(() -> verify(client).showMessage(eq(MessageType.ERROR), contains("'otherOrg'")));
+  }
+
+  @SonarLintTest
+  void it_should_only_report_an_invalid_token_when_cloud_quality_profiles_return_401(SonarLintTestHarness harness) {
+    var client = harness.newFakeClient().withToken(CONNECTION_ID, "initialToken").build();
+
+    startCloudSyncWithQualityProfileError(harness, client, 401);
+
+    await().untilAsserted(() -> verify(client).invalidToken(CONNECTION_ID));
+    verify(client, never()).showMessage(any(), any());
+  }
+
+  @SonarLintTest
+  void it_should_not_report_a_cloud_permission_error_for_sonarqube_server(SonarLintTestHarness harness) {
+    var server = harness.newFakeSonarQubeServer().withProject("projectKey").start();
+    server.getMockServer().stubFor(get(urlPathEqualTo(QUALITY_PROFILES_PATH)).willReturn(aResponse().withStatus(403)));
+    var client = harness.newFakeClient().build();
+
+    harness.newBackend()
+      .withSonarQubeConnection(CONNECTION_ID, server)
+      .withBoundConfigScope(SCOPE_ID, CONNECTION_ID, "projectKey")
+      .withBackendCapability(FULL_SYNCHRONIZATION)
+      .start(client);
+
+    await().untilAsserted(() -> assertThat(client.getLogMessages()).contains("Error during synchronization"));
+    server.getMockServer().verify(getRequestedFor(urlPathEqualTo(QUALITY_PROFILES_PATH)));
+    verify(client, never()).showMessage(any(), any());
+  }
+
+  private static SonarLintTestRpcServer startCloudSyncWithQualityProfileError(SonarLintTestHarness harness, FakeSonarLintRpcClient client, int status) {
+    var server = harness.newFakeSonarCloudServer()
+      .withOrganization("myOrg", org -> org.withProject("projectKey", project -> project.withBranch("main")).withProject("secondProject"))
+      .withOrganization("otherOrg", org -> org.withProject("otherProject"))
+      .start();
+    server.getMockServer().stubFor(get(urlPathEqualTo(QUALITY_PROFILES_PATH))
+      .withHeader("Authorization", equalTo("Bearer initialToken"))
+      .willReturn(aResponse().withStatus(status)));
+    return harness.newBackend()
+      .withSonarQubeCloudEuRegionUri(server.baseUrl())
+      .withSonarQubeCloudEuRegionApiUri(server.baseUrl())
+      .withSonarCloudConnection(CONNECTION_ID, "myOrg")
+      .withBoundConfigScope(SCOPE_ID, CONNECTION_ID, "projectKey")
+      .withBackendCapability(FULL_SYNCHRONIZATION)
+      .start(client);
   }
 
   @SonarLintTest

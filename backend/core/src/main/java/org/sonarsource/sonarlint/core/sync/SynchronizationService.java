@@ -55,16 +55,21 @@ import org.sonarsource.sonarlint.core.commons.util.FailSafeExecutors;
 import org.sonarsource.sonarlint.core.event.BindingConfigChangedEvent;
 import org.sonarsource.sonarlint.core.event.ConfigurationScopeRemovedEvent;
 import org.sonarsource.sonarlint.core.event.ConfigurationScopesAddedWithBindingEvent;
+import org.sonarsource.sonarlint.core.event.ConnectionConfigurationRemovedEvent;
+import org.sonarsource.sonarlint.core.event.ConnectionConfigurationUpdatedEvent;
 import org.sonarsource.sonarlint.core.event.ConnectionCredentialsChangedEvent;
 import org.sonarsource.sonarlint.core.languages.LanguageSupportRepository;
 import org.sonarsource.sonarlint.core.plugin.PluginsService;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.rpc.protocol.SonarLintRpcClient;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.InitializeParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.message.MessageType;
+import org.sonarsource.sonarlint.core.rpc.protocol.client.message.ShowMessageParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.client.sync.DidSynchronizeConfigurationScopeParams;
 import org.sonarsource.sonarlint.core.serverapi.ServerApi;
 import org.sonarsource.sonarlint.core.serverapi.exception.ForbiddenException;
 import org.sonarsource.sonarlint.core.serverapi.exception.UnauthorizedException;
+import org.sonarsource.sonarlint.core.serverconnection.AnalyzerSettingsUpdateSummary;
 import org.sonarsource.sonarlint.core.serverconnection.LocalStorageSynchronizer;
 import org.sonarsource.sonarlint.core.serverconnection.OrganizationSynchronizer;
 import org.sonarsource.sonarlint.core.serverconnection.ServerInfoSynchronizer;
@@ -109,6 +114,7 @@ public class SynchronizationService {
   private final ExecutorServiceShutdownWatchable<ScheduledExecutorService> scheduledSynchronizer = new ExecutorServiceShutdownWatchable<>(
     FailSafeExecutors.newSingleThreadScheduledExecutor("SonarLint Local Storage Synchronizer"));
   private final Set<String> ignoreBranchEventForScopes = ConcurrentHashMap.newKeySet();
+  private final Set<String> connectionsNotifiedOfDeniedAccess = new HashSet<>();
   private final boolean shouldSynchronizeHotspots;
   private final AiCodeFixRepository aiCodeFixRepository;
   private final PluginsService pluginsService;
@@ -289,11 +295,22 @@ public class SynchronizationService {
   }
 
   @EventListener
+  public void onConnectionRemoved(ConnectionConfigurationRemovedEvent event) {
+    scheduledSynchronizer.execute(() -> connectionsNotifiedOfDeniedAccess.remove(event.removedConnectionId()));
+  }
+
+  @EventListener
+  public void onConnectionUpdated(ConnectionConfigurationUpdatedEvent event) {
+    scheduledSynchronizer.execute(() -> connectionsNotifiedOfDeniedAccess.remove(event.updatedConnectionId()));
+  }
+
+  @EventListener
   public void onConnectionCredentialsChanged(ConnectionCredentialsChangedEvent event) {
     if (!fullSynchronizationEnabled) {
       return;
     }
     var connectionId = event.getConnectionId();
+    scheduledSynchronizer.execute(() -> connectionsNotifiedOfDeniedAccess.remove(connectionId));
     LOG.debug("Synchronizing connection '{}' after credentials changed", connectionId);
     var bindingsForUpdatedConnection = configurationRepository.getBoundScopesToConnection(connectionId);
     // Clear the synchronization timestamp for all the scopes so that sync is not skipped
@@ -342,7 +359,7 @@ public class SynchronizationService {
         var binding = new Binding(connectionId, projectKey);
         bindingSynchronizationTimestampRepository.setLastSynchronizationTimestampToNow(binding);
         LOG.debug("Synchronizing storage of Sonar project '{}' for connection '{}'", projectKey, connectionId);
-        var analyzerConfigUpdateSummary = storageSynchronizer.synchronizeAnalyzerConfig(serverApi, projectKey, cancelMonitor);
+        var analyzerConfigUpdateSummary = synchronizeAnalyzerConfig(storageSynchronizer, serverApi, binding, cancelMonitor);
         // XXX we might want to group those 2 events under one
         if (!analyzerConfigUpdateSummary.getUpdatedSettingsValueByKey().isEmpty()) {
           applicationEventPublisher.publishEvent(
@@ -362,6 +379,21 @@ public class SynchronizationService {
       }
     } finally {
       ignoreBranchEventForScopes.removeAll(scopesToSync.stream().map(BoundScope::getConfigScopeId).collect(toSet()));
+    }
+  }
+
+  private AnalyzerSettingsUpdateSummary synchronizeAnalyzerConfig(LocalStorageSynchronizer storageSynchronizer, ServerApi serverApi, Binding binding,
+    SonarLintCancelMonitor cancelMonitor) {
+    try {
+      return storageSynchronizer.synchronizeAnalyzerConfig(serverApi, binding.sonarProjectKey(), cancelMonitor);
+    } catch (ForbiddenException e) {
+      var organizationKey = serverApi.getOrganizationKey();
+      if (organizationKey.isPresent() && connectionsNotifiedOfDeniedAccess.add(binding.connectionId())) {
+        var message = "SonarQube Cloud denied access while synchronizing one or more projects in organization '" + organizationKey.get() + "'. " +
+          "Check your connected mode settings or request access from your organization administrator.";
+        client.showMessage(new ShowMessageParams(MessageType.ERROR, message));
+      }
+      throw e;
     }
   }
 
