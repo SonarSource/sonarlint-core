@@ -30,6 +30,8 @@ import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.api.TextRange;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.binding.BindingConfigurationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.binding.DidUpdateBindingParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.scope.ConfigurationScopeDto;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.scope.DidAddConfigurationScopesParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.DidChangeCredentialsParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.DidUpdateConnectionsParams;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.SonarQubeConnectionConfigurationDto;
@@ -53,6 +55,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.FULL_SYNCHRONIZATION;
 import static org.sonarsource.sonarlint.core.rpc.protocol.backend.initialize.BackendCapability.PROJECT_SYNCHRONIZATION;
@@ -156,8 +159,9 @@ class ConnectionSyncIntegrationTests {
   void it_should_report_denied_cloud_access_once_and_sync_after_credentials_change(SonarLintTestHarness harness) {
     var client = harness.newFakeClient().withToken(CONNECTION_ID, "initialToken").build();
     var backend = startCloudSyncWithQualityProfileError(harness, client, 403);
-    await().untilAsserted(() -> verify(client).showMessage(MessageType.ERROR, "Unable to synchronize project 'projectKey' in organization 'myOrg'. " +
-      "Your account may lack the required permissions. Check your connected mode settings or request access from your organization administrator."));
+    await().untilAsserted(() -> verify(client).showMessage(MessageType.ERROR,
+      "SonarQube Cloud denied access while synchronizing one or more projects in organization 'myOrg'. " +
+        "Check your connected mode settings or request access from your organization administrator."));
     verify(client, never()).didSynchronizeConfigurationScopes(any());
 
     client.setToken(CONNECTION_ID, "memberToken");
@@ -166,6 +170,23 @@ class ConnectionSyncIntegrationTests {
     client.waitForSynchronization();
     verify(client).showMessage(any(), any());
     verify(client, never()).invalidToken(any());
+  }
+
+  @SonarLintTest
+  void it_should_notify_once_per_connection_across_projects_until_credentials_change(SonarLintTestHarness harness) {
+    var client = harness.newFakeClient().withToken(CONNECTION_ID, "initialToken").build();
+    var backend = startCloudSyncWithQualityProfileError(harness, client, 403);
+    await().untilAsserted(() -> verify(client).showMessage(any(), any()));
+
+    var secondScope = new ConfigurationScopeDto("secondScope", null, true, "Second", new BindingConfigurationDto(CONNECTION_ID, "secondProject", true));
+    backend.getConfigurationService().didAddConfigurationScopes(new DidAddConfigurationScopesParams(List.of(secondScope)));
+
+    await().untilAsserted(() -> assertThat(client.getLogMessages()).filteredOn("Error during synchronization"::equals).hasSize(2));
+    verify(client).showMessage(any(), any());
+
+    backend.getConnectionService().didChangeCredentials(new DidChangeCredentialsParams(CONNECTION_ID));
+
+    await().untilAsserted(() -> verify(client, times(2)).showMessage(any(), any()));
   }
 
   @SonarLintTest
@@ -197,7 +218,7 @@ class ConnectionSyncIntegrationTests {
 
   private static SonarLintTestRpcServer startCloudSyncWithQualityProfileError(SonarLintTestHarness harness, FakeSonarLintRpcClient client, int status) {
     var server = harness.newFakeSonarCloudServer()
-      .withOrganization("myOrg", org -> org.withProject("projectKey", project -> project.withBranch("main")))
+      .withOrganization("myOrg", org -> org.withProject("projectKey", project -> project.withBranch("main")).withProject("secondProject"))
       .start();
     server.getMockServer().stubFor(get(urlPathEqualTo(QUALITY_PROFILES_PATH))
       .withHeader("Authorization", equalTo("Bearer initialToken"))
