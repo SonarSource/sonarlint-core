@@ -1,3 +1,8 @@
+---
+title: Testing SLCORE
+description: Which test level to choose, how to run tests and how to write integration tests with the shared harness.
+---
+
 # Testing SLCORE
 
 ## Choose a test level
@@ -6,7 +11,7 @@
 - **Use a unit test as a last resort** when an integration test cannot easily observe or reliably reproduce the behavior. Examples include cache eviction, concurrent operations and timing-sensitive logic.
 - **Use an end-to-end (E2E) test** when you need to verify a complete client workflow through JSON-RPC, from the initial request to the final result. SLCORE can run that workflow without an IDE.
 
-[ADR 0003](decisions/0003-prefer-feature-level-integration-tests.md) explains the trade-offs.
+[ADR 0003](adr/0003-prefer-feature-level-integration-tests.md) explains the trade-offs.
 
 | Question | Level | Example |
 | --- | --- | --- |
@@ -80,3 +85,15 @@ Prefer the harness entry points. The underlying [fixture implementations](../tes
 - Use `snake_case` method names that describe the expected outcome, such as `it_should_count_status_change_in_telemetry`.
 - Separate setup, action and assertions with blank lines. Keep assertions about one outcome together.
 - Leave meaningful inputs visible. Move unrelated defaults into fixtures or helpers.
+
+## Avoid
+
+- Mocking or calling internal services to test behavior a client can reach through RPC: the test would bypass the wiring it
+  needs to verify.
+- An E2E test for behavior an integration test can cover.
+
+## Run one unit test
+
+```sh
+mvn -pl backend/core -am -Dtest=GenerationGuardedCacheTests -Dsurefire.failIfNoSpecifiedTests=false test
+```

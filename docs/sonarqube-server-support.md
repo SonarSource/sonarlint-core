@@ -1,3 +1,8 @@
+---
+title: SonarQube Server support and testing
+description: Which SonarQube Server versions are supported and which of them QA runs.
+---
+
 # SonarQube Server support and testing
 
 ## Support policy

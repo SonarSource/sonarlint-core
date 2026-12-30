@@ -1,3 +1,8 @@
+---
+title: Decision record template
+description: Outline to copy when recording a new decision.
+---
+
 # {short title of solved problem and solution}
 
 ## Why
