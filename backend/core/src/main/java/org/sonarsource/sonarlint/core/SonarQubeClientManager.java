@@ -51,6 +51,7 @@ import org.sonarsource.sonarlint.core.serverapi.EndpointParams;
 import org.sonarsource.sonarlint.core.serverapi.ServerApi;
 import org.sonarsource.sonarlint.core.serverapi.ServerApiHelper;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 
 public class SonarQubeClientManager {
 
@@ -201,6 +202,7 @@ public class SonarQubeClientManager {
   }
 
   @EventListener
+  @Order(1)
   public void onCredentialsChanged(ConnectionCredentialsChangedEvent event) {
     clientsByConnectionId.remove(event.getConnectionId());
   }

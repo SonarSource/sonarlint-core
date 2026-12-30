@@ -32,11 +32,13 @@ import org.sonarsource.sonarlint.core.commons.log.SonarLintLogger;
 import org.sonarsource.sonarlint.core.commons.progress.SonarLintCancelMonitor;
 import org.sonarsource.sonarlint.core.event.BindingConfigChangedEvent;
 import org.sonarsource.sonarlint.core.event.ConfigurationScopeRemovedEvent;
+import org.sonarsource.sonarlint.core.event.ConnectionCredentialsChangedEvent;
 import org.sonarsource.sonarlint.core.fs.ClientFile;
 import org.sonarsource.sonarlint.core.fs.ClientFileSystemService;
 import org.sonarsource.sonarlint.core.repository.config.ConfigurationRepository;
 import org.sonarsource.sonarlint.core.serverconnection.prefix.FileTreeMatcher;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 
 /**
  * The path translation service is responsible for matching the files on the server with the files on the client.
@@ -101,6 +103,13 @@ public class PathTranslationService {
   public void onBranchChanged(MatchedSonarProjectBranchChangedEvent event) {
     var configScopeId = event.getConfigurationScopeId();
     cachedPathsTranslationByConfigScope.refreshAsync(configScopeId);
+  }
+
+  @EventListener
+  @Order(2) // Queue refreshes after client eviction and before synchronization starts.
+  public void onCredentialsChanged(ConnectionCredentialsChangedEvent event) {
+    configurationRepository.getBoundScopesToConnection(event.getConnectionId())
+      .forEach(scope -> cachedPathsTranslationByConfigScope.refreshAsync(scope.getConfigScopeId()));
   }
 
   public Optional<FilePathTranslation> getOrComputePathTranslation(String configurationScopeId) {

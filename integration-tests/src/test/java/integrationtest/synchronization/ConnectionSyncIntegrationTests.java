@@ -19,11 +19,13 @@
  */
 package integrationtest.synchronization;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.io.TempDir;
 import org.sonarsource.sonarlint.core.commons.RuleType;
 import org.sonarsource.sonarlint.core.commons.api.TextRange;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.config.binding.BindingConfigurationDto;
@@ -33,12 +35,15 @@ import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.Did
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.connection.config.SonarQubeConnectionConfigurationDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.EffectiveRuleDetailsDto;
 import org.sonarsource.sonarlint.core.rpc.protocol.backend.rules.GetEffectiveRuleDetailsParams;
+import org.sonarsource.sonarlint.core.rpc.protocol.backend.tracking.ListAllParams;
 import org.sonarsource.sonarlint.core.test.utils.SonarLintTestRpcServer;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTest;
 import org.sonarsource.sonarlint.core.test.utils.junit5.SonarLintTestHarness;
 import utils.TestPlugin;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -48,6 +53,7 @@ import static org.sonarsource.sonarlint.core.rpc.protocol.common.Language.JAVA;
 import static org.sonarsource.sonarlint.core.test.utils.SonarLintBackendFixture.newBackend;
 import static org.sonarsource.sonarlint.core.test.utils.SonarLintBackendFixture.newFakeClient;
 import static org.sonarsource.sonarlint.core.test.utils.server.ServerFixture.newSonarQubeServer;
+import static utils.TrackedAnalysisWorkspace.clientFileDtos;
 
 class ConnectionSyncIntegrationTests {
   public static final String CONNECTION_ID = "connectionId";
@@ -100,36 +106,42 @@ class ConnectionSyncIntegrationTests {
   }
 
   @SonarLintTest
-  void it_should_sync_when_credentials_are_updated(SonarLintTestHarness harness) {
+  void it_should_sync_when_credentials_are_updated(SonarLintTestHarness harness, @TempDir Path baseDir) {
+    var idePath = Path.of("src/Foo.java");
+    var serverPath = "module/src/Foo.java";
     var client = harness.newFakeClient()
-      .withToken(CONNECTION_ID, "token")
+      .withToken(CONNECTION_ID, "revoked")
+      .withInitialFs(SCOPE_ID, baseDir, clientFileDtos(SCOPE_ID, baseDir, baseDir.resolve(idePath)))
       .build();
 
     var introductionDate = Instant.now().truncatedTo(ChronoUnit.MILLIS);
     var server = harness.newFakeSonarQubeServer()
       .withProject("projectKey",
-        project -> project.withBranch("main",
-          branch -> branch.withTaintIssue("issueKey", "rule:key", "message", "author", "file/path", "OPEN", introductionDate, new TextRange(1, 2, 3, 4),
+        project -> project.withFile(serverPath).withBranch("main",
+          branch -> branch.withTaintIssue("issueKey", "rule:key", "message", "author", serverPath, "OPEN", introductionDate, new TextRange(1, 2, 3, 4),
             RuleType.VULNERABILITY)))
       .start();
-
-    server.getMockServer().stubFor(get("/api/system/status").willReturn(aResponse().withStatus(404)));
+    server.getMockServer().stubFor(get(anyUrl()).withHeader("Authorization", equalTo("Bearer revoked")).willReturn(aResponse().withStatus(401)));
 
     var backend = harness.newBackend()
-      .withSonarQubeConnection(CONNECTION_ID, server, storage -> storage.withPlugin(TestPlugin.JAVA))
+      .withSonarQubeConnection(CONNECTION_ID, server, storage -> storage.withProject("projectKey", project -> project.withMainBranch("main")))
       .withBoundConfigScope(SCOPE_ID, CONNECTION_ID, "projectKey")
       .withEnabledLanguageInStandaloneMode(JAVA)
       .withBackendCapability(PROJECT_SYNCHRONIZATION, FULL_SYNCHRONIZATION)
       .start(client);
-    await().untilAsserted(() -> assertThat(client.getLogMessages()).contains("Error while checking if soon unsupported"));
+    await().untilAsserted(() -> assertThat(client.getConnectionIdsWithInvalidToken(CONNECTION_ID)).isPositive());
+    assertThat(backend.getTaintVulnerabilityTrackingService().listAll(new ListAllParams(SCOPE_ID)).join().getTaintVulnerabilities()).isEmpty();
 
-    server.registerSystemApiResponses();
-
+    client.setToken(CONNECTION_ID, "valid");
     backend.getConnectionService().didChangeCredentials(new DidChangeCredentialsParams(CONNECTION_ID));
 
-    await().untilAsserted(() -> assertThat(client.getLogMessages()).contains(
-      "Synchronizing connection 'connectionId' after credentials changed",
-      "Synchronizing project branches for project 'projectKey'"));
+    await().untilAsserted(() -> assertThat(client.getTaintVulnerabilityChanges()).singleElement().satisfies(change -> {
+      assertThat(change.getConfigurationScopeId()).isEqualTo(SCOPE_ID);
+      assertThat(change.getAddedTaintVulnerabilities()).singleElement().satisfies(taint -> {
+        assertThat(taint.getSonarServerKey()).isEqualTo("issueKey");
+        assertThat(taint.getIdeFilePath()).isEqualTo(idePath);
+      });
+    }));
   }
 
   @SonarLintTest
