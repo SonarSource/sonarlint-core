@@ -12,6 +12,6 @@ description: Entry point to the agent-facing documentation of this repository.
 | `docs/testing.md` | Test levels, commands and the integration test harness |
 | `docs/sonarqube-server-support.md` | Supported SonarQube Server versions and QA coverage |
 | `API_CHANGES.md` | Public API and RPC changes that client repositories have to know about |
-| `doc/analyzer_management.md` | How analyzers are provided and managed |
+| `docs/analyzer_management.md` | How analyzers are provided and managed |
 | `spec/README.adoc` | Specifications of the backend features and RPC behavior |
 | `e2e/README.md` | E2E test setup and run instructions |

@@ -13,7 +13,7 @@
 
 # SonarQube for IDE core library
 
-This repository contains the shared library that runs analysis for SonarQube for IDE in Eclipse, IntelliJ, and Visual Studio, as well as its language server used by SonarQube for IDE in Visual Studio Code. It is intended for developers maintaining the IDE analysis engine and integrations.
+This repository contains the shared library that runs analysis for SonarQube for IDE in Eclipse, IntelliJ, Visual Studio, and Visual Studio Code. Visual Studio Code uses it through the language server in [sonarlint-language-server](https://github.com/SonarSource/sonarlint-language-server). It is intended for developers maintaining the IDE analysis engine and integrations.
 
 To learn more about Sonar products, visit the [Sonar website](https://www.sonarsource.com/products/sonarqube/ide/).
 
@@ -36,7 +36,7 @@ Please be aware that we are not actively looking for feature contributions. The 
 
 With that in mind, if you would like to submit a code contribution, please create a pull request for this repository. Please explain your motives to contribute this change: what problem you are trying to fix, what improvement you are trying to make.
 
-Make sure that you follow our [code style](https://github.com/SonarSource/sonar-developer-toolset#code-style) and all tests are passing (Travis build is executed for each pull request).
+Make sure that you follow our [code style](https://github.com/SonarSource/sonar-developer-toolset#code-style) and all tests are passing (GitHub Actions runs on each pull request).
 
 Building
 --------

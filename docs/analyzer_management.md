@@ -1,3 +1,8 @@
+---
+title: Artifact management
+description: Where analyzers and their dependencies come from and how they are loaded in standalone and connected mode.
+---
+
 # Artifact Management in SonarLint Core
 
 This document explains how SQ:IDE manages the artifacts (plugins and plugin dependencies) required
