@@ -102,7 +102,7 @@
     <html.plugin.version>3.33.0.9779</html.plugin.version>
     <xml.plugin.version>2.20.0.18555</xml.plugin.version>
     <text.plugin.version>2.57.0.14369</text.plugin.version>
-    <iac.plugin.version>2.30.0.25322</iac.plugin.version>
+    <iac.plugin.version>2.31.0.25630</iac.plugin.version>
     <vbnet.plugin.version>10.38.0.16364</vbnet.plugin.version>
   </properties>
 
