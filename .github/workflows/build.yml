@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: SonarSource/mise-action-wrapper@65aa289d3f408f4999d13a52a14cde4f54b48442 # 2.0.0
         with:
-          version: 2026.11.14
+          version: 2026.12.21
       - uses: SonarSource/ci-github-actions/build-maven@43609e4795f6400aa0b66dc1f5277f1fc3fb4768 # 2.6.0
         id: build
         with:
@@ -76,7 +76,7 @@ jobs:
           fetch-depth: 0
       - uses: SonarSource/mise-action-wrapper@65aa289d3f408f4999d13a52a14cde4f54b48442 # 2.0.0
         with:
-          version: 2026.11.14
+          version: 2026.12.21
       - name: Vault
         id: secrets
         uses: SonarSource/vault-action-wrapper@a7fa5fd4a4e4e0f2593f6137c0812cac196cf4ce # 3.7.0
@@ -142,7 +142,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: SonarSource/mise-action-wrapper@65aa289d3f408f4999d13a52a14cde4f54b48442 # 2.0.0
         with:
-          version: 2026.11.14
+          version: 2026.12.21
       - uses: SonarSource/ci-github-actions/config-maven@43609e4795f6400aa0b66dc1f5277f1fc3fb4768 # 2.6.0
         id: config
         with:
@@ -230,7 +230,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: SonarSource/mise-action-wrapper@65aa289d3f408f4999d13a52a14cde4f54b48442 # 2.0.0
         with:
-          version: 2026.11.14
+          version: 2026.12.21
       - name: Install dotnet for Omnisharp tests
         run: |
           mise use dotnet@8
